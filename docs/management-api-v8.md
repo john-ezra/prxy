@@ -174,6 +174,7 @@ retain the corresponding business operation's fields.
 | `/server/latest-version` | GET | Get latest release information. |
 | `/requests/api-call` | POST | Make an authenticated upstream call. |
 | `/routing/cooldown/reset` | POST | Clear credential cooldown. |
+| `/routing/session-affinity` | GET | Read the credentials one `session_id` is bound to now. |
 | `/routing/session-affinity` | DELETE | Release session-affinity bindings for one `session_id` or one credential (`auth_index` / `name`). |
 | `/routing/model-definitions/<channel>` | GET | Get model definitions. |
 | `/observability/logs` | GET, DELETE | Read or clear application logs. |
@@ -338,6 +339,80 @@ For Codex entries, `GET /credentials` includes these non-secret summary fields:
 The v0 callback and credential-list contracts are unchanged. SIWC activation,
 unbinding, and standalone SIWC credential creation are not separate management
 operations in this release.
+
+## Session affinity lookup
+
+Read which credentials a conversation is bound to now, for example to show the
+account it runs on beside that account's usage:
+
+```http
+GET /v8/management/routing/session-affinity?session_id=<session_id>
+Authorization: Bearer <management-key>
+```
+
+```json
+{
+  "status": "ok",
+  "session_id": "5a5a5a5a-1111-4222-8333-444444444444",
+  "active": true,
+  "bindings": [
+    {
+      "auth_index": "58bb2d67762c8cc7",
+      "provider": "claude",
+      "model": "claude-haiku-5-5",
+      "caller": "e589764aa3fe",
+      "expires_at": "2026-12-26T08:43:46.0777241Z"
+    },
+    {
+      "auth_index": "18856ca93ca38978",
+      "provider": "claude",
+      "model": "claude-sonnet-5-5",
+      "caller": "e589764aa3fe",
+      "expires_at": "2026-12-26T08:43:46.028069554Z"
+    }
+  ]
+}
+```
+
+`auth_index` and `provider` match the entry in `GET /credentials`. A conversation
+has a separate binding for each model and each client API key it uses, and those
+bindings can sit on different credentials. `bindings` lists all of them, most
+recently used first:
+
+- `model` is the model the client requested, without a thinking suffix.
+- `caller` is a short label derived one-way from the client API key. It is the
+  same for every conversation sent with that key, and absent when the request
+  had no key.
+- `expires_at` is when the binding lapses unless another request renews it.
+  Reading never renews, moves, or creates a binding.
+
+Send the ID the client itself uses for the conversation:
+
+| Conversation | `session_id` |
+| --- | --- |
+| Claude Code session | The session ID. |
+| Claude Code subagent | `<session ID>:agent:<agent ID>` |
+| Codex thread or fork | The thread ID. |
+| Codex child thread | `<session ID>:agent:<agent path without /root/>`, for example `<session ID>:agent:kid` for `/root/kid`. The session ID is that of the root thread. A child that reports no agent path uses its own thread ID. |
+
+A subagent or child thread has its own bindings, including any it inherited from
+its parent, so the parent's answer does not list them.
+
+Response semantics:
+
+- A session that is unknown, released, or expired returns `200 OK` with
+  `"bindings": []`. Bindings are kept in memory, so a restart also clears them
+  until each conversation's next request.
+- A missing `session_id` returns `400 Bad Request`. So does one that is empty,
+  longer than 256 bytes, or contains control characters.
+- When `routing.session-affinity` is disabled, the endpoint returns `200 OK`
+  with `"active": false` and `"bindings": []`.
+- A binding says where the next request goes first. If a request fails over
+  without moving the binding, as `session-affinity-rebind-on: quota` allows, the
+  answer still names the bound credential. A credential that was disabled stays
+  listed until the next request moves the binding; a deleted one is not listed.
+- Conversations that Prxy recognizes by content, because the client sends no ID,
+  have no ID to look up.
 
 ## Session affinity release
 

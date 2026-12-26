@@ -340,3 +340,26 @@ func TestManager_LookupSessionAffinity_PluginSchedulerState(t *testing.T) {
 		}
 	})
 }
+
+func TestSessionAffinitySelector_SessionBindingsDoesNotExtendBinding(t *testing.T) {
+	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{TTL: time.Hour})
+	defer selector.Stop()
+	boundAt := time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
+	now := boundAt
+	selector.setNowFuncForTest(func() time.Time { return now }, boundAt)
+
+	opts := cliproxyexecutor.Options{Headers: map[string][]string{"Session-Id": {"thread"}}}
+	if _, errPick := selector.Pick(context.Background(), "mixed", "gpt-5.6-sol", opts, []*Auth{{ID: "auth-a", Provider: "codex"}}); errPick != nil {
+		t.Fatalf("Pick failed: %v", errPick)
+	}
+
+	now = boundAt.Add(59 * time.Minute)
+	bindings := selector.SessionBindings("thread")
+	if len(bindings) != 1 || bindings[0].AuthID != "auth-a" || !bindings[0].ExpiresAt.Equal(boundAt.Add(time.Hour)) {
+		t.Fatalf("SessionBindings before expiry = %+v, want auth-a expiring an hour after the request", bindings)
+	}
+	now = boundAt.Add(61 * time.Minute)
+	if bindings = selector.SessionBindings("thread"); len(bindings) != 0 {
+		t.Fatalf("SessionBindings after expiry = %+v, want none", bindings)
+	}
+}
