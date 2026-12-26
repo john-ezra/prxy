@@ -101,9 +101,9 @@ routing:
   cooldown:
     status-code: 529
 api-keys:
-  openai-compatibility:
-    - name: "openrouter"
-      base-url: "https://openrouter.ai/api/v1"
+  codex:
+    - name: "codex"
+      base-url: "https://example.com/api/v1"
       keys:
         - api-key: "sk-compat-secret"
           weight: 2
@@ -247,7 +247,7 @@ func TestCheckConfigInvalidOutputsJSONAndExitsNonZero(t *testing.T) {
 		{
 			name:        "invalid_upstream_base_url",
 			writeFile:   true,
-			content:     "server:\n  port: 8317\napi-keys:\n  openai-compatibility:\n    - name: broken\n      base-url: ftp://bad.example/v1\n      keys:\n        - api-key: sk-test\n",
+			content:     "server:\n  port: 8317\napi-keys:\n  codex:\n    - name: broken\n      base-url: ftp://bad.example/v1\n      keys:\n        - api-key: sk-test\n",
 			wantStage:   "routing",
 			wantCode:    "invalid_base_url",
 			wantMessage: "base-url",
@@ -402,7 +402,7 @@ func TestCheckConfigWithPrecedingBoolFlagSkipsBannerAndPlugins(t *testing.T) {
 		t.Fatal(errWrite)
 	}
 
-	command, stdout, stderr := newServerExitCommand(t, dir, "-google-ultra-login", "-check-config", "-config", configPath)
+	command, stdout, stderr := newServerExitCommand(t, dir, "-codex-login", "-check-config", "-config", configPath)
 	errRun := command.Run()
 	if errRun != nil || command.ProcessState == nil || command.ProcessState.ExitCode() != 0 {
 		t.Fatalf("expected exit code 0, got err=%v exit=%v\nstdout:\n%s\nstderr:\n%s",

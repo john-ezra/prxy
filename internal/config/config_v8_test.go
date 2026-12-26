@@ -24,13 +24,13 @@ func TestV8ExampleLoadsAndRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load active v8 example: %v", err)
 	}
-	if active.Port != 8317 || len(active.APIKeys) != 3 || active.RequestRetry != 3 || !active.QuotaExceeded.AntigravityCredits {
+	if active.Port != 8317 || len(active.APIKeys) != 3 || active.RequestRetry != 3 {
 		t.Fatal("v8 template lost its default configuration")
 	}
 	if err = ValidateV8Config(example); err != nil {
 		t.Fatalf("active template must use the v8 layout: %v", err)
 	}
-	for _, count := range []int{len(active.GeminiKey), len(active.CodexKey), len(active.ClaudeKey), len(active.VertexCompatAPIKey), len(active.XAIKey), len(active.MetaKey), len(active.InteractionsKey), len(active.OpenAICompatibility)} {
+	for _, count := range []int{len(active.CodexKey), len(active.ClaudeKey)} {
 		if count != 0 {
 			t.Fatal("placeholder upstream credentials must remain commented")
 		}
@@ -67,10 +67,10 @@ func TestV8ExampleLoadsAndRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Port != 8317 || len(cfg.APIKeys) != 3 || len(cfg.GeminiKey) != 3 || len(cfg.CodexKey) != 1 || len(cfg.ClaudeKey) != 2 || len(cfg.VertexCompatAPIKey) != 1 || len(cfg.XAIKey) != 1 || len(cfg.MetaKey) != 1 || len(cfg.InteractionsKey) != 1 || len(cfg.OpenAICompatibility) != 1 {
+	if cfg.Port != 8317 || len(cfg.APIKeys) != 3 || len(cfg.CodexKey) != 1 || len(cfg.ClaudeKey) != 2 {
 		t.Fatal("v8 example fields did not reach runtime config")
 	}
-	if !cfg.QuotaExceeded.AntigravityCredits || cfg.QuotaExceeded.SwitchProject || cfg.QuotaExceeded.SwitchPreviewModel {
+	if cfg.QuotaExceeded.SwitchProject || cfg.QuotaExceeded.SwitchPreviewModel {
 		t.Fatal("legacy-only quota examples must remain commented")
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -95,14 +95,6 @@ func TestV8ExampleLoadsAndRoundTrips(t *testing.T) {
 	}
 	if !nodesStructurallyEqual(&beforeNode, &afterNode) {
 		t.Fatal("runtime values changed after saving v8 example")
-	}
-	saved, _ := os.ReadFile(path)
-	var node yaml.Node
-	if err = yaml.Unmarshal(saved, &node); err != nil {
-		t.Fatal(err)
-	}
-	if groups := yamlPath(node.Content[0], "api-keys.gemini"); groups == nil || len(groups.Content) != 2 || yamlPath(groups.Content[0], "name").Value != "gemini-1" {
-		t.Fatal("save lost upstream group identity")
 	}
 }
 
@@ -169,7 +161,7 @@ func TestV8PresencePrecedenceAndCleanup(t *testing.T) {
 }
 
 func TestV8KeyInheritance(t *testing.T) {
-	for _, provider := range []string{"gemini", "interactions", "vertex", "codex", "claude", "xai", "meta"} {
+	for _, provider := range []string{"codex", "claude"} {
 		t.Run(provider, func(t *testing.T) {
 			raw := "request-retry: 9\napi-keys:\n  " + provider + ":\n" + `    - name: shared
       base-url: https://example.invalid
@@ -239,8 +231,7 @@ func TestV8MigrationPreservesLegacySemantics(t *testing.T) {
 port: 8317
 api-keys: [client]
 request-retry: 0
-ws-auth: false
-quota-exceeded: {switch-project: true, switch-preview-model: true, antigravity-credits: true}
+quota-exceeded: {switch-project: true, switch-preview-model: true}
 codex-api-key:
   - api-key: a
     base-url: https://example.invalid
@@ -251,10 +242,6 @@ codex-api-key:
     base-url: https://example.invalid
     headers: {X-Test: second}
     request-retry: -1
-openai-compatibility:
-  - name: compatible
-    base-url: https://example.invalid
-    api-key-entries: [{api-key: a, weight: 0}, {api-key: b, proxy-url: direct}]
 `)
 	before, err := ParseConfigBytes(raw)
 	if err != nil {
@@ -593,8 +580,6 @@ func TestV8MigrationPreservesEmptyLegacyContainers(t *testing.T) {
 		{"codex-header-defaults", "oauth.providers.codex.header-defaults"},
 		{"claude", "upstream.claude"}, {"claude-code", "upstream.claude"},
 		{"claude-header-defaults", "upstream.claude.header-defaults"},
-		{"antigravity", "oauth.providers.antigravity"}, {"antigravity.connection-pool", "oauth.providers.antigravity.connection-pool"},
-		{"xai", "upstream.xai"}, {"meta", "upstream.meta"}, {"meta.connection-pool", "upstream.meta.connection-pool"}, {"devin", "oauth.providers.devin"},
 	} {
 		for _, empty := range []string{"{}", "null"} {
 			t.Run(section.old+"/"+empty, func(t *testing.T) {
@@ -727,7 +712,7 @@ func TestV8PrivateIPAliasPrecedenceAndMigration(t *testing.T) {
 
 func TestV8SaveLegacyAdapterAndManualFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	raw := "config-version: 8\nrouting: {retry: {request-retry: 1}}\noauth: {providers: {aistudio: {ws-auth: true}}}\n"
+	raw := "config-version: 8\nrouting: {retry: {request-retry: 1}}\n"
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +720,7 @@ func TestV8SaveLegacyAdapterAndManualFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.RequestRetry, cfg.WebsocketAuth = 0, false
+	cfg.RequestRetry = 0
 	if err = SaveConfigPreserveComments(path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -743,17 +728,17 @@ func TestV8SaveLegacyAdapterAndManualFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.RequestRetry != 0 || reloaded.WebsocketAuth {
+	if reloaded.RequestRetry != 0 {
 		t.Fatal("legacy API write was shadowed by stale v8 values")
 	}
-	if err = os.WriteFile(path, []byte("config-version: 8\nrequest-retry: 5\nws-auth: true\n"), 0600); err != nil {
+	if err = os.WriteFile(path, []byte("config-version: 8\nrequest-retry: 5\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err = LoadConfig(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.RequestRetry != 5 || !reloaded.WebsocketAuth {
+	if reloaded.RequestRetry != 5 {
 		t.Fatal("manual legacy fallback failed")
 	}
 }
@@ -776,7 +761,7 @@ func TestV8RejectsInvalidGroups(t *testing.T) {
 func TestV8ValidationRejectsLegacyWriteLayout(t *testing.T) {
 	for _, raw := range []string{
 		"debug: true", "server: {port: 8317}\nport: 8318", "api-keys: [client]",
-		"codex-api-key: []", "codex: {}", "quota-exceeded: {antigravity-credits: true}",
+		"codex-api-key: []", "codex: {}",
 		"home: {enabled: true}", "enable-gemini-cli-endpoint: true", "unknown-root: true",
 		"<<: {debug: true}",
 	} {
@@ -828,6 +813,32 @@ func TestV8LegacyClientKeysDoNotOverwriteUpstreamGroups(t *testing.T) {
 	}
 }
 
+func TestV8SaveRetainsInactiveCredentialGroups(t *testing.T) {
+	data := []byte(`config-version: 8
+api-keys:
+  claude: [{keys: [{api-key: active}]}]
+  retired: [{keys: [{api-key: retained-inactive}]}]
+`)
+	cfg, err := ParseConfigBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ClaudeKey = nil
+	saved, reloaded, _, err := renderConfigSave(data, cfg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateV8Config(saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.ClaudeKey) != 0 {
+		t.Fatal("cleared credentials were restored")
+	}
+	if !bytes.Contains(saved, []byte("retained-inactive")) {
+		t.Fatal("clearing a supported credential discarded an inactive provider's keys")
+	}
+}
+
 func TestV8AliasesAndMergeKeys(t *testing.T) {
 	raw := []byte(`routing: &routing
   strategy: round-robin
@@ -840,7 +851,7 @@ codex-api-key:
   - <<: *key
     api-key: second
 api-keys:
-  gemini:
+  claude:
     - &upstream
       name: first
       base-url: https://example.invalid
@@ -862,10 +873,10 @@ api-keys:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(before, after) || len(after.CodexKey) != 2 || len(after.GeminiKey) != 2 {
+	if !reflect.DeepEqual(before, after) || len(after.CodexKey) != 2 || len(after.ClaudeKey) != 2 {
 		t.Fatal("alias migration changed effective credentials")
 	}
-	if *after.GeminiKey[0].RequestRetry != 2 || *after.GeminiKey[1].RequestRetry != 0 {
+	if *after.ClaudeKey[0].RequestRetry != 2 || *after.ClaudeKey[1].RequestRetry != 0 {
 		t.Fatal("merge override precedence changed")
 	}
 }

@@ -22,8 +22,6 @@ import (
 const (
 	maxAuthZstdWindowBytes  = 8 << 20
 	maxAuthDecodedBodyBytes = 64 << 20
-	// maxAuthSpeechBodyBytes is the speech handlers' own decoded cap (maxXAISpeechBody).
-	maxAuthSpeechBodyBytes = 1 << 20
 	// maxAuthContentCodings bounds the decoder layers run before authentication; a longer
 	// Content-Encoding list is left to the handler and the plugin gets no DecodedBody.
 	maxAuthContentCodings = 2
@@ -89,21 +87,13 @@ func handlerDecodesBody(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/responses/compact",
+	case "/v1/chat/completions", "/v1/responses", "/v1/responses/compact",
 		"/backend-api/codex/responses", "/backend-api/codex/responses/compact",
 		"/v1/messages", "/v1/messages/count_tokens",
-		"/v1/images/generations", "/v1/audio/speech", "/v1/tts",
-		"/v1/videos", "/v1/videos/generations", "/v1/videos/edits", "/v1/videos/extensions":
+		"/v1/images/generations":
 		return true
 	case "/v1/images/edits": // only the JSON branch; multipart is parsed raw
 		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "application/json")
-	case "/openai/v1/videos": // forms are read raw
-		contentType := r.Header.Get("Content-Type")
-		if i := strings.IndexAny(contentType, " ;"); i >= 0 {
-			contentType = contentType[:i]
-		}
-		contentType = strings.ToLower(strings.TrimSpace(contentType))
-		return contentType != "multipart/form-data" && contentType != "application/x-www-form-urlencoded"
 	}
 	return false
 }
@@ -276,9 +266,6 @@ func (a *accessAdapter) Authenticate(ctx context.Context, r *http.Request) (resu
 			limit := int64(maxAuthDecodedBodyBytes)
 			if cfg != nil && cfg.MaxRequestBodyBytes > 0 && cfg.MaxRequestBodyBytes < limit {
 				limit = cfg.MaxRequestBodyBytes
-			}
-			if (r.URL.Path == "/v1/audio/speech" || r.URL.Path == "/v1/tts") && limit > maxAuthSpeechBodyBytes {
-				limit = maxAuthSpeechBodyBytes
 			}
 			decoded, errDecode := decodeAuthBody(body, encoding, limit)
 			if errors.Is(errDecode, errAuthBodyTooLarge) {

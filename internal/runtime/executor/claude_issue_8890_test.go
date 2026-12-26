@@ -96,16 +96,6 @@ func TestClaudeIssue8890_SDKCLICloakEmitsEmptyToolsAfterSystemBeforeMetadata(t *
 			sourceFormat: sdktranslator.FormatClaude,
 			payload:      []byte(`{"model":"claude-opus-5-5","system":"Reply with OK.","max_tokens":1,"messages":[{"role":"user","content":"test"}]}`),
 		},
-		{
-			name:         "translated openai chat without tools",
-			sourceFormat: sdktranslator.FormatOpenAI,
-			payload:      []byte(`{"model":"claude-opus-5-5","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"hello 8890"}]}`),
-		},
-		{
-			name:         "translated openai responses without tools",
-			sourceFormat: sdktranslator.FormatOpenAIResponse,
-			payload:      []byte(`{"model":"claude-opus-5-5","instructions":"be concise","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello 8890"}]}]}`),
-		},
 	}
 
 	for _, stream := range []bool{false, true} {

@@ -197,7 +197,7 @@ func TestRestoreCooldownStates_AppliesRegistryProjectionsForAllRestoredAuths_Iss
 	ctx := context.Background()
 	reg := registry.GetGlobalRegistry()
 
-	t.Run("projects restored cooldowns for non-Devin and un-rescoped Devin auths without manual reconcile", func(t *testing.T) {
+	t.Run("projects restored cooldowns without manual reconcile", func(t *testing.T) {
 		store := NewFileCooldownStateStore(t.TempDir())
 		m1 := NewManager(nil, nil, nil)
 		m1.SetCooldownStateStore(store)
@@ -209,10 +209,6 @@ func TestRestoreCooldownStates_AppliesRegistryProjectionsForAllRestoredAuths_Iss
 		claudeID := "issue8876-restore-claude"
 		claudeCooled := "issue8876-restore-claude-cooled"
 		claudeHealthy := "issue8876-restore-claude-healthy"
-
-		devinID := "issue8876-restore-devin"
-		devinMetered := "issue8876-restore-devin-metered"
-		devinFree := "issue8876-restore-devin-free"
 
 		type authSpec struct {
 			id       string
@@ -229,11 +225,6 @@ func TestRestoreCooldownStates_AppliesRegistryProjectionsForAllRestoredAuths_Iss
 				id:       claudeID,
 				provider: "claude",
 				models:   []*registry.ModelInfo{{ID: claudeCooled}, {ID: claudeHealthy}},
-			},
-			{
-				id:       devinID,
-				provider: "devin",
-				models:   []*registry.ModelInfo{{ID: devinMetered}, {ID: devinFree}},
 			},
 		}
 
@@ -269,20 +260,6 @@ func TestRestoreCooldownStates_AppliesRegistryProjectionsForAllRestoredAuths_Iss
 				HTTPStatus: http.StatusTooManyRequests,
 				Code:       "rate_limit",
 				Message:    "rate limit reached",
-			},
-		})
-		weeklyDelay := 72 * time.Hour
-		m1.MarkResult(ctx, Result{
-			AuthID:          devinID,
-			Provider:        "devin",
-			Model:           devinMetered,
-			Success:         false,
-			CredentialScope: true,
-			RetryAfter:      &weeklyDelay,
-			Error: &Error{
-				HTTPStatus: http.StatusTooManyRequests,
-				Code:       "rate_limit",
-				Message:    "devin upstream error (failed_precondition): Your weekly usage quota has been exhausted.",
 			},
 		})
 
@@ -327,18 +304,6 @@ func TestRestoreCooldownStates_AppliesRegistryProjectionsForAllRestoredAuths_Iss
 		}
 		if got := reg.GetModelCount(claudeHealthy); got != 1 {
 			t.Fatalf("GetModelCount(%s) = %d, want 1 for healthy sibling model", claudeHealthy, got)
-		}
-
-		for _, modelID := range []string{devinMetered, devinFree} {
-			if !reg.IsModelSuspendedForClient(devinID, modelID) {
-				t.Fatalf("expected un-rescoped devin model %s suspended in ModelRegistry after RestoreCooldownStates", modelID)
-			}
-			if !reg.IsModelQuotaExceededForClient(devinID, modelID) {
-				t.Fatalf("expected un-rescoped devin model %s quota-exceeded in ModelRegistry after RestoreCooldownStates", modelID)
-			}
-			if got := reg.GetModelCount(modelID); got != 0 {
-				t.Fatalf("GetModelCount(%s) = %d, want 0 after RestoreCooldownStates", modelID, got)
-			}
 		}
 	})
 
@@ -389,64 +354,6 @@ func TestRestoreCooldownStates_AppliesRegistryProjectionsForAllRestoredAuths_Iss
 		}
 		if got := reg.GetModelCount(modelID); got != 0 {
 			t.Fatalf("GetModelCount(%s) = %d, want 0", modelID, got)
-		}
-	})
-
-	t.Run("control: rescoped Devin credential projects metered cooldown and releases free sibling", func(t *testing.T) {
-		store := NewFileCooldownStateStore(t.TempDir())
-		m1 := NewManager(nil, nil, nil)
-		m1.SetCooldownStateStore(store)
-
-		authID := "issue8876-restore-devin-rescoped"
-		metered := "issue8876-restore-devin-rescoped-metered"
-		freeModel := "issue8876-restore-devin-rescoped-free"
-
-		reg.RegisterClient(authID, "devin", []*registry.ModelInfo{{ID: metered}, {ID: freeModel}})
-		t.Cleanup(func() { reg.UnregisterClient(authID) })
-		if _, errReg := m1.Register(ctx, &Auth{ID: authID, Provider: "devin", Status: StatusActive}); errReg != nil {
-			t.Fatalf("m1.Register error = %v", errReg)
-		}
-
-		weeklyDelay := 72 * time.Hour
-		m1.MarkResult(ctx, Result{
-			AuthID:          authID,
-			Provider:        "devin",
-			Model:           metered,
-			Success:         false,
-			CredentialScope: true,
-			RetryAfter:      &weeklyDelay,
-			Error: &Error{
-				HTTPStatus: http.StatusTooManyRequests,
-				Code:       "rate_limit",
-				Message:    "devin upstream error (failed_precondition): Your weekly usage quota has been exhausted.",
-			},
-		})
-
-		reg.UnregisterClient(authID)
-
-		restarted := NewManager(nil, nil, nil)
-		restarted.SetConfig(&internalconfig.Config{Devin: internalconfig.DevinConfig{ModelLevelCooling: true}})
-		restarted.SetCooldownStateStore(store)
-		if _, errReg := restarted.Register(ctx, &Auth{ID: authID, Provider: "devin", Status: StatusActive}); errReg != nil {
-			t.Fatalf("restarted.Register error = %v", errReg)
-		}
-		reg.RegisterClient(authID, "devin", []*registry.ModelInfo{{ID: metered}, {ID: freeModel}})
-
-		if errRestore := restarted.RestoreCooldownStates(ctx); errRestore != nil {
-			t.Fatalf("RestoreCooldownStates error = %v", errRestore)
-		}
-
-		if !reg.IsModelSuspendedForClient(authID, metered) || !reg.IsModelQuotaExceededForClient(authID, metered) {
-			t.Fatalf("expected metered model %s suspended and quota-exceeded after Devin rescope", metered)
-		}
-		if got := reg.GetModelCount(metered); got != 0 {
-			t.Fatalf("GetModelCount(%s) = %d, want 0", metered, got)
-		}
-		if reg.IsModelSuspendedForClient(authID, freeModel) || reg.IsModelQuotaExceededForClient(authID, freeModel) {
-			t.Fatalf("expected free sibling %s unsuspended and not quota-exceeded after Devin rescope", freeModel)
-		}
-		if got := reg.GetModelCount(freeModel); got != 1 {
-			t.Fatalf("GetModelCount(%s) = %d, want 1", freeModel, got)
 		}
 	})
 }

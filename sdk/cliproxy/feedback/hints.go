@@ -25,34 +25,6 @@ func retryHints(provider, body string, statusCode int) (*time.Duration, *time.Ti
 		return nil, nil
 	}
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "antigravity":
-		details := ojson.Get(body, "error.details")
-		if !details.Exists() || !details.IsArray() {
-			return nil, nil
-		}
-
-		var retryAfter *time.Duration
-		var resetAt *time.Time
-		for _, detail := range details.Array() {
-			switch detail.Get("@type").String() {
-			case "type.googleapis.com/google.rpc.RetryInfo":
-				if retryAfter == nil {
-					retryAfter = parseDurationPointer(detail.Get("retryDelay").String())
-				}
-			case "type.googleapis.com/google.rpc.ErrorInfo":
-				if resetAt == nil {
-					value := strings.TrimSpace(detail.Get("metadata.quotaResetTimeStamp").String())
-					if value != "" {
-						parsedResetAt, errParse := time.Parse(time.RFC3339Nano, value)
-						if errParse == nil {
-							parsedResetAt = parsedResetAt.UTC()
-							resetAt = &parsedResetAt
-						}
-					}
-				}
-			}
-		}
-		return retryAfter, resetAt
 	case "codex":
 		if strings.TrimSpace(ojson.Get(body, "error.type").String()) != "usage_limit_reached" {
 			return nil, nil
@@ -83,16 +55,4 @@ func parseUsageHintSeconds(value ojson.Result) (int64, bool) {
 		return 0, false
 	}
 	return seconds, true
-}
-
-func parseDurationPointer(value string) *time.Duration {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return nil
-	}
-	duration, errParse := time.ParseDuration(value)
-	if errParse != nil || duration <= 0 {
-		return nil
-	}
-	return &duration
 }

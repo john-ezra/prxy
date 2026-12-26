@@ -31,7 +31,6 @@ func TestCodexCatalogApplyPatchCapability(t *testing.T) {
 			{"team/gpt-image-2", false},
 			{"team/nested/gpt-image-2", false},
 			{"GPT-IMAGE-2", false},
-			{"grok-imagine-video", false},
 			{"catalog-patch-image", false},
 			{"catalog-patch-image-input", false},
 		} {

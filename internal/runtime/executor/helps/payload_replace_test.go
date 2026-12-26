@@ -26,8 +26,6 @@ func TestPayloadReplaceUserText(t *testing.T) {
 		{"chat multimodal", "openai", "", `{"messages":[{"role":"user","content":[{"type":"text","text":"you are hero"},{"type":"image_url","image_url":{"url":"you are hero"}},{"type":"input_audio","input_audio":{"data":"you are hero"}},{"type":"input_text","text":"you are hero"}]}]}`, []int{1}, false, map[string]string{"messages.0.content.0.text": "you are fool", "messages.0.content.1.image_url.url": "you are hero", "messages.0.content.2.input_audio.data": "you are hero", "messages.0.content.3.text": "you are hero"}},
 		{"responses message types", "openai-response", "", `{"input":[{"type":"function_call_output","role":"user","output":"you are hero","content":"you are hero"},{"type":"message","role":"assistant","content":"you are hero"},{"role":"user","content":[{"type":"input_text","text":"you are hero"},{"type":"input_image","image_url":"you are hero"}]},{"type":"message","role":"user","content":"you are hero"}],"instructions":"you are hero"}`, []int{1, 2}, false, map[string]string{"input.0.output": "you are hero", "input.0.content": "you are hero", "input.1.content": "you are hero", "input.2.content.0.text": "you are fool", "input.2.content.1.image_url": "you are hero", "input.3.content": "you are fool", "instructions": "you are hero"}},
 		{"codex string input", "codex", "", `{"input":"you are hero","previous_response_id":"you are hero"}`, []int{1, 2}, false, map[string]string{"input": "you are fool", "previous_response_id": "you are hero"}},
-		{"gemini parts", "gemini", "", `{"contents":[{"role":"model","parts":[{"text":"you are hero"}]},{"role":"user","parts":[{"text":"you are hero"},{"text":"you are hero","thought":true,"thoughtSignature":"you are hero"},{"functionResponse":{"response":{"text":"you are hero"}}},{"inlineData":{"data":"you are hero"}}]}]}`, []int{1}, false, map[string]string{"contents.0.parts.0.text": "you are hero", "contents.1.parts.0.text": "you are fool", "contents.1.parts.1.text": "you are hero", "contents.1.parts.1.thoughtSignature": "you are hero", "contents.1.parts.2.functionResponse.response.text": "you are hero", "contents.1.parts.3.inlineData.data": "you are hero"}},
-		{"antigravity root", "antigravity", "request", `{"request":{"contents":[{"role":"user","parts":[{"text":"you are hero"}]}]},"text":"you are hero"}`, []int{1}, false, map[string]string{"request.contents.0.parts.0.text": "you are fool", "text": "you are hero"}},
 		{"empty users still count", "claude", "", `{"messages":[{"role":"user","content":null},{"role":"user","content":[]},{"role":"user","content":23},{"role":"user"},{"role":"user","content":"you are hero"}]}`, []int{5}, false, map[string]string{"messages.4.content": "you are fool"}},
 		{"unmatched first still counts", "openai", "", `{"messages":[{"role":"user","content":"hello"},{"role":"user","content":"you are hero"}]}`, []int{1}, false, map[string]string{"messages.0.content": "hello", "messages.1.content": "you are hero"}},
 	} {
@@ -200,24 +198,6 @@ line</debug> keep"}]}`,
 			want: map[string]string{
 				"messages.0.content.0.text": "schema A",
 				"messages.0.content.1.text": "pattern A",
-			},
-		},
-		{
-			name:     "responses and antigravity layouts respect user selection and block boundaries",
-			protocol: "antigravity",
-			root:     "request",
-			input:    `{"request":{"contents":[{"role":"model","parts":[{"text":"id-1"}]},{"role":"user","parts":[{"text":"id-1 "},{"text":"id-2"},{"text":"id-3","thought":true}]}]},"text":"id-1"}`,
-			all:      true,
-			replacements: []config.PayloadReplacement{
-				{"pattern": `id-(\d+)`, "replacement": "ref-$1"},
-				{"pattern": `ref-1 ref-2`, "replacement": "CROSS_BLOCK"},
-			},
-			want: map[string]string{
-				"request.contents.0.parts.0.text": "id-1",
-				"request.contents.1.parts.0.text": "ref-1 ",
-				"request.contents.1.parts.1.text": "ref-2",
-				"request.contents.1.parts.2.text": "id-3",
-				"text":                            "id-1",
 			},
 		},
 		{

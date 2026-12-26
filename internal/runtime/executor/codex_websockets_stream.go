@@ -27,7 +27,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	log.Debugf("Executing Codex Websockets stream request with auth ID: %s, model: %s", authID, req.Model)
 	ctx = e.withCodexExtraUserAgents(ctx)
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
-	ctx = helps.WithCodexCommentaryPolicy(ctx, e.cfg)
 	if opts.Alt == "responses/compact" {
 		return nil, statusErr{code: http.StatusBadRequest, msg: "streaming not supported for /responses/compact"}
 	}
@@ -101,7 +100,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	if prepared.upstreamModel != "" && prepared.upstreamModel != baseModel {
 		reporter.SetUpstreamModel(prepared.upstreamModel)
 	}
-	from := prepared.from
 	responseFormat := prepared.responseFormat
 	to := prepared.to
 	preserveNativeOutput := prepared.preserveNativeOutput
@@ -110,7 +108,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	wsURL := prepared.wsURL
 	wsHeaders := prepared.wsHeaders
 	useSIWC := prepared.useSIWC
-	replayScope := prepared.replayScope
+	persistent := prepared.persistent
 	optimizeMultiAgentV2 := prepared.optimizeMultiAgentV2
 	multiAgentV2Conflict := prepared.multiAgentV2Conflict
 	reporter.SetCodexWebsocketMetadata(clientBody)
@@ -346,7 +344,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		bootstrapStart = nowCodexBootstrap()
 	}
 
-	claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
 	var param any
 	outputItemsByIndex := make(map[int64][]byte)
 	var outputItemsFallback [][]byte
@@ -465,14 +462,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					logCodexWebsocketDisconnected(executionSessionID, authID, wsURL, "upstream_error", wsErr)
 					_ = closer.Close()
 				}
-				if errClearReplay := clearCodexReasoningReplayOnWebsocketError(ctx, replayScope, payload); errClearReplay != nil {
-					if isEphemeralSession {
-						closeCodexWebsocketSession(sess, "replay_clear_error")
-					}
-					helps.RecordAPIWebsocketError(ctx, e.cfg, "replay_clear_error", errClearReplay)
-					reporter.PublishFailure(ctx, errClearReplay)
-					return nil, errClearReplay
-				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "upstream_error", wsErr)
 				reporter.PublishFailure(ctx, wsErr)
 				if timeoutReached {
@@ -514,14 +503,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				} else {
 					logCodexWebsocketDisconnected(executionSessionID, authID, wsURL, "terminal_failure", streamErr)
 					_ = closer.Close()
-				}
-				if errClearReplay := clearCodexReasoningReplayOnInvalidSignature(ctx, replayScope, streamErr.StatusCode(), terminalBody); errClearReplay != nil {
-					if isEphemeralSession {
-						closeCodexWebsocketSession(sess, "replay_clear_error")
-					}
-					helps.RecordAPIWebsocketError(ctx, e.cfg, "replay_clear_error", errClearReplay)
-					reporter.PublishFailure(ctx, errClearReplay)
-					return nil, errClearReplay
 				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "upstream_error", streamErr)
 				reporter.PublishFailure(ctx, streamErr)
@@ -580,7 +561,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					completedPayload = patchCodexCompletedOutput(completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if eventType != "response.incomplete" {
-					cacheCodexReasoningReplayFromCompleted(replayScope, completedPayload)
+					persistent.RememberToolCall(completedPayload)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(completedPayload, outputItemsByIndex, outputItemsFallback); ok {
 					reporter.Publish(ctx, detail)
@@ -603,7 +584,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					payload = completedPayload
 				}
 				line := encodeCodexWebsocketAsSSE(payload)
-				currentChunks = helps.TranslateStreamWithClaudeInputTokens(ctx, to, responseFormat, req.Model, originalPayload, clientBody, line, &param, claudeInputTokens)
+				currentChunks = helps.TranslateStreamWithUsage(ctx, to, responseFormat, req.Model, originalPayload, clientBody, line, &param)
 			}
 
 			// !isTerminalEvent is redundant against the closed allow-list, which admits no terminal
@@ -798,16 +779,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					sess.clearActive(conn, readCh)
 					unlockStreamSession()
 				}
-				if errClearReplay := clearCodexReasoningReplayOnWebsocketError(ctx, replayScope, payload); errClearReplay != nil {
-					terminateErr = errClearReplay
-					helps.RecordAPIWebsocketError(ctx, e.cfg, "replay_clear_error", errClearReplay)
-					reporter.PublishFailure(ctx, errClearReplay)
-					_ = send(cliproxyexecutor.StreamChunk{Err: errClearReplay})
-					if emittedPayload {
-						sess.notifyUpstreamDisconnect(wsErr)
-					}
-					return
-				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "upstream_error", wsErr)
 				reporter.PublishFailure(ctx, wsErr)
 				_ = send(cliproxyexecutor.StreamChunk{Err: wsErr})
@@ -816,7 +787,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				}
 				return
 			}
-			if streamErr, terminalBody, ok := codexTerminalFailureErrWithCooling(payload, e.modelLevelCooling()); ok {
+			if streamErr, _, ok := codexTerminalFailureErrWithCooling(payload, e.modelLevelCooling()); ok {
 				terminateReason = "upstream_error"
 				terminateErr = streamErr
 				// Publish the downstream disconnect only after an in-stream error was delivered,
@@ -825,16 +796,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "terminal_failure", streamErr)
 					sess.clearActive(conn, readCh)
 					unlockStreamSession()
-				}
-				if errClearReplay := clearCodexReasoningReplayOnInvalidSignature(ctx, replayScope, streamErr.StatusCode(), terminalBody); errClearReplay != nil {
-					terminateErr = errClearReplay
-					helps.RecordAPIWebsocketError(ctx, e.cfg, "replay_clear_error", errClearReplay)
-					reporter.PublishFailure(ctx, errClearReplay)
-					_ = send(cliproxyexecutor.StreamChunk{Err: errClearReplay})
-					if emittedPayload {
-						sess.notifyUpstreamDisconnect(streamErr)
-					}
-					return
 				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "upstream_error", streamErr)
 				reporter.PublishFailure(ctx, streamErr)
@@ -875,7 +836,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					completedPayload = patchCodexCompletedOutput(completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if eventType != "response.incomplete" {
-					cacheCodexReasoningReplayFromCompleted(replayScope, completedPayload)
+					persistent.RememberToolCall(completedPayload)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(completedPayload, outputItemsByIndex, outputItemsFallback); ok {
 					reporter.Publish(ctx, detail)
@@ -909,7 +870,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 			eventType = ojson.GetBytesNoCopy(payload, "type").String()
 			isIncomplete := eventType == "response.incomplete"
 			line := encodeCodexWebsocketAsSSE(payload)
-			chunks := helps.TranslateStreamWithClaudeInputTokens(ctx, to, responseFormat, req.Model, originalPayload, clientBody, line, &param, claudeInputTokens)
+			chunks := helps.TranslateStreamWithUsage(ctx, to, responseFormat, req.Model, originalPayload, clientBody, line, &param)
 			for i := range chunks {
 				if !send(cliproxyexecutor.StreamChunk{Payload: chunks[i], Incomplete: isIncomplete}) {
 					terminateReason = "context_done"
@@ -937,7 +898,6 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 // codexWebsocketPrepared contains the request pipeline output shared by the
 // ordinary per-response stream and subsequent creates on a duplex connection.
 type codexWebsocketPrepared struct {
-	from                 sdktranslator.Format
 	responseFormat       sdktranslator.Format
 	to                   sdktranslator.Format
 	preserveNativeOutput bool
@@ -947,7 +907,7 @@ type codexWebsocketPrepared struct {
 	wsURL                string
 	wsHeaders            http.Header
 	useSIWC              bool
-	replayScope          codexReasoningReplayScope
+	persistent           *helps.CodexPersistentTurn
 	optimizeMultiAgentV2 bool
 	multiAgentV2Conflict bool
 	sessionInstructions  helps.CodexInstructionTurn
@@ -1052,14 +1012,6 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	helps.NormalizeCodexToolSchemasDoc(doc)
 	multiAgentV2Conflict := helps.HasCodexMultiAgentV2NamespaceConflictDocWithItems(doc, inputItems)
 	inputItems, optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDocWithItems(doc, inputItems, ctx, opts.Headers, e.cfg, auth, isCompat)
-	replayScope, replayChanged, errReplay := applyCodexReasoningReplayCacheRequiredDocWithItems(ctx, from, req, opts, doc, inputItems)
-	if errReplay != nil {
-		return nil, errReplay
-	}
-	if replayChanged {
-		inputItems = nil
-	}
-	replayScope.persistent = persistent
 	inputItems, _ = sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx, "codex websockets executor", doc, inputItems, isCompat, targetModel, baseURL)
 
 	httpURL := strings.TrimSuffix(baseURL, "/") + "/responses"
@@ -1118,7 +1070,6 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	}
 
 	return &codexWebsocketPrepared{
-		from:                 from,
 		responseFormat:       responseFormat,
 		to:                   to,
 		preserveNativeOutput: preserveNativeOutput,
@@ -1128,7 +1079,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		wsURL:                wsURL,
 		wsHeaders:            wsHeaders,
 		useSIWC:              useSIWC,
-		replayScope:          replayScope,
+		persistent:           persistent,
 		optimizeMultiAgentV2: optimizeMultiAgentV2,
 		multiAgentV2Conflict: multiAgentV2Conflict,
 		sessionInstructions:  sessionInstructions,

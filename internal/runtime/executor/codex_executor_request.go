@@ -48,15 +48,10 @@ func translateCodexRequestPairWithUpdateIntent(from, to sdktranslator.Format, mo
 }
 
 func translateCodexRequestPairWithUpdateIntentContext(ctx context.Context, from, to sdktranslator.Format, model string, originalPayload, payload []byte, stream bool, preserveEmptyThinkingBlocks ...bool) ([]byte, []byte, bool, error) {
-	isCompat := len(preserveEmptyThinkingBlocks) > 0 && preserveEmptyThinkingBlocks[0]
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	translate := func(raw []byte) ([]byte, bool, error) {
-		if isCompat && from == sdktranslator.FormatClaude && to == sdktranslator.FormatCodex {
-			body, err := helps.TranslateRequestReturningError(ctx, nil, nil, from, to, model, raw, stream, true)
-			return body, false, err
-		}
 		translated := sdktranslator.TranslateRequestEnvelope(ctx, from, to, sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: raw})
 		return translated.Body, translated.ConfigurationUpdatesChanged, translated.Err
 	}
@@ -91,15 +86,10 @@ func prepareCodexOriginalPayloadMode(cfg *config.Config, executor, model, protoc
 }
 
 func translateCodexRequestPairDocWithUpdateIntentContext(ctx context.Context, from, to sdktranslator.Format, model string, originalPayload, payload []byte, stream bool, preserveEmptyThinkingBlocks ...bool) ([]byte, *ojson.Doc, []ojson.Result, bool, error) {
-	isCompat := len(preserveEmptyThinkingBlocks) > 0 && preserveEmptyThinkingBlocks[0]
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	translateDoc := func(raw []byte) (*ojson.Doc, []ojson.Result, bool, error) {
-		if isCompat && from == sdktranslator.FormatClaude && to == sdktranslator.FormatCodex {
-			body, err := helps.TranslateRequestReturningError(ctx, nil, nil, from, to, model, raw, stream, true)
-			return ojson.NewDoc(body), nil, false, err
-		}
 		translated := sdktranslator.TranslateRequestEnvelopeDoc(ctx, from, to, sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: raw})
 		return translated.Doc, translated.InputItems, translated.ConfigurationUpdatesChanged, translated.Err
 	}
@@ -116,12 +106,8 @@ func translateCodexRequestPairDocWithUpdateIntentContext(ctx context.Context, fr
 		return doc.Bytes(), doc, inputItems, changed, nil
 	}
 	var originalTranslated []byte
-	if isCompat && from == sdktranslator.FormatClaude && to == sdktranslator.FormatCodex {
-		originalTranslated, _ = helps.TranslateRequestReturningError(ctx, nil, nil, from, to, model, originalPayload, stream, true)
-	} else {
-		originalEnv := sdktranslator.TranslateRequestEnvelope(ctx, from, to, sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: originalPayload})
-		originalTranslated = originalEnv.Body
-	}
+	originalEnv := sdktranslator.TranslateRequestEnvelope(ctx, from, to, sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: originalPayload})
+	originalTranslated = originalEnv.Body
 	doc, inputItems, changed, err := translateDoc(payload)
 	return originalTranslated, doc, inputItems, changed, err
 }
@@ -243,26 +229,9 @@ func normalizeCodexHTTPOptionsDoc(doc *ojson.Doc, stream bool) {
 
 func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headers http.Header) (string, error) {
 	isChat := sourceFormatEqual(from, sdktranslator.FormatOpenAI)
-	isClaude := sourceFormatEqual(from, sdktranslator.FormatClaude)
-	if isClaude {
-		modelName := ""
-		if doc != nil {
-			modelName = strings.TrimSpace(doc.Get("model").String())
-		}
-		if modelName == "" {
-			modelName = thinking.ParseSuffix(req.Model).ModelName
-		}
-		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, headers)
-		if errCache != nil {
-			return "", errCache
-		}
-		if ok && cached.ID != "" {
-			return cached.ID, nil
-		}
-	}
-	if isChat || isClaude || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+	if isChat || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
 		key := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String()
-		if isChat || isClaude {
+		if isChat {
 			key = strings.TrimSpace(key)
 		}
 		if key != "" {
@@ -272,12 +241,10 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 	if sessionID := helps.ProviderSessionUUID("codex", req.Metadata); sessionID != "" {
 		return sessionID, nil
 	}
-	if isChat || isClaude {
+	if isChat {
 		if sessionID := helps.CodexHeaderSessionUUID(ctx, req.Metadata); sessionID != "" {
 			return sessionID, nil
 		}
-	}
-	if isChat {
 		if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
 			return uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String(), nil
 		}
@@ -1113,9 +1080,6 @@ func ensureImageGenerationToolDocWithItems(doc *ojson.Doc, inputItems []ojson.Re
 	docModelName := strings.TrimSpace(thinking.ParseSuffix(doc.Get("model").String()).ModelName)
 	if modelName == "" {
 		modelName = docModelName
-	}
-	if helps.CodexModelSkipsAutoImageGeneration(modelName) || (docModelName != "" && docModelName != modelName && helps.CodexModelSkipsAutoImageGeneration(docModelName)) {
-		return false
 	}
 	if isCodexResponsesLiteRequestForAuthDoc(doc, modelName, auth, headers) {
 		return false

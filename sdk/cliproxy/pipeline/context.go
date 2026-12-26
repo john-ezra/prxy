@@ -6,10 +6,9 @@ import (
 
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
-// Context encapsulates execution state shared across middleware, translators, and executors.
+// Context encapsulates execution state shared across middleware and executors.
 type Context struct {
 	// Request encapsulates the provider facing request payload.
 	Request cliproxyexecutor.Request
@@ -17,8 +16,6 @@ type Context struct {
 	Options cliproxyexecutor.Options
 	// Auth references the credential selected for execution.
 	Auth *cliproxyauth.Auth
-	// Translator represents the pipeline responsible for schema adaptation.
-	Translator *sdktranslator.Pipeline
 	// HTTPClient allows middleware to customise the outbound transport per request.
 	HTTPClient *http.Client
 }

@@ -40,7 +40,6 @@ func (h *Handler) RefreshModelDefinitions(c *gin.Context) {
 			"error":             errRefresh.Error(),
 			"catalog":           result.Catalog,
 			"codex_catalog":     result.CodexCatalog,
-			"devin_catalog":     result.DevinCatalog,
 			"sources":           result.Sources,
 			"catalogs":          result.Catalogs,
 			"changed_providers": result.ChangedProviders,
@@ -53,7 +52,6 @@ func (h *Handler) RefreshModelDefinitions(c *gin.Context) {
 		"status":            "ok",
 		"catalog":           result.Catalog,
 		"codex_catalog":     result.CodexCatalog,
-		"devin_catalog":     result.DevinCatalog,
 		"sources":           result.Sources,
 		"catalogs":          result.Catalogs,
 		"changed_providers": result.ChangedProviders,
@@ -78,26 +76,13 @@ func (h *Handler) GetStaticModelDefinitions(c *gin.Context) {
 	fromPluginStatic := false
 	isV8 := c.GetBool(ConfigV8ContextKey)
 	var candidates []*registry.ModelInfo
-	if isV8 && (normalizedChannel == "antigravity" || !fromStatic || h.hasAuthModelProvider(normalizedChannel)) {
+	if isV8 && (!fromStatic || h.hasAuthModelProvider(normalizedChannel)) {
 		candidates = registry.GetGlobalRegistry().GetModelCandidatesByProvider(normalizedChannel)
 	}
 	if !fromStatic {
 		models, fromPluginStatic = h.pluginStaticModelDefinitionsByChannel(channel)
 		if !fromPluginStatic && len(candidates) == 0 {
 			models = sortedAvailableModelsByProvider(channel)
-		}
-	}
-	if (fromStatic || fromPluginStatic) && isV8 && (normalizedChannel == "copilot" || normalizedChannel == "devin") {
-		// Expose the same IDs used for OAuth rules before aliases and credential prefixes.
-		prefix := normalizedChannel + "/"
-		for _, model := range models {
-			if model == nil {
-				continue
-			}
-			id := strings.TrimSpace(model.ID)
-			if id != "" && !strings.HasPrefix(id, prefix) {
-				model.ID = prefix + id
-			}
 		}
 	}
 	if isV8 && len(candidates) > 0 {

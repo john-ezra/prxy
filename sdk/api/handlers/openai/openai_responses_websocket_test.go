@@ -1068,7 +1068,7 @@ func (e *websocketAuthCaptureExecutor) AuthIDs() []string {
 	return append([]string(nil), e.authIDs...)
 }
 
-func (e *websocketPinnedFailoverExecutor) Identifier() string { return "xai" }
+func (e *websocketPinnedFailoverExecutor) Identifier() string { return "codex" }
 
 func (e *websocketPinnedFailoverExecutor) Execute(context.Context, *coreauth.Auth, coreexecutor.Request, coreexecutor.Options) (coreexecutor.Response, error) {
 	return coreexecutor.Response{}, errors.New("not implemented")
@@ -3065,7 +3065,7 @@ func TestResponsesWebsocketTimelineRecordsDisconnectEvent(t *testing.T) {
 func TestResponsesWebsocketMirrorsUpstreamMessageTooBigDisconnect(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	for _, provider := range []string{"codex", "xai"} {
+	for _, provider := range []string{"codex"} {
 		t.Run(provider, func(t *testing.T) {
 			executor := &websocketUpstreamDisconnectExecutor{provider: provider, subscribed: make(chan string, 1)}
 			manager := coreauth.NewManager(nil, nil, nil)
@@ -3514,248 +3514,6 @@ func TestResponsesWebsocketCodexWebsocketPassthroughPassesCompactedRequestWithou
 	}
 }
 
-func TestResponsesWebsocketXAIWebsocketPassthroughKeepsNativeIncrementalRequest(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	modelName := "xai-websocket-passthrough-model"
-	executor := &websocketDirectCaptureExecutor{provider: "xai", done: make(chan struct{})}
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{
-		ID:         "auth-xai-ws",
-		Provider:   "xai",
-		Status:     coreauth.StatusActive,
-		Attributes: map[string]string{"websockets": "true"},
-	}
-	if _, err := manager.Register(context.Background(), auth); err != nil {
-		t.Fatalf("Register auth: %v", err)
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: modelName}})
-	t.Cleanup(func() {
-		registry.GetGlobalRegistry().UnregisterClient(auth.ID)
-	})
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	h := NewOpenAIResponsesAPIHandler(base)
-	router := gin.New()
-	router.GET("/v1/responses/ws", h.ResponsesWebsocket)
-
-	server := httptest.NewServer(router)
-	defer server.Close()
-
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/responses/ws"
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("dial websocket: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	firstRequest := []byte(fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"type":"message","id":"msg-1","role":"user","content":"first"}]}`, modelName))
-	if errWrite := conn.WriteMessage(websocket.TextMessage, firstRequest); errWrite != nil {
-		t.Fatalf("write first websocket message: %v", errWrite)
-	}
-	if _, _, errRead := conn.ReadMessage(); errRead != nil {
-		t.Fatalf("read first websocket response: %v", errRead)
-	}
-
-	secondRequest := []byte(`{"type":"response.create","previous_response_id":"resp-1","input":[{"type":"message","id":"msg-2","role":"user","content":"second"}]}`)
-	if errWrite := conn.WriteMessage(websocket.TextMessage, secondRequest); errWrite != nil {
-		t.Fatalf("write second websocket message: %v", errWrite)
-	}
-	if _, _, errRead := conn.ReadMessage(); errRead != nil {
-		t.Fatalf("read second websocket response: %v", errRead)
-	}
-
-	select {
-	case <-executor.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for websocket passthrough")
-	}
-
-	payloads := executor.Payloads()
-	if len(payloads) != 2 {
-		t.Fatalf("xai websocket payload count = %d, want 2", len(payloads))
-	}
-	secondPayload := payloads[1]
-	if got := ojson.GetBytesNoCopy(secondPayload, "type").String(); got != wsRequestTypeCreate {
-		t.Fatalf("incremental xai payload type = %q, want %q: %s", got, wsRequestTypeCreate, secondPayload)
-	}
-	if got := ojson.GetBytesNoCopy(secondPayload, "model").String(); got != modelName {
-		t.Fatalf("second xai payload model = %s, want %s", got, modelName)
-	}
-	if got := ojson.GetBytesNoCopy(secondPayload, "previous_response_id").String(); got != "resp-1" {
-		t.Fatalf("second xai previous_response_id = %q, want resp-1: %s", got, secondPayload)
-	}
-	input := ojson.GetBytesNoCopy(secondPayload, "input").Array()
-	if len(input) != 1 || input[0].Get("id").String() != "msg-2" {
-		t.Fatalf("second xai incremental input is not the client delta: %s", secondPayload)
-	}
-	authIDs := executor.AuthIDs()
-	if len(authIDs) != 2 || authIDs[0] != "auth-xai-ws" || authIDs[1] != "auth-xai-ws" {
-		t.Fatalf("xai websocket auth IDs = %v, want [auth-xai-ws auth-xai-ws]", authIDs)
-	}
-	if got := executor.RequiredUpstreamWebsocketFlags(); len(got) != 2 || got[0] || !got[1] {
-		t.Fatalf("required upstream websocket flags = %v, want [false true]", got)
-	}
-}
-
-func TestResponsesWebsocketFullRequestCanRouteFromNativeWebsocketToBuiltInProvider(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	const sourceModel = "codex-provider-route-source"
-	const targetModel = "claude-provider-route-target"
-	codexExecutor := &websocketDirectCaptureExecutor{provider: "codex", streamItems: true}
-	claudeExecutor := &websocketDirectCaptureExecutor{provider: "claude", streamItems: true}
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(codexExecutor)
-	manager.RegisterExecutor(claudeExecutor)
-	codexAuth := &coreauth.Auth{
-		ID:         "auth-codex-provider-route",
-		Provider:   "codex",
-		Status:     coreauth.StatusActive,
-		Attributes: map[string]string{"websockets": "true"},
-	}
-	claudeAuth := &coreauth.Auth{
-		ID:       "auth-claude-provider-route",
-		Provider: "claude",
-		Status:   coreauth.StatusActive,
-	}
-	for _, auth := range []*coreauth.Auth{codexAuth, claudeAuth} {
-		if _, err := manager.Register(context.Background(), auth); err != nil {
-			t.Fatalf("Register auth %s: %v", auth.ID, err)
-		}
-	}
-	registry.GetGlobalRegistry().RegisterClient(codexAuth.ID, codexAuth.Provider, []*registry.ModelInfo{{ID: sourceModel}})
-	registry.GetGlobalRegistry().RegisterClient(claudeAuth.ID, claudeAuth.Provider, []*registry.ModelInfo{{ID: targetModel}})
-	t.Cleanup(func() {
-		registry.GetGlobalRegistry().UnregisterClient(codexAuth.ID)
-		registry.GetGlobalRegistry().UnregisterClient(claudeAuth.ID)
-	})
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	base.SetModelRouterHost(&websocketProviderRouteHost{})
-	h := NewOpenAIResponsesAPIHandler(base)
-	router := gin.New()
-	router.GET("/v1/responses/ws", h.ResponsesWebsocket)
-	server := httptest.NewServer(router)
-	defer server.Close()
-
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/responses/ws"
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("dial websocket: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	firstRequest := []byte(fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"type":"message","id":"msg-1"}],"client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true"}}`, sourceModel))
-	if errWrite := conn.WriteMessage(websocket.TextMessage, firstRequest); errWrite != nil {
-		t.Fatalf("write first websocket message: %v", errWrite)
-	}
-	if _, _, errRead := conn.ReadMessage(); errRead != nil {
-		t.Fatalf("read first websocket response: %v", errRead)
-	}
-	_, nativeResponse, errRead := conn.ReadMessage()
-	if errRead != nil || ojson.GetBytesNoCopy(nativeResponse, "response.output").Raw != "[]" {
-		t.Fatalf("native completion = %s, error = %v", nativeResponse, errRead)
-	}
-
-	routedRequest := []byte(fmt.Sprintf(`{"type":"response.create","model":%q,"route_to_claude":true,"input":[{"type":"message","id":"msg-routed"}],"client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true"}}`, sourceModel))
-	if errWrite := conn.WriteMessage(websocket.TextMessage, routedRequest); errWrite != nil {
-		t.Fatalf("write routed websocket message: %v", errWrite)
-	}
-	if _, _, errRead := conn.ReadMessage(); errRead != nil {
-		t.Fatalf("read routed output item: %v", errRead)
-	}
-	_, response, errRead := conn.ReadMessage()
-	if errRead != nil {
-		t.Fatalf("read routed websocket response: %v", errRead)
-	}
-	if got := ojson.GetBytesNoCopy(response, "type").String(); got != wsEventTypeCompleted {
-		t.Fatalf("routed response type = %q, want %q: %s", got, wsEventTypeCompleted, response)
-	}
-	t.Logf("native completion: %s; routed completion: %s", nativeResponse, response)
-	if got := ojson.GetBytesNoCopy(response, "response.output.0.id").String(); got != "out-1" {
-		t.Fatalf("cross-provider output repair lost: %s", response)
-	}
-	if got := len(codexExecutor.Payloads()); got != 1 {
-		t.Fatalf("codex payload count = %d, want 1", got)
-	}
-	claudePayloads := claudeExecutor.Payloads()
-	if len(claudePayloads) != 1 {
-		t.Fatalf("claude payload count = %d, want 1", len(claudePayloads))
-	}
-	if got := claudeExecutor.Models(); len(got) != 1 || got[0] != targetModel {
-		t.Fatalf("routed models = %v, want [%s]", got, targetModel)
-	}
-}
-
-func TestResponsesWebsocketHidesProviderRouteAuthFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	const sourceModel = "codex-provider-route-failure-source"
-	const targetModel = "claude-provider-route-target"
-	codexExecutor := &websocketDirectCaptureExecutor{provider: "codex"}
-	claudeExecutor := &websocketDirectCaptureExecutor{provider: "claude", failStatus: http.StatusUnauthorized}
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(codexExecutor)
-	manager.RegisterExecutor(claudeExecutor)
-	codexAuth := &coreauth.Auth{ID: "auth-codex-provider-route-failure", Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "true"}}
-	claudeAuth := &coreauth.Auth{ID: "auth-claude-provider-route-failure", Provider: "claude", Status: coreauth.StatusActive}
-	for _, auth := range []*coreauth.Auth{codexAuth, claudeAuth} {
-		if _, err := manager.Register(context.Background(), auth); err != nil {
-			t.Fatalf("Register auth %s: %v", auth.ID, err)
-		}
-	}
-	registry.GetGlobalRegistry().RegisterClient(codexAuth.ID, codexAuth.Provider, []*registry.ModelInfo{{ID: sourceModel}})
-	registry.GetGlobalRegistry().RegisterClient(claudeAuth.ID, claudeAuth.Provider, []*registry.ModelInfo{{ID: targetModel}})
-	t.Cleanup(func() {
-		registry.GetGlobalRegistry().UnregisterClient(codexAuth.ID)
-		registry.GetGlobalRegistry().UnregisterClient(claudeAuth.ID)
-	})
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	base.SetModelRouterHost(&websocketProviderRouteHost{})
-	h := NewOpenAIResponsesAPIHandler(base)
-	router := gin.New()
-	router.GET("/v1/responses/ws", h.ResponsesWebsocket)
-	server := httptest.NewServer(router)
-	defer server.Close()
-
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/responses/ws"
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("dial websocket: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	firstRequest := fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"type":"message","id":"msg-1"}]}`, sourceModel)
-	if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(firstRequest)); errWrite != nil {
-		t.Fatalf("write first request: %v", errWrite)
-	}
-	_, firstResponse, errRead := conn.ReadMessage()
-	if errRead != nil {
-		t.Fatalf("read first response: %v", errRead)
-	}
-	if got := ojson.GetBytesNoCopy(firstResponse, "type").String(); got != wsEventTypeCompleted {
-		t.Fatalf("first response type = %q, want %q: %s", got, wsEventTypeCompleted, firstResponse)
-	}
-
-	routedRequest := fmt.Sprintf(`{"type":"response.create","model":%q,"route_to_claude":true,"input":[{"type":"message","id":"msg-routed"}]}`, sourceModel)
-	if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(routedRequest)); errWrite != nil {
-		t.Fatalf("write routed request: %v", errWrite)
-	}
-	if _, response, errRead := conn.ReadMessage(); errRead == nil {
-		t.Fatalf("credential error was exposed to the client: %s", response)
-	}
-
-	if got := len(codexExecutor.Payloads()); got != 1 {
-		t.Fatalf("codex payload count = %d, want 1", got)
-	}
-	if got := len(claudeExecutor.Payloads()); got != 1 {
-		t.Fatalf("claude payload count = %d, want 1", got)
-	}
-}
-
 func TestResponsesWebsocketDeltaRouteToBuiltInProviderRequiresFullReplay(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -3826,13 +3584,13 @@ func TestResponsesWebsocketDeltaRouteToBuiltInProviderRequiresFullReplay(t *test
 func TestResponsesWebsocketClosesForHTTPReplayWhenWebsocketEligibilityChanges(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	modelName := "xai-websocket-mode-change-model"
-	executor := &websocketDirectCaptureExecutor{provider: "xai", done: make(chan struct{})}
+	modelName := "codex-websocket-mode-change-model"
+	executor := &websocketDirectCaptureExecutor{provider: "codex", done: make(chan struct{})}
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
 	auth := &coreauth.Auth{
-		ID:         "auth-xai-mode-change",
-		Provider:   "xai",
+		ID:         "auth-codex-mode-change",
+		Provider:   "codex",
 		Status:     coreauth.StatusActive,
 		Attributes: map[string]string{"websockets": "true"},
 	}
@@ -4206,133 +3964,6 @@ func TestResponsesWebsocketExposesItemNotPersistedAndRecoversOnReconnect(t *test
 	}
 }
 
-func TestResponsesWebsocketSwitchesPinnedAuthAcrossProviders(t *testing.T) {
-	for _, testCase := range []struct {
-		name                      string
-		xaiWebsockets             bool
-		returnToDifferentXAIModel bool
-	}{
-		{name: "xai SSE", xaiWebsockets: false},
-		{name: "xai websocket", xaiWebsockets: true},
-		{name: "xai websocket different model", xaiWebsockets: true, returnToDifferentXAIModel: true},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
-
-			xaiModel := "xai-provider-switch-" + strings.ReplaceAll(testCase.name, " ", "-")
-			returnXAIModel := xaiModel
-			if testCase.returnToDifferentXAIModel {
-				returnXAIModel += "-return"
-			}
-			codexModel := "codex-provider-switch-" + strings.ReplaceAll(testCase.name, " ", "-")
-			xaiExecutor := &websocketDirectCaptureExecutor{provider: "xai"}
-			codexExecutor := &websocketDirectCaptureExecutor{provider: "codex"}
-
-			xaiAuth := &coreauth.Auth{
-				ID:       "auth-" + xaiModel,
-				Provider: "xai",
-				Status:   coreauth.StatusActive,
-			}
-			if testCase.xaiWebsockets {
-				xaiAuth.Attributes = map[string]string{"websockets": "true"}
-			}
-			codexAuth := &coreauth.Auth{
-				ID:         "auth-" + codexModel,
-				Provider:   "codex",
-				Status:     coreauth.StatusActive,
-				Attributes: map[string]string{"websockets": "true"},
-			}
-			selector := &orderedWebsocketSelector{order: []string{xaiAuth.ID, codexAuth.ID}}
-			manager := coreauth.NewManager(nil, selector, nil)
-			manager.RegisterExecutor(xaiExecutor)
-			manager.RegisterExecutor(codexExecutor)
-			if _, errRegister := manager.Register(context.Background(), xaiAuth); errRegister != nil {
-				t.Fatalf("Register xAI auth: %v", errRegister)
-			}
-			if _, errRegister := manager.Register(context.Background(), codexAuth); errRegister != nil {
-				t.Fatalf("Register Codex auth: %v", errRegister)
-			}
-
-			registry.GetGlobalRegistry().RegisterClient(xaiAuth.ID, xaiAuth.Provider, []*registry.ModelInfo{{ID: xaiModel}})
-			registry.GetGlobalRegistry().RegisterClient(codexAuth.ID, codexAuth.Provider, []*registry.ModelInfo{{ID: codexModel}})
-			registeredAuthIDs := []string{xaiAuth.ID, codexAuth.ID}
-			if testCase.xaiWebsockets {
-				xaiAlternateAuth := &coreauth.Auth{
-					ID:         "auth-alternate-" + xaiModel,
-					Provider:   "xai",
-					Status:     coreauth.StatusActive,
-					Attributes: map[string]string{"websockets": "true"},
-				}
-				selector.order = append(selector.order, xaiAlternateAuth.ID)
-				if _, errRegister := manager.Register(context.Background(), xaiAlternateAuth); errRegister != nil {
-					t.Fatalf("Register alternate xAI auth: %v", errRegister)
-				}
-				alternateModels := []*registry.ModelInfo{{ID: xaiModel}}
-				if testCase.returnToDifferentXAIModel {
-					alternateModels = []*registry.ModelInfo{{ID: returnXAIModel}}
-				}
-				registry.GetGlobalRegistry().RegisterClient(xaiAlternateAuth.ID, xaiAlternateAuth.Provider, alternateModels)
-				registeredAuthIDs = append(registeredAuthIDs, xaiAlternateAuth.ID)
-			}
-			t.Cleanup(func() {
-				for _, authID := range registeredAuthIDs {
-					registry.GetGlobalRegistry().UnregisterClient(authID)
-				}
-			})
-
-			base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-			h := NewOpenAIResponsesAPIHandler(base)
-			router := gin.New()
-			router.GET("/v1/responses/ws", h.ResponsesWebsocket)
-
-			server := httptest.NewServer(router)
-			defer server.Close()
-
-			wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/responses/ws"
-			conn, _, errDial := websocket.DefaultDialer.Dial(wsURL, nil)
-			if errDial != nil {
-				t.Fatalf("dial websocket: %v", errDial)
-			}
-			defer func() {
-				if errClose := conn.Close(); errClose != nil {
-					t.Errorf("close websocket: %v", errClose)
-				}
-			}()
-
-			requests := []string{
-				fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"type":"message","id":"msg-xai-1"}]}`, xaiModel),
-				fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"type":"message","id":"msg-codex-1"}]}`, codexModel),
-				fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"type":"message","id":"msg-xai-2"}]}`, returnXAIModel),
-				`{"type":"response.create","input":[{"type":"message","id":"msg-xai-3"}]}`,
-			}
-			for index, request := range requests {
-				turn := index + 1
-				if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(request)); errWrite != nil {
-					t.Fatalf("write websocket message %d: %v", turn, errWrite)
-				}
-				_, payload, errRead := conn.ReadMessage()
-				if errRead != nil {
-					t.Fatalf("read websocket response %d: %v", turn, errRead)
-				}
-				if got := ojson.GetBytesNoCopy(payload, "type").String(); got != wsEventTypeCompleted {
-					t.Fatalf("response %d type = %s, want %s: %s", turn, got, wsEventTypeCompleted, payload)
-				}
-			}
-
-			wantReturnAuthID := xaiAuth.ID
-			if testCase.returnToDifferentXAIModel {
-				wantReturnAuthID = "auth-alternate-" + xaiModel
-			}
-			if got := xaiExecutor.AuthIDs(); len(got) != 3 || got[0] != xaiAuth.ID || got[1] != wantReturnAuthID || got[2] != wantReturnAuthID {
-				t.Fatalf("xAI auth IDs = %v, want [%s %s %s]", got, xaiAuth.ID, wantReturnAuthID, wantReturnAuthID)
-			}
-			if got := codexExecutor.AuthIDs(); len(got) != 1 || got[0] != codexAuth.ID {
-				t.Fatalf("Codex auth IDs = %v, want [%s]", got, codexAuth.ID)
-			}
-		})
-	}
-}
-
 func TestResponsesWebsocketPinnedAuthMatchesModel(t *testing.T) {
 	handler := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil)))
 	modelA := "xai-pinned-auth-model-a"
@@ -4399,56 +4030,6 @@ func TestWebsocketUpstreamSupportsIncrementalInputForModel(t *testing.T) {
 	h := NewOpenAIResponsesAPIHandler(base)
 	if !h.websocketUpstreamSupportsIncrementalInputForModel("test-model") {
 		t.Fatalf("expected websocket-capable upstream for test-model")
-	}
-}
-
-func TestWebsocketUpstreamSupportsIncrementalInputForXAI(t *testing.T) {
-	manager := coreauth.NewManager(nil, nil, nil)
-	auth := &coreauth.Auth{
-		ID:         "auth-xai-ws",
-		Provider:   "xai",
-		Status:     coreauth.StatusActive,
-		Attributes: map[string]string{"websockets": "true"},
-	}
-	if _, err := manager.Register(context.Background(), auth); err != nil {
-		t.Fatalf("Register auth: %v", err)
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "xai-test-model"}})
-	t.Cleanup(func() {
-		registry.GetGlobalRegistry().UnregisterClient(auth.ID)
-	})
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	h := NewOpenAIResponsesAPIHandler(base)
-	if !h.websocketUpstreamSupportsIncrementalInputForModel("xai-test-model") {
-		t.Fatalf("expected xai websocket upstream to support previous_response_id incremental input")
-	}
-}
-
-func TestResponsesWebsocketUsesUpstreamWebsocketPassthroughForXAI(t *testing.T) {
-	manager := coreauth.NewManager(nil, nil, nil)
-	executor := &websocketProviderCaptureExecutor{provider: "xai"}
-	manager.RegisterExecutor(executor)
-
-	modelName := "xai-passthrough-model"
-	auth := &coreauth.Auth{
-		ID:         "auth-xai-ws",
-		Provider:   "xai",
-		Status:     coreauth.StatusActive,
-		Attributes: map[string]string{"websockets": "true"},
-	}
-	if _, err := manager.Register(context.Background(), auth); err != nil {
-		t.Fatalf("Register auth: %v", err)
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: modelName}})
-	t.Cleanup(func() {
-		registry.GetGlobalRegistry().UnregisterClient(auth.ID)
-	})
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	h := NewOpenAIResponsesAPIHandler(base)
-	if !h.responsesWebsocketUsesUpstreamWebsocketPassthrough(modelName) {
-		t.Fatalf("expected xai websocket upstream passthrough for %s", modelName)
 	}
 }
 
@@ -6463,18 +6044,18 @@ func TestResponsesWebsocketPinsOnlyWebsocketCapableAuth(t *testing.T) {
 func TestResponsesWebsocketUsesNativeIncrementalAfterPinningWebsocketAuthFromMixedPool(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	modelName := "xai-mixed-pool-model"
+	modelName := "codex-mixed-pool-model"
 	selector := &orderedWebsocketSelector{order: []string{"auth-http", "auth-ws"}}
-	executor := &websocketDirectCaptureExecutor{provider: "xai"}
+	executor := &websocketDirectCaptureExecutor{provider: "codex"}
 	manager := coreauth.NewManager(nil, selector, nil)
 	manager.RegisterExecutor(executor)
-	authHTTP := &coreauth.Auth{ID: "auth-http", Provider: "xai", Status: coreauth.StatusActive}
+	authHTTP := &coreauth.Auth{ID: "auth-http", Provider: "codex", Status: coreauth.StatusActive}
 	if _, err := manager.Register(context.Background(), authHTTP); err != nil {
 		t.Fatalf("Register HTTP auth: %v", err)
 	}
 	authWS := &coreauth.Auth{
 		ID:         "auth-ws",
-		Provider:   "xai",
+		Provider:   "codex",
 		Status:     coreauth.StatusActive,
 		Attributes: map[string]string{"websockets": "true"},
 	}
@@ -6695,7 +6276,7 @@ type websocketPinnedPrematureCloseExecutor struct {
 	payloads map[string][][]byte
 }
 
-func (e *websocketPinnedPrematureCloseExecutor) Identifier() string { return "xai" }
+func (e *websocketPinnedPrematureCloseExecutor) Identifier() string { return "codex" }
 
 func (e *websocketPinnedPrematureCloseExecutor) Execute(context.Context, *coreauth.Auth, coreexecutor.Request, coreexecutor.Options) (coreexecutor.Response, error) {
 	return coreexecutor.Response{}, errors.New("not implemented")

@@ -17,37 +17,6 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse(t *testing.T) {
 	falseVal := false
 	cfg := &Config{
 		Port: 8317,
-		VertexCompatAPIKey: []VertexCompatKey{
-			{
-				APIKey:       "vertex-key-1",
-				OpenAPI:      &falseVal,
-				Interactions: &falseVal,
-				Models: []VertexCompatModel{
-					{
-						Name:    "gemini-2.5-pro",
-						Alias:   "g25",
-						OpenAPI: &falseVal,
-					},
-				},
-			},
-		},
-		OAuthModelAlias: map[string][]OAuthModelAlias{
-			"vertex": {
-				{
-					Name:    "gemini-2.5-pro",
-					Alias:   "g25-oauth",
-					OpenAPI: &falseVal,
-				},
-			},
-		},
-		OAuthSettings: map[string][]OAuthModelSetting{
-			"vertex": {
-				{
-					Name:    "gemini-2.5-pro",
-					OpenAPI: &falseVal,
-				},
-			},
-		},
 		CodexKey: []CodexKey{
 			{
 				APIKey:               "codex-key-1",
@@ -84,24 +53,6 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse(t *testing.T) {
 	if errLoad != nil {
 		t.Fatalf("LoadConfigOptional() error = %v", errLoad)
 	}
-	if len(loaded.VertexCompatAPIKey) != 1 {
-		t.Fatalf("len(loaded.VertexCompatAPIKey) = %d, want 1", len(loaded.VertexCompatAPIKey))
-	}
-	if loaded.VertexCompatAPIKey[0].OpenAPI == nil || *loaded.VertexCompatAPIKey[0].OpenAPI {
-		t.Fatalf("loaded.VertexCompatAPIKey[0].OpenAPI = %v, want explicit false\nsaved YAML:\n%s", loaded.VertexCompatAPIKey[0].OpenAPI, savedBytes)
-	}
-	if loaded.VertexCompatAPIKey[0].Interactions == nil || *loaded.VertexCompatAPIKey[0].Interactions {
-		t.Fatalf("loaded.VertexCompatAPIKey[0].Interactions = %v, want explicit false\nsaved YAML:\n%s", loaded.VertexCompatAPIKey[0].Interactions, savedBytes)
-	}
-	if len(loaded.VertexCompatAPIKey[0].Models) != 1 || loaded.VertexCompatAPIKey[0].Models[0].OpenAPI == nil || *loaded.VertexCompatAPIKey[0].Models[0].OpenAPI {
-		t.Fatalf("loaded.VertexCompatAPIKey[0].Models[0].OpenAPI = %+v, want explicit false\nsaved YAML:\n%s", loaded.VertexCompatAPIKey[0].Models, savedBytes)
-	}
-	if alias := loaded.OAuthModelAlias["vertex"]; len(alias) != 1 || alias[0].OpenAPI == nil || *alias[0].OpenAPI {
-		t.Fatalf("loaded.OAuthModelAlias[vertex] = %+v, want explicit false OpenAPI\nsaved YAML:\n%s", alias, savedBytes)
-	}
-	if settings := loaded.OAuthSettings["vertex"]; len(settings) != 1 || settings[0].OpenAPI == nil || *settings[0].OpenAPI {
-		t.Fatalf("loaded.OAuthSettings[vertex] = %+v, want explicit false OpenAPI\nsaved YAML:\n%s", settings, savedBytes)
-	}
 	if len(loaded.CodexKey) != 1 {
 		t.Fatalf("len(loaded.CodexKey) = %d, want 1", len(loaded.CodexKey))
 	}
@@ -112,7 +63,7 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse(t *testing.T) {
 
 func TestSaveConfigPreserveComments_PointerBoolExplicitFalse_ExistingEntriesAndReset(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	initialYAML := "port: 8317\nvertex-api-key:\n  - api-key: vertex-key-1\ncodex-api-key:\n  - api-key: codex-key-1\n    base-url: https://example.invalid\n"
+	initialYAML := "port: 8317\ncodex-api-key:\n  - api-key: codex-key-1\n    base-url: https://example.invalid\n"
 	if errWrite := os.WriteFile(configPath, []byte(initialYAML), 0o600); errWrite != nil {
 		t.Fatalf("os.WriteFile() error = %v", errWrite)
 	}
@@ -120,13 +71,6 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse_ExistingEntriesAndR
 	falseVal := false
 	cfg := &Config{
 		Port: 8317,
-		VertexCompatAPIKey: []VertexCompatKey{
-			{
-				APIKey:       "vertex-key-1",
-				OpenAPI:      &falseVal,
-				Interactions: &falseVal,
-			},
-		},
 		CodexKey: []CodexKey{
 			{
 				APIKey:               "codex-key-1",
@@ -144,19 +88,11 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse_ExistingEntriesAndR
 	if errLoad != nil {
 		t.Fatalf("LoadConfigOptional() error = %v", errLoad)
 	}
-	if loaded.VertexCompatAPIKey[0].OpenAPI == nil || *loaded.VertexCompatAPIKey[0].OpenAPI {
-		t.Fatalf("existing vertex entry OpenAPI = %v, want explicit false", loaded.VertexCompatAPIKey[0].OpenAPI)
-	}
-	if loaded.VertexCompatAPIKey[0].Interactions == nil || *loaded.VertexCompatAPIKey[0].Interactions {
-		t.Fatalf("existing vertex entry Interactions = %v, want explicit false", loaded.VertexCompatAPIKey[0].Interactions)
-	}
 	if loaded.CodexKey[0].DisableCodexCloaking == nil || *loaded.CodexKey[0].DisableCodexCloaking {
 		t.Fatalf("existing codex entry DisableCodexCloaking = %v, want explicit false", loaded.CodexKey[0].DisableCodexCloaking)
 	}
 
 	// Clearing overrides back to nil must remove them on subsequent save.
-	cfg.VertexCompatAPIKey[0].OpenAPI = nil
-	cfg.VertexCompatAPIKey[0].Interactions = nil
 	cfg.CodexKey[0].DisableCodexCloaking = nil
 	if errSave := SaveConfigPreserveComments(configPath, cfg); errSave != nil {
 		t.Fatalf("second SaveConfigPreserveComments() error = %v", errSave)
@@ -165,12 +101,6 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse_ExistingEntriesAndR
 	reloaded, errReload := LoadConfigOptional(configPath, false)
 	if errReload != nil {
 		t.Fatalf("second LoadConfigOptional() error = %v", errReload)
-	}
-	if reloaded.VertexCompatAPIKey[0].OpenAPI != nil {
-		t.Fatalf("reloaded OpenAPI = %v, want nil", reloaded.VertexCompatAPIKey[0].OpenAPI)
-	}
-	if reloaded.VertexCompatAPIKey[0].Interactions != nil {
-		t.Fatalf("reloaded Interactions = %v, want nil", reloaded.VertexCompatAPIKey[0].Interactions)
 	}
 	if reloaded.CodexKey[0].DisableCodexCloaking != nil {
 		t.Fatalf("reloaded DisableCodexCloaking = %v, want nil", reloaded.CodexKey[0].DisableCodexCloaking)
@@ -187,20 +117,6 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse_V8Layout(t *testing
 	falseVal := false
 	cfg := &Config{
 		Port: 8317,
-		VertexCompatAPIKey: []VertexCompatKey{
-			{
-				APIKey:       "vertex-key-1",
-				OpenAPI:      &falseVal,
-				Interactions: &falseVal,
-				Models: []VertexCompatModel{
-					{
-						Name:    "gemini-2.5-pro",
-						Alias:   "g25",
-						OpenAPI: &falseVal,
-					},
-				},
-			},
-		},
 		CodexKey: []CodexKey{
 			{
 				APIKey:               "codex-key-1",
@@ -234,15 +150,6 @@ func TestSaveConfigPreserveComments_PointerBoolExplicitFalse_V8Layout(t *testing
 	if errLoad != nil {
 		t.Fatalf("LoadConfigOptional() error = %v", errLoad)
 	}
-	if len(loaded.VertexCompatAPIKey) != 1 || loaded.VertexCompatAPIKey[0].OpenAPI == nil || *loaded.VertexCompatAPIKey[0].OpenAPI {
-		t.Fatalf("v8 loaded VertexCompatAPIKey OpenAPI = %+v, want explicit false\nsaved YAML:\n%s", loaded.VertexCompatAPIKey, savedBytes)
-	}
-	if loaded.VertexCompatAPIKey[0].Interactions == nil || *loaded.VertexCompatAPIKey[0].Interactions {
-		t.Fatalf("v8 loaded VertexCompatAPIKey Interactions = %v, want explicit false\nsaved YAML:\n%s", loaded.VertexCompatAPIKey[0].Interactions, savedBytes)
-	}
-	if len(loaded.VertexCompatAPIKey[0].Models) != 1 || loaded.VertexCompatAPIKey[0].Models[0].OpenAPI == nil || *loaded.VertexCompatAPIKey[0].Models[0].OpenAPI {
-		t.Fatalf("v8 loaded VertexCompatAPIKey Model OpenAPI = %+v, want explicit false\nsaved YAML:\n%s", loaded.VertexCompatAPIKey[0].Models, savedBytes)
-	}
 	if len(loaded.CodexKey) != 1 || loaded.CodexKey[0].DisableCodexCloaking == nil || *loaded.CodexKey[0].DisableCodexCloaking {
 		t.Fatalf("v8 loaded CodexKey DisableCodexCloaking = %+v, want explicit false\nsaved YAML:\n%s", loaded.CodexKey, savedBytes)
 	}
@@ -260,12 +167,6 @@ func TestIsKnownDefaultValue_PointerBoolMappingSurvivalAndScope(t *testing.T) {
 		}
 	}
 
-	if isKnownDefaultValue([]string{"vertex-api-key"}, makeFalseMap("openapi")) {
-		t.Fatalf("vertex-api-key mapping carrying only openapi: false should not be pruned")
-	}
-	if isKnownDefaultValue([]string{"vertex-api-key"}, makeFalseMap("interactions")) {
-		t.Fatalf("vertex-api-key mapping carrying only interactions: false should not be pruned")
-	}
 	if isKnownDefaultValue([]string{"codex-api-key"}, makeFalseMap("disable-codex-cloaking")) {
 		t.Fatalf("codex-api-key mapping carrying only disable-codex-cloaking: false should not be pruned")
 	}
@@ -274,11 +175,5 @@ func TestIsKnownDefaultValue_PointerBoolMappingSurvivalAndScope(t *testing.T) {
 	}
 	if !isKnownDefaultValue([]string{"codex", "disable-codex-cloaking"}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}) {
 		t.Fatalf("global codex.disable-codex-cloaking: false should be treated as known default")
-	}
-	if !isKnownDefaultValue([]string{"payload", "override", "params", "openapi"}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}) {
-		t.Fatalf("dynamic payload.override.params.openapi: false should not match pointer-backed openapi exemption")
-	}
-	if !isKnownDefaultValue([]string{"payload", "override", "params"}, makeFalseMap("openapi")) {
-		t.Fatalf("dynamic payload.override.params mapping with only openapi: false should not match pointer-backed openapi exemption")
 	}
 }

@@ -3053,24 +3053,6 @@ func TestClaudeExecutor_CountTokensCountsLocallyWithoutUpstreamRequest(t *testin
 			}
 		})
 	}
-
-	executor := NewClaudeExecutor(&config.Config{})
-	resp, err := executor.CountTokens(context.Background(), nil, cliproxyexecutor.Request{
-		Model:   "claude-sonnet-4-5",
-		Payload: payload,
-	}, cliproxyexecutor.Options{
-		SourceFormat:   sdktranslator.FormatClaude,
-		ResponseFormat: sdktranslator.FormatGemini,
-	})
-	if err != nil {
-		t.Fatalf("CountTokens() Gemini response error = %v", err)
-	}
-	if got := ojson.GetBytes(resp.Payload, "totalTokens").Int(); got != expectedCount {
-		t.Fatalf("Gemini totalTokens = %d, want %d; payload = %s", got, expectedCount, resp.Payload)
-	}
-	if got := ojson.GetBytes(resp.Payload, "promptTokensDetails.0.tokenCount").Int(); got != expectedCount {
-		t.Fatalf("Gemini prompt token detail = %d, want %d; payload = %s", got, expectedCount, resp.Payload)
-	}
 }
 
 func TestClaudeExecutor_CountTokensRejectsInvalidRequests(t *testing.T) {
@@ -11047,18 +11029,6 @@ func TestClaudeExecutor_ChatCompletionsDefaultMaxTokensAndPayloadDefaultRule(t *
 				payload:   `{"model":"claude-opus-5-5","max_output_tokens":4096,"input":"hi"}`,
 				wantLimit: 4096,
 			},
-			{
-				name:      "gemini omitted maxOutputTokens uses payload.default",
-				format:    sdktranslator.FormatGemini,
-				payload:   `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
-				wantLimit: 16384,
-			},
-			{
-				name:      "gemini explicit maxOutputTokens preserved",
-				format:    sdktranslator.FormatGemini,
-				payload:   `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":4096}}`,
-				wantLimit: 4096,
-			},
 		}
 
 		for _, pc := range protocolCases {
@@ -11336,61 +11306,5 @@ func TestClaudeExecutor_PayloadFilterRemovesPreservedThinkingInjection(t *testin
 	seenBody, _ := runClaudeExecutorCapture(t, cfg, "", false, "claude-haiku-5-5", preservedThinkingReplayPayload("claude-haiku-5-5"))
 	if ojson.GetBytes(seenBody, "thinking.block_binding").Exists() {
 		t.Fatalf("payload filter must remove injected block_binding: %s", seenBody)
-	}
-}
-
-func TestStripTranslatedDefaultMaxTokens_GeminiSnakeCaseAndInvalidValues_Issue8112(t *testing.T) {
-	translated := []byte(`{"model":"claude-sonnet-4-6","max_tokens":32000,"messages":[]}`)
-
-	cases := []struct {
-		name       string
-		original   string
-		wantExists bool
-	}{
-		{
-			name:       "snake_case generation_config.max_output_tokens keeps max_tokens",
-			original:   `{"generation_config":{"max_output_tokens":2048}}`,
-			wantExists: true,
-		},
-		{
-			name:       "mixed generationConfig.max_output_tokens keeps max_tokens",
-			original:   `{"generationConfig":{"max_output_tokens":2048}}`,
-			wantExists: true,
-		},
-		{
-			name:       "null maxOutputTokens strips default max_tokens",
-			original:   `{"generationConfig":{"maxOutputTokens":null}}`,
-			wantExists: false,
-		},
-		{
-			name:       "zero maxOutputTokens strips default max_tokens",
-			original:   `{"generationConfig":{"maxOutputTokens":0}}`,
-			wantExists: false,
-		},
-		{
-			name:       "zero maxOutputTokens with positive max_output_tokens keeps max_tokens",
-			original:   `{"generationConfig":{"maxOutputTokens":0,"max_output_tokens":2048}}`,
-			wantExists: true,
-		},
-		{
-			name:       "camel generationConfig with zero does not fall through to sibling generation_config",
-			original:   `{"generationConfig":{"maxOutputTokens":0},"generation_config":{"max_output_tokens":2048}}`,
-			wantExists: false,
-		},
-		{
-			name:       "non-numeric max_output_tokens strips default max_tokens",
-			original:   `{"generation_config":{"max_output_tokens":"2048"}}`,
-			wantExists: false,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out := stripTranslatedDefaultMaxTokens(sdktranslator.FormatGemini, []byte(tc.original), translated)
-			gotExists := ojson.GetBytes(out, "max_tokens").Exists()
-			if gotExists != tc.wantExists {
-				t.Fatalf("max_tokens exists = %v, want %v; out=%s", gotExists, tc.wantExists, out)
-			}
-		})
 	}
 }

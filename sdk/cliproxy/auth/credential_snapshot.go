@@ -2,7 +2,6 @@ package auth
 
 import (
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -216,14 +215,7 @@ func MergeCredentialModelFeedback(shared, local *Auth, now time.Time, coolingDis
 		return false
 	}
 	changed := false
-	published := UsesPublishedCredentialModels(shared.Provider)
-	prefix := strings.ToLower(strings.TrimSpace(shared.Provider)) + "/"
 	for key, outer := range local.ModelStates {
-		// A legacy peer can still sync a bare execution after this node has
-		// already stored the qualified success or reset watermark.
-		if published && !strings.HasPrefix(strings.ToLower(key), prefix) {
-			key = publishedFeedbackStateKey(prefix, canonicalModelKey(key), shared.ModelStates)
-		}
 		if outer == nil {
 			continue
 		}
@@ -346,11 +338,6 @@ func (p CredentialResultPolicy) QuotaFailure(r Result) bool {
 		return false
 	}
 	return isQuotaCooldownResultError(r.Error) || (r.CredentialScope && isTransientRateLimitResultError(r.Error) && statusCodeFromResult(r.Error) == 429)
-}
-
-// IsDevinQuotaFailure identifies a quota report fenced by a Devin probe.
-func (p CredentialResultPolicy) IsDevinQuotaFailure(r Result) bool {
-	return strings.EqualFold(r.Provider, "devin") && p.QuotaFailure(r) && (r.CredentialScope || isDevinQuotaExhaustionMessage(r.Error.Message))
 }
 
 func equalFailureObservation(a, b *ModelFailureObservation) bool {

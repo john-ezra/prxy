@@ -15,7 +15,6 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -42,15 +41,14 @@ type diskAuthFileCandidate struct {
 }
 
 var (
-	callbackForwardersMu       sync.Mutex
-	callbackForwarders         = make(map[int]*callbackForwarder)
-	authFileEntryMu            sync.Mutex
-	errAuthFileMustBeJSON      = errors.New("auth file must be .json")
-	errInvalidAuthFile         = errors.New("invalid auth file")
-	errAuthFileNotFound        = errors.New("auth file not found")
-	errPluginVirtualAuth       = errors.New("plugin virtual auth cannot be modified directly; edit or delete the source auth file")
-	newCodexOAuthService       = func(cfg *config.Config) codexOAuthService { return codex.NewCodexAuth(cfg) }
-	newAntigravityOAuthService = func(cfg *config.Config) antigravityOAuthService { return antigravity.NewAntigravityAuth(cfg, nil) }
+	callbackForwardersMu  sync.Mutex
+	callbackForwarders    = make(map[int]*callbackForwarder)
+	authFileEntryMu       sync.Mutex
+	errAuthFileMustBeJSON = errors.New("auth file must be .json")
+	errInvalidAuthFile    = errors.New("invalid auth file")
+	errAuthFileNotFound   = errors.New("auth file not found")
+	errPluginVirtualAuth  = errors.New("plugin virtual auth cannot be modified directly; edit or delete the source auth file")
+	newCodexOAuthService  = func(cfg *config.Config) codexOAuthService { return codex.NewCodexAuth(cfg) }
 )
 
 func extractLastRefreshTimestamp(meta map[string]any) (time.Time, bool) {
@@ -720,17 +718,6 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 		entry["quota_provider"] = auth.Provider
 		if quota.v8 {
 			entry["quota_plugin_id"] = pluginID
-		}
-	}
-	// Surface a TOS appeal link for operator action when the credential was
-	// deactivated by an Antigravity TOS_VIOLATION (issue #7515). Only exposed on
-	// the maintained v8 surface; the deprecated v0 shape stays frozen.
-	if quota.v8 && auth.Metadata != nil {
-		if appeal, ok := auth.Metadata["tos_appeal_url"].(string); ok && strings.TrimSpace(appeal) != "" {
-			entry["tos_appeal_url"] = strings.TrimSpace(appeal)
-		}
-		if appealText, ok := auth.Metadata["tos_appeal_url_text"].(string); ok && strings.TrimSpace(appealText) != "" {
-			entry["tos_appeal_url_text"] = strings.TrimSpace(appealText)
 		}
 	}
 	// Declarative quota_probe is only executed by the v0 quota/fetch route.

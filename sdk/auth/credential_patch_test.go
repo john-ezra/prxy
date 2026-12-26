@@ -191,30 +191,6 @@ func TestCredentialFieldsMatchRouting(t *testing.T) {
 	}
 }
 
-func TestCredentialPatchProviderSettingsMatchReload(t *testing.T) {
-	for _, tc := range []struct{ provider, patch, clear string }{
-		{"vertex", `{"openapi":false,"openapi-location":"us-central1","openapi-models":["first","other"]}`, `{"openapi":null,"openapi_location":null,"openapi_models":null}`},
-		{"kimi", `{"domain":"kimi.ai","base-url":null}`, `{"domain":null,"base_url":"https://example.invalid"}`},
-	} {
-		t.Run(tc.provider, func(t *testing.T) {
-			a := &coreauth.Auth{Provider: tc.provider, Metadata: map[string]any{}}
-			if err := ApplyOAuthFileMetadata(a, a.Metadata, false); err != nil {
-				t.Fatal(err)
-			}
-			for _, body := range []string{tc.patch, tc.clear} {
-				credentialPatchForTest(t, body).Apply(a)
-				b := &coreauth.Auth{Provider: a.Provider, Metadata: coreauth.CloneMetadata(a.Metadata)}
-				if err := ApplyOAuthFileMetadata(b, b.Metadata, false); err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(a.Attributes, b.Attributes) {
-					t.Errorf("patch %s: attributes %v, reloaded %v", body, a.Attributes, b.Attributes)
-				}
-			}
-		})
-	}
-}
-
 func TestCredentialPatchPrefixMatchesReload(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

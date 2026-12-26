@@ -14,27 +14,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-func TestFileTokenStoreSetsDefaultOAuthAttrForNativeFiles(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "meta-dca.json")
-	if errWrite := os.WriteFile(path, []byte(`{"type":"meta","dca_token":"dca:legacy-token"}`), 0o600); errWrite != nil {
-		t.Fatalf("WriteFile() error = %v", errWrite)
-	}
-	store := sdkauth.NewFileTokenStore()
-	store.SetBaseDir(dir)
-	loaded, errList := store.List(context.Background())
-	if errList != nil || len(loaded) != 1 {
-		t.Fatalf("store.List() count=%d err=%v", len(loaded), errList)
-	}
-	if got := loaded[0].Attributes[coreauth.AttributeAuthKind]; got != coreauth.AuthKindOAuth {
-		t.Fatalf("FileTokenStore native meta DCA Attributes[auth_kind] = %q, want %q", got, coreauth.AuthKindOAuth)
-	}
-	loaded[0].Attributes[coreauth.AttributeAPIKey] = "sk-minted-from-dca"
-	if got := loaded[0].AuthKind(); got != coreauth.AuthKindOAuth {
-		t.Fatalf("AuthKind() after minting derived api_key = %q, want %q", got, coreauth.AuthKindOAuth)
-	}
-}
-
 type rawMetadataOnlyPluginParser struct{}
 
 func (rawMetadataOnlyPluginParser) ParseAuth(_ context.Context, req pluginapi.AuthParseRequest) (*coreauth.Auth, bool, error) {
@@ -214,41 +193,11 @@ func TestFileAPIKeyClassificationAcrossLoaders(t *testing.T) {
 		wantKind string
 	}{
 		{
-			name:     "kimi explicit apikey",
-			provider: "kimi",
-			metadata: map[string]any{
-				"type":         "kimi",
-				"auth_kind":    "apikey",
-				"access_token": "placeholder-static-credential",
-			},
-			wantKind: coreauth.AuthKindAPIKey,
-		},
-		{
-			name:     "copilot explicit apikey",
-			provider: "copilot",
-			metadata: map[string]any{
-				"type":         "copilot",
-				"auth_kind":    "apikey",
-				"access_token": "placeholder-static-credential",
-			},
-			wantKind: coreauth.AuthKindAPIKey,
-		},
-		{
 			name:     "codex explicit api_key alias",
 			provider: "codex",
 			metadata: map[string]any{
 				"type":         "codex",
 				"auth_kind":    "api_key",
-				"access_token": "placeholder-static-credential",
-			},
-			wantKind: coreauth.AuthKindAPIKey,
-		},
-		{
-			name:     "kimi explicit api-key alias",
-			provider: "kimi",
-			metadata: map[string]any{
-				"type":         "kimi",
-				"auth_kind":    "api-key",
 				"access_token": "placeholder-static-credential",
 			},
 			wantKind: coreauth.AuthKindAPIKey,
@@ -261,24 +210,6 @@ func TestFileAPIKeyClassificationAcrossLoaders(t *testing.T) {
 				"auth_kind":    "apikey",
 				"use_siwc":     true,
 				"access_token": "placeholder-static-credential",
-			},
-			wantKind: coreauth.AuthKindOAuth,
-		},
-		{
-			name:     "kimi without explicit auth_kind defaults to oauth",
-			provider: "kimi",
-			metadata: map[string]any{
-				"type":         "kimi",
-				"access_token": "placeholder-oauth-token",
-			},
-			wantKind: coreauth.AuthKindOAuth,
-		},
-		{
-			name:     "explicit oauth2 normalizes to oauth",
-			provider: "kimi",
-			metadata: map[string]any{
-				"type":      "kimi",
-				"auth_kind": "oauth2",
 			},
 			wantKind: coreauth.AuthKindOAuth,
 		},
@@ -331,7 +262,7 @@ func TestFileAPIKeyClassificationAcrossLoaders(t *testing.T) {
 				t.Errorf("scanned AuthKind()=%q, want %q", got, tc.wantKind)
 			}
 			if tc.wantKind == coreauth.AuthKindAPIKey {
-				check := (coreauth.RefreshPolicy{}).CredentialCheck(synthesized[0], time.Now(), time.Minute, true, coreauth.RefreshCapabilities{})
+				check := coreauth.CredentialCheck(synthesized[0], time.Now(), time.Minute, coreauth.RefreshCapabilities{})
 				if !check.Next.IsZero() {
 					t.Errorf("CredentialCheck().Next = %v, want zero for apikey", check.Next)
 				}
@@ -465,51 +396,6 @@ func (singleMetaPluginParser) ParseAuth(_ context.Context, req pluginapi.AuthPar
 			"dca_token": "dca:should-not-mint-for-plugin-apikey",
 		},
 	}, true, nil
-}
-
-func TestMetaPluginAPIKeyParityBetweenFileTokenStoreAndSynthesizeAuthFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "meta-plugin.json")
-	raw := []byte(`{"type":"meta","dca_token":"dca:should-not-mint-for-plugin-apikey"}`)
-	if errWrite := os.WriteFile(path, raw, 0o600); errWrite != nil {
-		t.Fatalf("WriteFile() error = %v", errWrite)
-	}
-
-	parser := singleMetaPluginParser{}
-	sdkauth.RegisterPluginAuthParser(parser)
-	t.Cleanup(func() { sdkauth.RegisterPluginAuthParser(nil) })
-
-	store := sdkauth.NewFileTokenStore()
-	store.SetBaseDir(dir)
-	storeAuths, errList := store.List(context.Background())
-	if errList != nil || len(storeAuths) != 1 {
-		t.Fatalf("FileTokenStore.List() count=%d err=%v", len(storeAuths), errList)
-	}
-
-	synthAuths, errSynth := SynthesizeAuthFile(&SynthesisContext{
-		Config:           &config.Config{},
-		AuthDir:          dir,
-		Now:              time.Now(),
-		PluginAuthParser: parser,
-	}, path, raw)
-	if errSynth != nil || len(synthAuths) != 1 {
-		t.Fatalf("SynthesizeAuthFile() count=%d err=%v", len(synthAuths), errSynth)
-	}
-
-	for label, loaded := range map[string]*coreauth.Auth{
-		"FileTokenStore.List": storeAuths[0],
-		"SynthesizeAuthFile":  synthAuths[0],
-	} {
-		if !coreauth.IsExplicitAPIKeyAuth(loaded) {
-			t.Errorf("%s: IsExplicitAPIKeyAuth() = false (attrs=%v), want true", label, loaded.Attributes)
-		}
-		if reason := sdkauth.BuiltInRefreshReason(loaded); reason != "api_key_credential" {
-			t.Errorf("%s: BuiltInRefreshReason() = %q, want api_key_credential", label, reason)
-		}
-		if tok := sdkauth.MetaDCAToken(loaded); tok != "" {
-			t.Errorf("%s: MetaDCAToken() = %q, want empty", label, tok)
-		}
-	}
 }
 
 type pluginAPIKeyWithMetadataAuthKindParser struct {

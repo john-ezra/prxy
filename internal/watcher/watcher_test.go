@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MoeForge/moego/json"
 	"github.com/fsnotify/fsnotify"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
@@ -60,23 +59,13 @@ func TestApplyAuthExcludedModelsMeta_OAuthProvider(t *testing.T) {
 
 func TestBuildAPIKeyClientsCounts(t *testing.T) {
 	cfg := &config.Config{
-		GeminiKey:       []config.GeminiKey{{APIKey: "g1"}, {APIKey: "g2"}},
-		InteractionsKey: []config.GeminiKey{{APIKey: "i1"}},
-		VertexCompatAPIKey: []config.VertexCompatKey{
-			{APIKey: "v1"},
-		},
 		ClaudeKey: []config.ClaudeKey{{APIKey: "c1"}},
 		CodexKey:  []config.CodexKey{{APIKey: "c1"}, {APIKey: "c2"}},
-		XAIKey:    []config.XAIKey{{APIKey: "x1"}},
-		MetaKey:   []config.MetaKey{{APIKey: "m1"}},
-		OpenAICompatibility: []config.OpenAICompatibility{
-			{APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "o1"}, {APIKey: "o2"}}},
-		},
 	}
 
-	gemini, vertex, claude, codex, xai, meta, compat := BuildAPIKeyClients(cfg)
-	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || meta != 1 || compat != 2 {
-		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, meta, compat)
+	claude, codex := BuildAPIKeyClients(cfg)
+	if claude != 1 || codex != 2 {
+		t.Fatalf("unexpected counts: %d %d", claude, codex)
 	}
 }
 
@@ -111,61 +100,6 @@ func TestMatchProvider(t *testing.T) {
 	}
 	if _, ok := matchProvider("missing", []string{"openai"}); ok {
 		t.Fatal("expected match to fail for unknown provider")
-	}
-}
-
-func TestSnapshotCoreAuths_ConfigAndAuthFiles(t *testing.T) {
-	authDir := t.TempDir()
-	metadata := map[string]any{
-		"type":       "gemini",
-		"email":      "user@example.com",
-		"project_id": "proj-a, proj-b",
-		"proxy_url":  "https://proxy",
-	}
-	authFile := filepath.Join(authDir, "gemini.json")
-	data, err := json.Marshal(metadata)
-	if err != nil {
-		t.Fatalf("failed to marshal metadata: %v", err)
-	}
-	if err = os.WriteFile(authFile, data, 0o644); err != nil {
-		t.Fatalf("failed to write auth file: %v", err)
-	}
-
-	cfg := &config.Config{
-		AuthDir: authDir,
-		GeminiKey: []config.GeminiKey{
-			{
-				APIKey:         "g-key",
-				BaseURL:        "https://gemini",
-				ExcludedModels: []string{"Model-A", "model-b"},
-				Headers:        map[string]string{"X-Req": "1"},
-			},
-		},
-	}
-
-	w := &Watcher{authDir: authDir}
-	w.SetConfig(cfg)
-
-	auths := w.SnapshotCoreAuths()
-	if len(auths) != 1 {
-		t.Fatalf("expected 1 config auth entry, got %d", len(auths))
-	}
-
-	var geminiAPIKeyAuth *coreauth.Auth
-	for _, a := range auths {
-		if a.Provider == "gemini" && a.Attributes["api_key"] == "g-key" {
-			geminiAPIKeyAuth = a
-		}
-	}
-	if geminiAPIKeyAuth == nil {
-		t.Fatal("expected synthesized Gemini API key auth")
-	}
-	expectedAPIKeyHash := diff.ComputeExcludedModelsHash([]string{"Model-A", "model-b"})
-	if geminiAPIKeyAuth.Attributes["excluded_models_hash"] != expectedAPIKeyHash {
-		t.Fatalf("expected API key excluded hash %s, got %s", expectedAPIKeyHash, geminiAPIKeyAuth.Attributes["excluded_models_hash"])
-	}
-	if geminiAPIKeyAuth.Attributes["auth_kind"] != "apikey" {
-		t.Fatalf("expected auth_kind=apikey, got %s", geminiAPIKeyAuth.Attributes["auth_kind"])
 	}
 }
 

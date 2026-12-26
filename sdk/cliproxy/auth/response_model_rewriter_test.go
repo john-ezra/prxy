@@ -10,39 +10,6 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
-func TestStreamRewriter_RewriteChunk_KimiMessagesDataPrefixWithoutSpace(t *testing.T) {
-	rewriter := NewStreamRewriter(StreamRewriteOptions{RewriteModel: "k2.5"})
-	chunk := []byte("event:message_start\n" +
-		`data:{"type":"message_start","message":{"model":"kimi-k2.5"}}` + "\n\n")
-
-	got := string(rewriter.RewriteChunk(chunk))
-	if !strings.Contains(got, `"model":"k2.5"`) {
-		t.Fatalf("rewritten chunk = %q, want alias model k2.5", got)
-	}
-	if strings.Contains(got, "kimi-k2.5") {
-		t.Fatalf("rewritten chunk still contains upstream model: %q", got)
-	}
-	if !strings.Contains(got, "data:{") {
-		t.Fatalf("rewritten chunk should preserve data: prefix without space: %q", got)
-	}
-}
-
-func TestStreamRewriter_RewriteChunk_AnthropicMessagesDataPrefixWithSpace(t *testing.T) {
-	rewriter := NewStreamRewriter(StreamRewriteOptions{RewriteModel: "grok-latest"})
-	chunk := []byte(`data: {"type":"message_start","message":{"model":"grok-4.3"}}` + "\n\n")
-
-	got := string(rewriter.RewriteChunk(chunk))
-	if !strings.Contains(got, `"model":"grok-latest"`) {
-		t.Fatalf("rewritten chunk = %q, want alias model grok-latest", got)
-	}
-	if strings.Contains(got, "grok-4.3") {
-		t.Fatalf("rewritten chunk still contains upstream model: %q", got)
-	}
-	if !strings.Contains(got, "data: {") {
-		t.Fatalf("rewritten chunk should preserve spaced data: prefix: %q", got)
-	}
-}
-
 func TestStreamRewriter_Finish_FlushesCodexResponsesEventChunk(t *testing.T) {
 	rewriter := NewStreamRewriter(StreamRewriteOptions{RewriteModel: "gpt-5.4-fast"})
 	part1 := []byte("event: response.created\n")
@@ -123,56 +90,6 @@ func TestRewriteForceMappedStreamChunk_CodexLineChunksDoNotDuplicateBufferedEven
 	}
 }
 
-func TestRewriteModelInResponse_AntigravityModelVersion(t *testing.T) {
-	payload := []byte(`{"response":{"modelVersion":"gemini-3-flash","candidates":[{"content":{"role":"model","parts":[{"text":"AGYMSG"}]}}]}}`)
-	got := string(rewriteModelInResponse(payload, "claude-haiku-4-5-20251001"))
-	if !strings.Contains(got, `"modelVersion":"claude-haiku-4-5-20251001"`) {
-		t.Fatalf("rewritten payload = %q, want alias modelVersion", got)
-	}
-	if strings.Contains(got, "gemini-3-flash") {
-		t.Fatalf("rewritten payload still contains upstream modelVersion: %q", got)
-	}
-}
-
-func TestStreamRewriter_RewriteChunk_LiveDerivedProviderChunks(t *testing.T) {
-	cases := []struct {
-		name         string
-		rewriteModel string
-		upstream     string
-		chunk        string
-	}{
-		{
-			name:         "kimi_chat_stream",
-			rewriteModel: "k2.5",
-			upstream:     "kimi-k2.5",
-			chunk:        `data:{"id":"chatcmpl-live","object":"chat.completion.chunk","created":1782272323,"model":"kimi-k2.5","choices":[{"index":0,"delta":{"content":"KCHATS"},"finish_reason":null}]}` + "\n\n",
-		},
-		{
-			name:         "kimi_messages_stream",
-			rewriteModel: "k2.5",
-			upstream:     "kimi-k2.5",
-			chunk:        "event:message_start\n" + `data:{"type":"message_start","message":{"model":"kimi-k2.5"}}` + "\n\n",
-		},
-		{
-			name:         "xai_messages_stream",
-			rewriteModel: "grok-latest",
-			upstream:     "grok-4.3",
-			chunk:        `data: {"type":"message_start","message":{"model":"grok-4.3"}}` + "\n\n",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rewriter := NewStreamRewriter(StreamRewriteOptions{RewriteModel: tc.rewriteModel})
-			got := string(rewriter.RewriteChunk([]byte(tc.chunk)))
-			if !strings.Contains(got, tc.rewriteModel) {
-				t.Fatalf("rewritten chunk = %q, want alias %q", got, tc.rewriteModel)
-			}
-			if strings.Contains(got, tc.upstream) {
-				t.Fatalf("rewritten chunk still contains upstream %q: %q", tc.upstream, got)
-			}
-		})
-	}
-}
 func TestRewriteSSEPayloadLines_CodexResponsesLiveFrame(t *testing.T) {
 	chunk := []byte("event: response.created\n" +
 		`data: {"type":"response.created","response":{"model":"gpt-5.4"}}` + "\n\n" +
@@ -303,33 +220,5 @@ func TestRewriteForceMappedStreamChunk_CodexDataLinesWithoutNewlines_FinishParse
 	}
 	if !found {
 		t.Fatalf("missing response.completed; types=%v", types)
-	}
-}
-
-func TestStreamRewriter_LoggedOnceAndRewrittenChunksCount(t *testing.T) {
-	rewriter := NewStreamRewriter(StreamRewriteOptions{RewriteModel: "gemini-3.8-flash"})
-	chunks := [][]byte{
-		[]byte("data: {\"modelVersion\":\"gemini-3.8-flash-high\",\"text\":\"part 1\"}\n\n"),
-		[]byte("data: {\"modelVersion\":\"gemini-3.8-flash-high\",\"text\":\"part 2\"}\n\n"),
-		[]byte("data: {\"modelVersion\":\"gemini-3.8-flash-high\",\"text\":\"part 3\"}\n\n"),
-		[]byte("data: [DONE]\n\n"),
-	}
-
-	for _, c := range chunks {
-		out := rewriter.RewriteChunk(c)
-		if len(out) == 0 {
-			t.Fatalf("unexpected empty chunk output")
-		}
-	}
-	finishForceMappedStreamChunks(rewriter)
-
-	if rewriter.rewrittenChunks != 3 {
-		t.Fatalf("expected 3 rewritten chunks, got %d", rewriter.rewrittenChunks)
-	}
-	if !rewriter.loggedPaths["modelVersion"] {
-		t.Fatalf("expected modelVersion to be tracked in loggedPaths")
-	}
-	if !rewriter.loggedFinished {
-		t.Fatalf("expected loggedFinished to be true after [DONE] and finish")
 	}
 }

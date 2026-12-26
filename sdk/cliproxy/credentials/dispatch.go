@@ -2,7 +2,6 @@ package credentials
 
 import (
 	"maps"
-	"slices"
 	"strings"
 
 	"github.com/MoeForge/moego/json"
@@ -39,9 +38,9 @@ func MergeExecutionOptions(base, fields map[string]any) map[string]any {
 	}
 	for key, value := range fields {
 		switch key {
-		case "account-id", "stream-function-call-arguments", "models", "weight", "connection-pool", "request-scoped-errors", "support-prompt-cache-key",
-			"allow-vertex-signatures", "rebuild-mid-system-message", "native-tool-search", "cloak", "fingerprint-profile", "experimental-cch-signing",
-			"websockets", "http-to-websockets", "alpha-search", "disable-codex-cloaking", "disable-image-generation", "openapi", "openapi-location", "interactions":
+		case "account-id", "models", "weight", "connection-pool", "request-scoped-errors",
+			"rebuild-mid-system-message", "cloak", "fingerprint-profile", "experimental-cch-signing",
+			"websockets", "http-to-websockets", "alpha-search", "disable-codex-cloaking", "disable-image-generation":
 		default:
 			continue
 		}
@@ -60,53 +59,6 @@ func MergeExecutionOptions(base, fields map[string]any) map[string]any {
 		options[key] = value
 	}
 	return options
-}
-
-type VertexExecutionRule struct {
-	Name    string `json:"name"`
-	Alias   string `json:"alias"`
-	OpenAPI *bool  `json:"openapi"`
-}
-
-func writeVertexRules(attrs map[string]string, rules []VertexExecutionRule) error {
-	if len(rules) == 0 {
-		delete(attrs, "vertex_model_openapi")
-		return nil
-	}
-	data, err := json.Marshal(rules)
-	if err == nil {
-		attrs["vertex_model_openapi"] = string(data)
-	}
-	return err
-}
-
-// AppendVertexOAuthRules publishes only execution settings, with credential rules first.
-func AppendVertexOAuthRules(attrs map[string]string, aliases []VertexExecutionRule) error {
-	// A local alias without an endpoint override still shadows a global alias
-	// of the same name. The managed executor no longer has the alias table.
-	local := auth.OAuthModelAliasesFromAttributes(attrs)
-	var global []VertexExecutionRule
-	for _, rule := range aliases {
-		if rule.OpenAPI == nil {
-			continue
-		}
-		if rule.Alias != "" && slices.ContainsFunc(local, func(a config.OAuthModelAlias) bool {
-			return strings.EqualFold(strings.TrimSpace(a.Alias), strings.TrimSpace(rule.Alias))
-		}) {
-			continue
-		}
-		global = append(global, rule)
-	}
-	if len(global) == 0 {
-		return nil
-	}
-	var rules []VertexExecutionRule
-	if raw := strings.TrimSpace(attrs["vertex_model_openapi"]); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &rules); err != nil {
-			return err
-		}
-	}
-	return writeVertexRules(attrs, append(rules, global...))
 }
 
 // Restrict legacy schemaless fields to the execution configuration understood
@@ -128,16 +80,10 @@ func executionOptionFields(provider string, safe map[string]any, pool **auth.Pro
 	if len(fields.Models) > 0 {
 		var models any
 		switch strings.ToLower(strings.TrimSpace(provider)) {
-		case "codex", "xai", "meta":
+		case "codex":
 			models = new([]internalconfig.CodexModel)
 		case "claude":
 			models = new([]internalconfig.ClaudeModel)
-		case "gemini", "gemini-interactions", "interactions":
-			models = new([]internalconfig.GeminiModel)
-		case "vertex":
-			models = new([]config.VertexCompatModel)
-		default:
-			models = new([]config.OpenAICompatibilityModel)
 		}
 		if err = json.Unmarshal(fields.Models, models); err != nil {
 			return err
@@ -235,17 +181,6 @@ func StripCredentialConfig(root map[string]any) {
 		delete(root, family.Legacy)
 	}
 	delete(root, "api-keys")
-	oauth, _ := root["oauth"].(map[string]any)
-	providers, _ := oauth["providers"].(map[string]any)
-	for _, section := range []map[string]any{root, providers} {
-		if settings, ok := section["google-ultra"].(map[string]any); ok {
-			if version, exists := settings["client-version"]; exists {
-				section["google-ultra"] = map[string]any{"client-version": version}
-			} else {
-				delete(section, "google-ultra")
-			}
-		}
-	}
 }
 
 // StripRenewalSecrets removes acquisition credentials from a dispatch projection,

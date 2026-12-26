@@ -346,7 +346,7 @@ func TestCheckConfigRedactsSecretsInParseAndValidationErrors(t *testing.T) {
 		},
 		{
 			name:         "upstream_base_url_path_and_query_secret",
-			yaml:         "config-version: 8\nserver:\n  port: 8317\napi-keys:\n  openai-compatibility:\n    - name: example\n      base-url: \"https://example.com:99999/secret-path-seg/v1?api_key=openai-query-secret#frag-secret\"\n      keys:\n        - api-key: \"sk-openai-key-secret\"\n",
+			yaml:         "config-version: 8\nserver:\n  port: 8317\napi-keys:\n  codex:\n    - name: example\n      base-url: \"https://example.com:99999/secret-path-seg/v1?api_key=openai-query-secret#frag-secret\"\n      keys:\n        - api-key: \"sk-openai-key-secret\"\n",
 			wantCode:     "invalid_base_url",
 			forbidden:    []string{"secret-path-seg", "openai-query-secret", "frag-secret", "sk-openai-key-secret"},
 			wantContains: []string{"https://example.com:99999"},

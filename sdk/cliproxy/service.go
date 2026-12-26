@@ -14,7 +14,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/homeplugins"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/wsrelay"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
@@ -116,9 +115,6 @@ type Service struct {
 	// coreManager handles core authentication and execution.
 	coreManager *coreauth.Manager
 
-	// copilotCatalogs owns provider-local discovery; protected by cfgMu.
-	copilotCatalogs *copilotCatalogRefresher
-
 	// cooldownStateStore persists runtime cooldown state when enabled.
 	cooldownStateStore coreauth.CooldownStateStore
 
@@ -149,9 +145,6 @@ type Service struct {
 	// and before waiting for queued usage records to finish draining.
 	usageDrainWaitHook func()
 
-	// wsGateway manages websocket Gemini providers.
-	wsGateway *wsrelay.Manager
-
 	homeLifecycleMu              sync.Mutex
 	homeOwnershipMu              sync.Mutex
 	homeConfigCommitMu           sync.Mutex
@@ -175,24 +168,6 @@ type Service struct {
 	homePluginSyncKey            string
 	homePluginSyncFetch          func(context.Context, sdkpluginstore.PluginSyncRequest) (sdkpluginstore.PluginSyncResponse, error)
 	homePluginDeleteTask         func(context.Context, *config.Config, home.PluginTask) homeplugins.SyncReport
-	antigravityProbeWg           sync.WaitGroup
-	// antigravityContext is protected by cfgMu and owns background model probes.
-	antigravityContext       context.Context
-	antigravityProbeMu       sync.Mutex
-	antigravityAccountProbes map[string]map[*antigravityAccountProbe]struct{}
-	antigravityRefreshWake   chan struct{}
-	// antigravityRefreshPending is protected by antigravityProbeMu. Each entry
-	// owns one worker and at most one queued snapshot shared by all probe entry
-	// points. A nil value means the worker is running without a queued successor.
-	antigravityRefreshPending map[string]*antigravityModelRefreshRequest
-	antigravityPersistPending map[string]*antigravityHintPersistRequest
-	antigravityPersistActive  map[string]*antigravityHintPersistRequest
-	// Antigravity published snapshot provenance and removal/disable fences owned by
-	// this Service instance; protected by antigravityCapabilityMu.
-	antigravityPublishedSnapshots map[string]antigravityPublishedSnapshotRef
-	antigravityRemovedEpochs      map[string]antigravityRemovedEpochEntry
-	antigravitySnapshotsClosed    bool
-	antigravitySuppressionOwner   atomic.Uint64
 }
 
 // SetResultPolicy sets an execution result policy on the underlying core auth manager.

@@ -536,65 +536,18 @@ func extractRequestScopedErrorRules(auth *Auth, cfg *internalconfig.Config) []in
 		}
 	}
 
-	providerKey := ""
-	compatName := ""
-	if auth.Attributes != nil {
-		providerKey = auth.Attributes["provider_key"]
-		compatName = auth.Attributes["compat_name"]
-	}
-	if compatName == "" {
-		if strings.HasPrefix(provider, "openai-compatible-") {
-			compatName = strings.TrimPrefix(provider, "openai-compatible-")
-		} else if strings.HasPrefix(provider, "openai-compatibility:") {
-			compatName = strings.TrimPrefix(provider, "openai-compatibility:")
+	switch provider {
+	case "claude":
+		if index >= 0 && index < len(cfg.ClaudeKey) {
+			return cfg.ClaudeKey[index].RequestScopedErrors
 		}
-	}
-	if compatName == "" {
-		switch provider {
-		case "claude":
-			if index >= 0 && index < len(cfg.ClaudeKey) {
-				return cfg.ClaudeKey[index].RequestScopedErrors
-			}
-			return nil
-		case "codex":
-			if index >= 0 && index < len(cfg.CodexKey) {
-				return cfg.CodexKey[index].RequestScopedErrors
-			}
-			return nil
-		case "xai":
-			if index >= 0 && index < len(cfg.XAIKey) {
-				return cfg.XAIKey[index].RequestScopedErrors
-			}
-			return nil
-		case "meta":
-			if index >= 0 && index < len(cfg.MetaKey) {
-				return cfg.MetaKey[index].RequestScopedErrors
-			}
-			return nil
-		case "gemini":
-			if index >= 0 && index < len(cfg.GeminiKey) {
-				return cfg.GeminiKey[index].RequestScopedErrors
-			}
-			return nil
-		case "interactions", "gemini-interactions":
-			if index >= 0 && index < len(cfg.InteractionsKey) {
-				return cfg.InteractionsKey[index].RequestScopedErrors
-			}
-			return nil
-		case "vertex":
-			if index >= 0 && index < len(cfg.VertexCompatAPIKey) {
-				return cfg.VertexCompatAPIKey[index].RequestScopedErrors
-			}
-			return nil
+		return nil
+	case "codex":
+		if index >= 0 && index < len(cfg.CodexKey) {
+			return cfg.CodexKey[index].RequestScopedErrors
 		}
+		return nil
 	}
-
-	if compatName != "" || providerKey != "" || provider == "openai-compatibility" || strings.HasPrefix(provider, "openai-compatibility:") || strings.HasPrefix(provider, "openai-compatible") {
-		if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
-			return entry.RequestScopedErrors
-		}
-	}
-
 	return nil
 }
 
@@ -629,38 +582,12 @@ func matchRequestScopedErrorAction(auth *Auth, err error, cfg *internalconfig.Co
 	if err == nil || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
 		return "", false
 	}
-	if _, rejected := errors.AsType[antigravityTargetRejectedError](err); rejected {
-		return "", false
-	}
 	return MatchRequestScopedErrorRules(extractRequestScopedErrorRules(auth, cfg), err)
 }
 
 func applyRequestScopedActionToResult(err error, action string, okAction bool, result *Result) {
 	if result == nil || result.Error == nil {
 		return
-	}
-	provider := result.Provider
-	if strings.TrimSpace(provider) == "" {
-		provider = attemptProviderFromError(err)
-	}
-	// Classify built-in Antigravity policy stops on the original error before
-	// message conversion/prefixing so request-only policies stay request-scoped
-	// and never cool healthy credentials (including under continue-and-cooldown).
-	policyKind := classifyAntigravityPolicyStopForProvider(provider, err)
-	if policyKind == antigravityPolicyStopNone && err == nil {
-		policyKind = classifyAntigravityPolicyStopForProvider(provider, result.Error)
-	}
-	switch policyKind {
-	case antigravityPolicyStopTOS:
-		result.Error.Code = "tos_violation"
-		result.CredentialScope = true
-		return
-	case antigravityPolicyStopRequestOnly:
-		if !isRequestScopedStop(action, okAction) {
-			result.Error.Code = ErrorCodeRequestScoped
-			result.CredentialScope = false
-			return
-		}
 	}
 	if isTOSViolationResultError(result.Error) {
 		return
@@ -749,10 +676,7 @@ func shouldWrapRequestScopedContinueError(provider string, err error, action str
 	if !okAction || err == nil || isRequestScopedStop(action, okAction) {
 		return false
 	}
-	if canRequestScopedContinueOverrideAntigravityStop(provider, err) {
-		return true
-	}
-	return !isRequestStopError(err) && !isAntigravityTerminalPolicyStopError(provider, err)
+	return !isRequestStopError(err)
 }
 
 // isTerminalRequestStopError reports whether err must terminate request retries
@@ -767,7 +691,7 @@ func isTerminalRequestStopErrorForProvider(provider string, err error) bool {
 	if err == nil {
 		return false
 	}
-	if isRequestStopError(err) || isHomeExecutorPluginUnavailableError(err) || isAntigravityTerminalPolicyStopError(provider, err) {
+	if isRequestStopError(err) || isHomeExecutorPluginUnavailableError(err) {
 		return true
 	}
 	return isRequestTerminatedError(err) && !isCredentialScopedError(err) && !IsRequestScopedContinueError(err)

@@ -18,22 +18,12 @@ const (
 	SubtypeResponses = "_responses"
 	// SubtypeMessages identifies the Anthropic Messages API protocol.
 	SubtypeMessages = "_messages"
-	// SubtypeGenerateContent identifies the Gemini GenerateContent API protocol.
-	SubtypeGenerateContent = "_generate-content"
-	// SubtypeInteractions identifies the Interactions API protocol.
-	SubtypeInteractions = "_interactions"
-	// SubtypeCompletions identifies the legacy text Completions API protocol.
-	SubtypeCompletions = "_completions"
 	// SubtypeResponsesWS identifies the persistent WebSocket Responses stream.
 	SubtypeResponsesWS = "_responses-ws"
 	// SubtypeRealtime identifies realtime WebSocket / WebRTC sessions.
 	SubtypeRealtime = "_realtime"
 	// SubtypeImages identifies image generation and editing.
 	SubtypeImages = "_images"
-	// SubtypeVideos identifies video generation, editing, and retrieval.
-	SubtypeVideos = "_videos"
-	// SubtypeAudio identifies speech synthesis.
-	SubtypeAudio = "_audio"
 	// SubtypeCountTokens identifies standalone token counting.
 	SubtypeCountTokens = "_count-tokens"
 	// SubtypeSearch identifies agentic web/code search.

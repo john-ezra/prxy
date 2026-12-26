@@ -882,7 +882,7 @@ func (m *Manager) evaluatePreOutputStreamQuotaGate(
 		}
 	}
 	session := ensureContinuitySession(ctx, &opts)
-	normalized := m.normalizeProviders(providers)
+	normalized, _ := m.normalizeProviders(providers, opts.SourceFormat)
 	if _, okContinuity := m.canRunCodexContinuity(ctx, normalized); !okContinuity {
 		return true, nil
 	}

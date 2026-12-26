@@ -17,35 +17,6 @@ func TestConfigSynthesizer_AccountIDPreservesIdentityAcrossAllProviders(t *testi
 		CodexKey: []config.CodexKey{
 			{APIKey: "sk-codex-1", BaseURL: "https://api.openai.com"},
 		},
-		XAIKey: []config.CodexKey{
-			{APIKey: "sk-xai-1", BaseURL: "https://api.x.ai/v1"},
-		},
-		MetaKey: []config.CodexKey{
-			{APIKey: "sk-meta-1", BaseURL: "https://api.meta.ai/v1"},
-		},
-		GeminiKey: []config.GeminiKey{
-			{APIKey: "sk-gem-1", BaseURL: "https://generativelanguage.googleapis.com"},
-		},
-		InteractionsKey: []config.GeminiKey{
-			{APIKey: "sk-int-1", BaseURL: "https://generativelanguage.googleapis.com"},
-		},
-		VertexCompatAPIKey: []config.VertexCompatKey{
-			{APIKey: "sk-vtx-1", BaseURL: "https://vertex.example.com"},
-		},
-		OpenAICompatibility: []config.OpenAICompatibility{
-			{
-				Name:    "openrouter",
-				BaseURL: "https://openrouter.ai/api/v1",
-				APIKeyEntries: []config.OpenAICompatibilityAPIKey{
-					{APIKey: "sk-or-1"},
-					{APIKey: "sk-or-2"},
-				},
-			},
-			{
-				Name:    "local-ollama",
-				BaseURL: "http://127.0.0.1:11434/v1",
-			},
-		},
 	}
 
 	withAccountCfg := &config.Config{
@@ -54,37 +25,6 @@ func TestConfigSynthesizer_AccountIDPreservesIdentityAcrossAllProviders(t *testi
 		},
 		CodexKey: []config.CodexKey{
 			{APIKey: "sk-codex-1", BaseURL: "https://api.openai.com", AccountID: "acct-codex"},
-		},
-		XAIKey: []config.CodexKey{
-			{APIKey: "sk-xai-1", BaseURL: "https://api.x.ai/v1", AccountID: "acct-xai"},
-		},
-		MetaKey: []config.CodexKey{
-			{APIKey: "sk-meta-1", BaseURL: "https://api.meta.ai/v1", AccountID: "acct-meta"},
-		},
-		GeminiKey: []config.GeminiKey{
-			{APIKey: "sk-gem-1", BaseURL: "https://generativelanguage.googleapis.com", AccountID: "acct-gemini"},
-		},
-		InteractionsKey: []config.GeminiKey{
-			{APIKey: "sk-int-1", BaseURL: "https://generativelanguage.googleapis.com", AccountID: "acct-interactions"},
-		},
-		VertexCompatAPIKey: []config.VertexCompatKey{
-			{APIKey: "sk-vtx-1", BaseURL: "https://vertex.example.com", AccountID: "acct-vertex"},
-		},
-		OpenAICompatibility: []config.OpenAICompatibility{
-			{
-				Name:      "openrouter",
-				BaseURL:   "https://openrouter.ai/api/v1",
-				AccountID: "acct-or-group",
-				APIKeyEntries: []config.OpenAICompatibilityAPIKey{
-					{APIKey: "sk-or-1"},
-					{APIKey: "sk-or-2", AccountID: "acct-or-key-2"},
-				},
-			},
-			{
-				Name:      "local-ollama",
-				BaseURL:   "http://127.0.0.1:11434/v1",
-				AccountID: "acct-ollama",
-			},
 		},
 	}
 
@@ -110,16 +50,8 @@ func TestConfigSynthesizer_AccountIDPreservesIdentityAcrossAllProviders(t *testi
 	}
 
 	wantAccounts := []string{
-		"acct-gemini",
-		"acct-interactions",
 		"acct-claude",
 		"acct-codex",
-		"acct-xai",
-		"acct-meta",
-		"acct-or-group",
-		"acct-or-key-2",
-		"acct-ollama",
-		"acct-vertex",
 	}
 	if len(withAccountAuths) != len(wantAccounts) {
 		t.Fatalf("synthesized count = %d, want %d", len(withAccountAuths), len(wantAccounts))

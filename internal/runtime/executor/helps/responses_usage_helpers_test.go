@@ -2,12 +2,10 @@ package helps
 
 import (
 	"bytes"
-	"context"
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 func TestEnsureResponsesUsageDetails_NonStreamJSON(t *testing.T) {
@@ -133,78 +131,5 @@ func TestEnsureResponsesUsageDetails_NonJSONAndDone(t *testing.T) {
 		if !bytes.Equal(got, c) {
 			t.Fatalf("expected unchanged for %q, got %q", string(c), string(got))
 		}
-	}
-}
-
-func TestTranslateStreamWithClaudeInputTokens_OpenAICompatTranslation_PatchesResponsesUsage(t *testing.T) {
-	ctx := context.Background()
-	reqBody := []byte(`{"model":"deepseek-v4-flash","input":"hi","stream":true}`)
-	translatedReq := []byte(`{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}`)
-
-	chunk1 := []byte(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}]}`)
-	chunk2 := []byte(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":84,"completion_tokens":16,"total_tokens":100}}`)
-	chunk3 := []byte(`data: [DONE]`)
-
-	var param any
-	_ = TranslateStreamWithClaudeInputTokens(
-		ctx,
-		sdktranslator.FormatOpenAI,
-		sdktranslator.FormatOpenAIResponse,
-		"deepseek-v4-flash",
-		reqBody,
-		translatedReq,
-		chunk1,
-		&param,
-		nil,
-	)
-	chunks2 := TranslateStreamWithClaudeInputTokens(
-		ctx,
-		sdktranslator.FormatOpenAI,
-		sdktranslator.FormatOpenAIResponse,
-		"deepseek-v4-flash",
-		reqBody,
-		translatedReq,
-		chunk2,
-		&param,
-		nil,
-	)
-	chunks3 := TranslateStreamWithClaudeInputTokens(
-		ctx,
-		sdktranslator.FormatOpenAI,
-		sdktranslator.FormatOpenAIResponse,
-		"deepseek-v4-flash",
-		reqBody,
-		translatedReq,
-		chunk3,
-		&param,
-		nil,
-	)
-
-	allChunks := append(chunks2, chunks3...)
-	foundCompleted := false
-	for _, ch := range allChunks {
-		for _, line := range bytes.Split(ch, []byte("\n")) {
-			if bytes.HasPrefix(line, []byte("data: ")) {
-				payload := bytes.TrimPrefix(line, []byte("data: "))
-				if ojson.GetBytes(payload, "type").String() == "response.completed" {
-					foundCompleted = true
-					if !ojson.GetBytes(payload, "response.usage.output_tokens_details").Exists() {
-						t.Fatalf("expected output_tokens_details to exist on translated response.completed: %s", string(ch))
-					}
-					if ojson.GetBytes(payload, "response.usage.output_tokens_details.reasoning_tokens").Int() != 0 {
-						t.Fatalf("expected reasoning_tokens == 0, got %d", ojson.GetBytes(payload, "response.usage.output_tokens_details.reasoning_tokens").Int())
-					}
-					if !ojson.GetBytes(payload, "response.usage.input_tokens_details").Exists() {
-						t.Fatalf("expected input_tokens_details to exist on translated response.completed: %s", string(ch))
-					}
-					if ojson.GetBytes(payload, "response.usage.input_tokens_details.cached_tokens").Int() != 0 {
-						t.Fatalf("expected cached_tokens == 0, got %d", ojson.GetBytes(payload, "response.usage.input_tokens_details.cached_tokens").Int())
-					}
-				}
-			}
-		}
-	}
-	if !foundCompleted {
-		t.Fatalf("did not find response.completed chunk in stream translation output")
 	}
 }

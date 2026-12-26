@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -160,7 +158,7 @@ func TestRegisterTestUsagePluginDrainsQueuedRecords(t *testing.T) {
 
 	staleAuthID := fmt.Sprintf("%s-stale-%d", t.Name(), testUsageBarrierID.Add(1))
 	coreusage.PublishRecord(t.Context(), coreusage.Record{
-		Provider:     "antigravity",
+		Provider:     homePluginProvider,
 		ExecutorType: "plugin:" + homePluginID,
 		Model:        homePluginModel,
 		AuthID:       staleAuthID,
@@ -503,76 +501,6 @@ func TestExecutorAdapterExecuteStreamPublishesUsage(t *testing.T) {
 	}
 	if rec.Detail.InputTokens != 15 || rec.Detail.OutputTokens != 25 || rec.Detail.TotalTokens != 40 {
 		t.Errorf("got usage %+v, want prompt=15 completion=25 total=40", rec.Detail)
-	}
-}
-
-// TestExecutorAdapterExecuteStreamSameFormatStripsSSEFraming pins the contract
-// that same-format plugin executor streams are normalized like built-in
-// executor streams: SSE-framed chunks ("data: {...}\n\n") must reach callers
-// as bare JSON payloads without the "[DONE]" marker, because the HTTP handlers
-// add their own "data:" prefix and terminal marker. Forwarding the framed
-// chunks unchanged produced a doubled "data: data:" prefix on the wire.
-func TestExecutorAdapterExecuteStreamSameFormatStripsSSEFraming(t *testing.T) {
-	executorRecord := normalizeTestCapabilityRecord(capabilityRecord{id: "executor-plugin-stream-framing"})
-	host := newHostWithRecords(executorRecord)
-
-	streamChunks := make(chan pluginapi.ExecutorStreamChunk, 4)
-	streamChunks <- pluginapi.ExecutorStreamChunk{Payload: []byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n")}
-	streamChunks <- pluginapi.ExecutorStreamChunk{Payload: []byte("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")}
-	streamChunks <- pluginapi.ExecutorStreamChunk{Payload: []byte("data: [DONE]\n\n")}
-	close(streamChunks)
-
-	exec := &fakeExecutor{
-		identifier: "plugin-provider-stream-framing",
-		executeStream: func(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			return pluginapi.ExecutorStreamResponse{Chunks: streamChunks}, nil
-		},
-	}
-
-	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatOpenAI},
-		[]sdktranslator.Format{sdktranslator.FormatOpenAI},
-	)
-	adapter.provider = "plugin-provider-stream-framing"
-
-	auth := &coreauth.Auth{ID: "auth-stream-framing-1", Provider: "plugin-provider-stream-framing"}
-	req := coreexecutor.Request{
-		Model:   "test-model",
-		Payload: []byte(`{"model":"test-model","stream":true}`),
-	}
-	opts := coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAI,
-		ResponseFormat: sdktranslator.FormatOpenAI,
-		Stream:         true,
-	}
-
-	streamRes, errStream := adapter.ExecuteStream(context.Background(), auth, req, opts)
-	if errStream != nil {
-		t.Fatalf("ExecuteStream returned unexpected error: %v", errStream)
-	}
-
-	var received []string
-	for chunk := range streamRes.Chunks {
-		if chunk.Err != nil {
-			t.Fatalf("unexpected chunk error: %v", chunk.Err)
-		}
-		received = append(received, string(chunk.Payload))
-	}
-
-	want := []string{
-		`{"choices":[{"delta":{"content":"Hello"}}]}`,
-		`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
-	}
-	if len(received) != len(want) {
-		t.Fatalf("received %d chunks %q, want %d %q", len(received), received, len(want), want)
-	}
-	for i := range want {
-		if received[i] != want[i] {
-			t.Errorf("chunk %d = %q, want %q", i, received[i], want[i])
-		}
-		if strings.HasPrefix(received[i], "data:") {
-			t.Errorf("chunk %d still carries SSE framing: %q", i, received[i])
-		}
 	}
 }
 
@@ -1011,16 +939,6 @@ func TestExecutorAdapterExecuteStreamErrorChunkImmediatePublishWithoutClose(t *t
 	rec := plugin.waitRecord(t, 200*time.Millisecond)
 	if !rec.Failed {
 		t.Errorf("rec.Failed = false, want true")
-	}
-}
-
-func TestObservePluginExecutorStreamTTFT_Antigravity(t *testing.T) {
-	reporter := helps.NewUsageReporter(context.Background(), "antigravity", "test-model", nil)
-	reporter.StartResponseTTFT()
-	antigravityChunk := []byte(`data: {"response":{"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}}`)
-	helps.ObservePluginExecutorStreamTTFT("antigravity", reporter, antigravityChunk)
-	if !reporter.IsTTFTSet() {
-		t.Errorf("ObservePluginExecutorStreamTTFT for antigravity should set TTFT on token event")
 	}
 }
 
@@ -1624,35 +1542,6 @@ func TestExecutorAdapterExecuteStreamClientDisconnectAfterTerminalChunkPublishes
 		wantTotal      int64
 	}{
 		{
-			name:          "gemini_to_responses_with_stream_delivery_cancel",
-			provider:      "plugin-term-disconnect-responses",
-			outputFormat:  sdktranslator.FormatGemini,
-			requestFormat: sdktranslator.FormatOpenAIResponse,
-			chunks: []string{
-				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\"}]}}]}\n\n",
-				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":120,\"candidatesTokenCount\":45,\"totalTokenCount\":165}}\n\n",
-			},
-			terminalMarker: "response.completed",
-			withDelivery:   true,
-			wantInput:      120,
-			wantOutput:     45,
-			wantTotal:      165,
-		},
-		{
-			name:          "gemini_same_format_plain_cancel",
-			provider:      "plugin-term-disconnect-gemini",
-			outputFormat:  sdktranslator.FormatGemini,
-			requestFormat: sdktranslator.FormatGemini,
-			chunks: []string{
-				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"done\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":30,\"candidatesTokenCount\":12,\"totalTokenCount\":42}}\n\n",
-			},
-			terminalMarker: "\"finishReason\":\"STOP\"",
-			withDelivery:   false,
-			wantInput:      30,
-			wantOutput:     12,
-			wantTotal:      42,
-		},
-		{
 			name:          "claude_same_format_plain_cancel",
 			provider:      "plugin-term-disconnect-claude",
 			outputFormat:  sdktranslator.FormatClaude,
@@ -1764,238 +1653,6 @@ func TestExecutorAdapterExecuteStreamClientDisconnectAfterTerminalChunkPublishes
 			}
 		})
 	}
-}
-
-func TestExecutorAdapterExecuteStreamClientDisconnectBeforeTerminalChunkPublishesFailure(t *testing.T) {
-	const provider = "plugin-early-disconnect"
-	plugin := newTestUsageCapturePlugin(provider)
-	registerTestUsagePlugin(t, "test-plugin-early-disconnect", plugin)
-
-	executorRecord := normalizeTestCapabilityRecord(capabilityRecord{id: "executor-early-disconnect"})
-	host := newHostWithRecords(executorRecord)
-
-	streamChunks := make(chan pluginapi.ExecutorStreamChunk)
-	exec := &fakeExecutor{
-		identifier: provider,
-		executeStream: func(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			go func() {
-				defer close(streamChunks)
-				select {
-				case streamChunks <- pluginapi.ExecutorStreamChunk{
-					Payload: []byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}]}\n\n"),
-				}:
-				case <-ctx.Done():
-					return
-				}
-				<-ctx.Done()
-			}()
-			return pluginapi.ExecutorStreamResponse{Chunks: streamChunks}, nil
-		},
-	}
-
-	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-	)
-	adapter.provider = provider
-
-	auth := &coreauth.Auth{ID: "auth-early-disconnect", Provider: provider}
-	deliveryCtx, finishDelivery := coreusage.WithStreamDelivery(context.Background())
-	defer finishDelivery(context.Canceled)
-	ctx, cancel := context.WithCancel(deliveryCtx)
-	defer cancel()
-
-	streamRes, err := adapter.ExecuteStream(ctx, auth, coreexecutor.Request{
-		Model:   "test-model",
-		Payload: []byte("{\"model\":\"test-model\",\"stream\":true}"),
-	}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAIResponse,
-		ResponseFormat: sdktranslator.FormatOpenAIResponse,
-		Stream:         true,
-	})
-	if err != nil {
-		t.Fatalf("ExecuteStream() error = %v", err)
-	}
-
-	// Receive first non-terminal chunk, then cancel before any terminal event is delivered.
-	if _, ok := <-streamRes.Chunks; !ok {
-		t.Fatal("expected initial non-terminal chunk")
-	}
-	finishDelivery(context.Canceled)
-	cancel()
-
-	rec := plugin.waitRecord(t, 2*time.Second)
-	if !rec.Failed {
-		t.Fatal("rec.Failed = false, want true")
-	}
-	if rec.Fail.StatusCode != clienterror.StatusClientClosedRequest {
-		t.Fatalf("rec.Fail.StatusCode = %d, want %d", rec.Fail.StatusCode, clienterror.StatusClientClosedRequest)
-	}
-}
-
-func TestExecutorAdapterExecuteStreamDeliveryErrorAfterTerminalChunkPublishesFailure(t *testing.T) {
-	const provider = "plugin-term-flush-error"
-	plugin := newTestUsageCapturePlugin(provider)
-	registerTestUsagePlugin(t, "test-plugin-term-flush-error", plugin)
-
-	executorRecord := normalizeTestCapabilityRecord(capabilityRecord{id: "executor-term-flush-error"})
-	host := newHostWithRecords(executorRecord)
-
-	streamChunks := make(chan pluginapi.ExecutorStreamChunk, 1)
-	streamChunks <- pluginapi.ExecutorStreamChunk{
-		Payload: []byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":15,\"candidatesTokenCount\":5,\"totalTokenCount\":20}}\n\n"),
-	}
-	close(streamChunks)
-
-	exec := &fakeExecutor{
-		identifier: provider,
-		executeStream: func(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			return pluginapi.ExecutorStreamResponse{Chunks: streamChunks}, nil
-		},
-	}
-
-	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-	)
-	adapter.provider = provider
-
-	auth := &coreauth.Auth{ID: "auth-term-flush-error", Provider: provider}
-	deliveryCtx, finishDelivery := coreusage.WithStreamDelivery(context.Background())
-	ctx, cancel := context.WithCancel(deliveryCtx)
-	defer cancel()
-
-	streamRes, err := adapter.ExecuteStream(ctx, auth, coreexecutor.Request{
-		Model:   "test-model",
-		Payload: []byte("{\"model\":\"test-model\",\"stream\":true}"),
-	}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAIResponse,
-		ResponseFormat: sdktranslator.FormatOpenAIResponse,
-		Stream:         true,
-	})
-	if err != nil {
-		t.Fatalf("ExecuteStream() error = %v", err)
-	}
-
-	for range streamRes.Chunks {
-	}
-	finishDelivery(io.ErrClosedPipe)
-
-	rec := plugin.waitRecord(t, 2*time.Second)
-	if !rec.Failed {
-		t.Fatal("rec.Failed = false, want true on non-canceled delivery error")
-	}
-}
-
-func TestExecutorAdapterEmptyStreamReleasesDeliverySupportBeforeConsumerAck(t *testing.T) {
-	const provider = "plugin-empty-release-support"
-	plugin := newTestUsageCapturePlugin(provider)
-	registerTestUsagePlugin(t, "test-plugin-empty-release-support", plugin)
-
-	executorRecord := normalizeTestCapabilityRecord(capabilityRecord{id: "executor-empty-release-support"})
-	host := newHostWithRecords(executorRecord)
-
-	streamChunks := make(chan pluginapi.ExecutorStreamChunk)
-	close(streamChunks)
-
-	exec := &fakeExecutor{
-		identifier: provider,
-		executeStream: func(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			return pluginapi.ExecutorStreamResponse{Chunks: streamChunks}, nil
-		},
-	}
-
-	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-	)
-	adapter.provider = provider
-
-	auth := &coreauth.Auth{ID: "auth-empty-release-support", Provider: provider}
-	deliveryCtx, finishDelivery := coreusage.WithStreamDelivery(context.Background())
-	defer finishDelivery(nil)
-
-	streamRes, err := adapter.ExecuteStream(deliveryCtx, auth, coreexecutor.Request{
-		Model:   "test-model",
-		Payload: []byte("{\"model\":\"test-model\",\"stream\":true}"),
-	}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAIResponse,
-		ResponseFormat: sdktranslator.FormatOpenAIResponse,
-		Stream:         true,
-	})
-	if err != nil {
-		t.Fatalf("ExecuteStream() error = %v", err)
-	}
-
-	for range streamRes.Chunks {
-	}
-
-	// Before downstream acknowledges delivery (e.g., while AuthManager retries onto
-	// another executor), the abandoned empty attempt must already have released
-	// StreamDeliverySupported.
-	if coreusage.StreamDeliverySupported(deliveryCtx) {
-		t.Fatal("StreamDeliverySupported(deliveryCtx) = true after abandoned empty stream closed, want false")
-	}
-	finishDelivery(nil)
-	_ = plugin.waitRecord(t, 2*time.Second)
-}
-
-func TestExecutorAdapterErrorChunkReleasesDeliverySupportBeforeChunkRead(t *testing.T) {
-	const provider = "plugin-errchunk-release-support"
-	plugin := newTestUsageCapturePlugin(provider)
-	registerTestUsagePlugin(t, "test-plugin-errchunk-release-support", plugin)
-
-	executorRecord := normalizeTestCapabilityRecord(capabilityRecord{id: "executor-errchunk-release-support"})
-	host := newHostWithRecords(executorRecord)
-
-	streamChunks := make(chan pluginapi.ExecutorStreamChunk, 1)
-	streamChunks <- pluginapi.ExecutorStreamChunk{Err: errors.New("bootstrap failed")}
-
-	exec := &fakeExecutor{
-		identifier: provider,
-		executeStream: func(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			return pluginapi.ExecutorStreamResponse{Chunks: streamChunks}, nil
-		},
-	}
-
-	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-		[]sdktranslator.Format{sdktranslator.FormatGemini},
-	)
-	adapter.provider = provider
-
-	auth := &coreauth.Auth{ID: "auth-errchunk-release-support", Provider: provider}
-	deliveryCtx, finishDelivery := coreusage.WithStreamDelivery(context.Background())
-	defer finishDelivery(nil)
-
-	streamRes, err := adapter.ExecuteStream(deliveryCtx, auth, coreexecutor.Request{
-		Model:   "test-model",
-		Payload: []byte("{\"model\":\"test-model\",\"stream\":true}"),
-	}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAIResponse,
-		ResponseFormat: sdktranslator.FormatOpenAIResponse,
-		Stream:         true,
-	})
-	if err != nil {
-		t.Fatalf("ExecuteStream() error = %v", err)
-	}
-
-	chunk, ok := <-streamRes.Chunks
-	if !ok || chunk.Err == nil {
-		t.Fatalf("first chunk = (%+v, ok=%v), want error chunk", chunk, ok)
-	}
-	// Before streamChunks even closes or downstream acknowledges delivery, reading
-	// the error chunk must already observe StreamDeliverySupported == false so an
-	// immediate AuthManager retry cannot inherit early-cancel support.
-	if coreusage.StreamDeliverySupported(deliveryCtx) {
-		t.Fatal("StreamDeliverySupported(deliveryCtx) = true after error chunk read, want false")
-	}
-
-	close(streamChunks)
-	for range streamRes.Chunks {
-	}
-	finishDelivery(nil)
-	_ = plugin.waitRecord(t, 2*time.Second)
 }
 
 func TestExecutorAdapterPropagatesUsageMeasurementsNonStreamAndStream(t *testing.T) {
@@ -2113,15 +1770,12 @@ func TestExecutorAdapterStreamUsageMeasurementsCoexistWithTokensAndFilterEmptyCh
 	exec := &fakeExecutor{
 		identifier: provider,
 		executeStream: func(_ context.Context, _ pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			chunks := make(chan pluginapi.ExecutorStreamChunk, 4)
+			chunks := make(chan pluginapi.ExecutorStreamChunk, 3)
 			chunks <- pluginapi.ExecutorStreamChunk{
-				Payload: []byte("data: {\"id\":\"chatcmpl-2\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"),
+				Payload: []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n"),
 			}
 			chunks <- pluginapi.ExecutorStreamChunk{
-				Payload: []byte("data: {\"id\":\"chatcmpl-2\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":4,\"total_tokens\":14}}\n\n"),
-			}
-			chunks <- pluginapi.ExecutorStreamChunk{
-				Payload: []byte("data: [DONE]\n\n"),
+				Payload: []byte("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":4,\"total_tokens\":14}}}\n\n"),
 			}
 			// End-of-stream measurement-only chunk (as emitted by host.stream.close).
 			chunks <- pluginapi.ExecutorStreamChunk{
@@ -2139,16 +1793,16 @@ func TestExecutorAdapterStreamUsageMeasurementsCoexistWithTokensAndFilterEmptyCh
 		},
 	}
 	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatOpenAI},
-		[]sdktranslator.Format{sdktranslator.FormatOpenAI},
+		[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
+		[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
 	)
 	adapter.provider = provider
 
 	auth := &coreauth.Auth{ID: "wb-auth-2", Provider: provider}
 	req := coreexecutor.Request{Model: "wb-model", Payload: []byte(`{"model":"wb-model","stream":true}`)}
 	streamRes, errStream := adapter.ExecuteStream(context.Background(), auth, req, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAI,
-		ResponseFormat: sdktranslator.FormatOpenAI,
+		SourceFormat:   sdktranslator.FormatOpenAIResponse,
+		ResponseFormat: sdktranslator.FormatOpenAIResponse,
 		Stream:         true,
 	})
 	if errStream != nil {
@@ -2260,11 +1914,10 @@ func TestExecutorAdapterDirectCollectorCapturesMeasurementsAndFiltersEmptyChunks
 			}, nil
 		},
 		executeStream: func(_ context.Context, _ pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
-			chunks := make(chan pluginapi.ExecutorStreamChunk, 3)
+			chunks := make(chan pluginapi.ExecutorStreamChunk, 2)
 			chunks <- pluginapi.ExecutorStreamChunk{
-				Payload: []byte("data: {\"id\":\"chatcmpl-direct\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"),
+				Payload: []byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-direct\"}}\n\n"),
 			}
-			chunks <- pluginapi.ExecutorStreamChunk{Payload: []byte("data: [DONE]\n\n")}
 			chunks <- pluginapi.ExecutorStreamChunk{
 				UsageMeasurements: []pluginapi.UsageMeasurement{
 					{Name: "credits", Value: &credit, Unit: "credits"},
@@ -2275,15 +1928,15 @@ func TestExecutorAdapterDirectCollectorCapturesMeasurementsAndFiltersEmptyChunks
 		},
 	}
 	adapter := newExecutorAdapterForRecordForTest(host, executorRecord, exec,
-		[]sdktranslator.Format{sdktranslator.FormatOpenAI},
-		[]sdktranslator.Format{sdktranslator.FormatOpenAI},
+		[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
+		[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
 	)
 	adapter.provider = "workbuddy"
 
 	nonStreamCtx, nonStreamCollector := helps.WithPluginUsageMeasurementCollector(context.Background())
 	if _, errExec := adapter.Execute(nonStreamCtx, nil, coreexecutor.Request{Model: "wb-model"}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAI,
-		ResponseFormat: sdktranslator.FormatOpenAI,
+		SourceFormat:   sdktranslator.FormatOpenAIResponse,
+		ResponseFormat: sdktranslator.FormatOpenAIResponse,
 	}); errExec != nil {
 		t.Fatalf("Execute() error = %v", errExec)
 	}
@@ -2294,8 +1947,8 @@ func TestExecutorAdapterDirectCollectorCapturesMeasurementsAndFiltersEmptyChunks
 
 	streamCtx, streamCollector := helps.WithPluginUsageMeasurementCollector(context.Background())
 	streamRes, errStream := adapter.ExecuteStream(streamCtx, nil, coreexecutor.Request{Model: "wb-model"}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAI,
-		ResponseFormat: sdktranslator.FormatOpenAI,
+		SourceFormat:   sdktranslator.FormatOpenAIResponse,
+		ResponseFormat: sdktranslator.FormatOpenAIResponse,
 		Stream:         true,
 	})
 	if errStream != nil {
@@ -2396,9 +2049,9 @@ func TestUsageAdapterAndExternalDeliveryDeepCloneMeasurements(t *testing.T) {
 
 func TestStreamBridgeCloseMeasurementsSurvivePostTerminalCancel(t *testing.T) {
 	credit := 0.01
-	terminalPayload := []byte("data: {\"id\":\"chatcmpl-term\",\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n")
-	secondPayload := []byte("data: {\"id\":\"chatcmpl-term\",\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n")
-	queuedPayload := []byte("data: {\"id\":\"chatcmpl-term\",\"choices\":[{\"delta\":{\"content\":\"unread\"}}]}\n\n")
+	terminalPayload := []byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-term\"}}\n\n")
+	secondPayload := []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"\"}\n\n")
+	queuedPayload := []byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"unread\"}\n\n")
 
 	ownerCtx := withHostCallbackPluginID(context.Background(), "workbuddy")
 	emitChunk := func(t *testing.T, host *Host, streamID string, payload []byte) {
@@ -2448,8 +2101,8 @@ func TestStreamBridgeCloseMeasurementsSurvivePostTerminalCancel(t *testing.T) {
 			identifier:    provider,
 			executeStream: rpcExec.ExecuteStream,
 		},
-			[]sdktranslator.Format{sdktranslator.FormatOpenAI},
-			[]sdktranslator.Format{sdktranslator.FormatOpenAI},
+			[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
+			[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
 		)
 		adapter.provider = provider
 
@@ -2459,8 +2112,8 @@ func TestStreamBridgeCloseMeasurementsSurvivePostTerminalCancel(t *testing.T) {
 			Model:   "wb-model",
 			Payload: []byte(`{"model":"wb-model","stream":true}`),
 		}, coreexecutor.Options{
-			SourceFormat:   sdktranslator.FormatOpenAI,
-			ResponseFormat: sdktranslator.FormatOpenAI,
+			SourceFormat:   sdktranslator.FormatOpenAIResponse,
+			ResponseFormat: sdktranslator.FormatOpenAIResponse,
 			Stream:         true,
 		})
 		if errStream != nil {
@@ -2514,8 +2167,8 @@ func TestStreamBridgeCloseMeasurementsSurvivePostTerminalCancel(t *testing.T) {
 			identifier:    "workbuddy",
 			executeStream: rpcExec.ExecuteStream,
 		},
-			[]sdktranslator.Format{sdktranslator.FormatOpenAI},
-			[]sdktranslator.Format{sdktranslator.FormatOpenAI},
+			[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
+			[]sdktranslator.Format{sdktranslator.FormatOpenAIResponse},
 		)
 		adapter.provider = "workbuddy"
 
@@ -2526,8 +2179,8 @@ func TestStreamBridgeCloseMeasurementsSurvivePostTerminalCancel(t *testing.T) {
 			Model:   "wb-model",
 			Payload: []byte(`{"model":"wb-model","stream":true}`),
 		}, coreexecutor.Options{
-			SourceFormat:   sdktranslator.FormatOpenAI,
-			ResponseFormat: sdktranslator.FormatOpenAI,
+			SourceFormat:   sdktranslator.FormatOpenAIResponse,
+			ResponseFormat: sdktranslator.FormatOpenAIResponse,
 			Stream:         true,
 		})
 		if errStream != nil {

@@ -102,10 +102,6 @@ func ExtractCanonicalTurns(format sdktranslator.Format, payload []byte) []Canoni
 	switch {
 	case formatEqual(format, sdktranslator.FormatClaude):
 		appendMessagesTurns(&turns, root, true)
-	case formatEqual(format, sdktranslator.FormatGemini), formatEqual(format, sdktranslator.FormatAntigravity):
-		appendGeminiTurns(&turns, root)
-	case formatEqual(format, sdktranslator.FormatInteractions):
-		appendInteractionTurns(&turns, root)
 	case formatEqual(format, sdktranslator.FormatOpenAIResponse), formatEqual(format, sdktranslator.FormatCodex):
 		appendResponsesTurns(&turns, root)
 	default:
@@ -122,22 +118,10 @@ func inferCanonicalFormat(root ojson.Result) sdktranslator.Format {
 	if req := root.Get("request"); req.IsObject() && !isPresentJSON(root.Get("contents")) {
 		root = req
 	}
-	if root.Get("contents").IsArray() || isPresentJSON(root.Get("systemInstruction")) || isPresentJSON(root.Get("system_instruction")) {
-		return sdktranslator.FormatGemini
-	}
 	if isPresentJSON(root.Get("instructions")) {
 		return sdktranslator.FormatOpenAIResponse
 	}
 	if input := root.Get("input"); isPresentJSON(input) {
-		if input.Type == ojson.String {
-			return sdktranslator.FormatInteractions
-		}
-		for _, item := range input.Array() {
-			typ := strings.ToLower(strings.TrimSpace(item.Get("type").String()))
-			if strings.Contains(typ, "user_input") || strings.Contains(typ, "instruction") {
-				return sdktranslator.FormatInteractions
-			}
-		}
 		return sdktranslator.FormatOpenAIResponse
 	}
 	if isPresentJSON(root.Get("system")) {
@@ -222,115 +206,6 @@ func appendResponsesTurns(turns *[]CanonicalTurn, root ojson.Result) {
 	})
 }
 
-func appendGeminiTurns(turns *[]CanonicalTurn, root ojson.Result) {
-	if req := root.Get("request"); req.IsObject() && !isPresentJSON(root.Get("contents")) {
-		root = req
-	}
-	cached := root.Get("cachedContent")
-	if !isPresentJSON(cached) {
-		cached = root.Get("cached_content")
-	}
-	if isPresentJSON(cached) {
-		appendTurn(turns, "system", []CanonicalPart{canonicalResourcePart(cached)})
-	}
-	if system := root.Get("systemInstruction"); isPresentJSON(system) {
-		appendTurn(turns, "system", canonicalPartsFromJSON(system, true))
-	} else if system := root.Get("system_instruction"); isPresentJSON(system) {
-		appendTurn(turns, "system", canonicalPartsFromJSON(system, true))
-	}
-	contents := root.Get("contents")
-	if !contents.IsArray() {
-		return
-	}
-	contents.ForEach(func(_, content ojson.Result) bool {
-		if !hasCanonicalTurnCapacity(turns) {
-			return false
-		}
-		role := canonicalRole(content.Get("role").String())
-		if role == "" {
-			role = "user"
-		}
-		maskSystem := role == "system"
-		contentParts := content.Get("parts")
-		parts := canonicalPartsFromJSON(contentParts, maskSystem)
-		if len(parts) == 0 && !contentParts.Exists() {
-			parts = canonicalPartsFromJSON(content, maskSystem)
-		}
-		appendTurn(turns, role, parts)
-		return true
-	})
-}
-
-func appendInteractionTurns(turns *[]CanonicalTurn, root ojson.Result) {
-	if system := root.Get("system_instruction"); isPresentJSON(system) {
-		appendTurn(turns, "system", canonicalPartsFromJSON(system, true))
-	} else if system := root.Get("systemInstruction"); isPresentJSON(system) {
-		appendTurn(turns, "system", canonicalPartsFromJSON(system, true))
-	}
-	appendInteractionValue(turns, root.Get("input"), "")
-}
-
-func appendInteractionValue(turns *[]CanonicalTurn, value ojson.Result, inheritedRole string) bool {
-	if !isPresentJSON(value) {
-		return true
-	}
-	if !hasCanonicalTurnCapacity(turns) {
-		return false
-	}
-	if value.Type == ojson.JSON && value.IsArray() {
-		value.ForEach(func(_, child ojson.Result) bool {
-			return appendInteractionValue(turns, child, inheritedRole)
-		})
-		return hasCanonicalTurnCapacity(turns)
-	}
-	if value.Type != ojson.JSON {
-		role := defaultInteractionRole(inheritedRole)
-		appendTurn(turns, role, canonicalPartsFromJSON(value, role == "system"))
-		return hasCanonicalTurnCapacity(turns)
-	}
-	if steps := value.Get("steps"); steps.IsArray() {
-		role := canonicalRole(value.Get("role").String())
-		if role == "" {
-			role = inheritedRole
-		}
-		steps.ForEach(func(_, child ojson.Result) bool {
-			return appendInteractionValue(turns, child, role)
-		})
-		return hasCanonicalTurnCapacity(turns)
-	}
-	typ := strings.ToLower(strings.TrimSpace(value.Get("type").String()))
-	role := canonicalRole(value.Get("role").String())
-	if role == "" {
-		switch {
-		case strings.Contains(typ, "system") || strings.Contains(typ, "developer"):
-			role = "system"
-		case strings.Contains(typ, "user"):
-			role = "user"
-		case strings.Contains(typ, "model") || strings.Contains(typ, "assistant"):
-			role = "assistant"
-		case strings.Contains(typ, "tool") || strings.Contains(typ, "function"):
-			role = "tool"
-		default:
-			role = defaultInteractionRole(inheritedRole)
-		}
-	}
-	maskSystem := role == "system"
-	content := value.Get("content")
-	parts := canonicalPartsFromJSON(content, maskSystem)
-	if len(parts) == 0 && !content.Exists() {
-		parts = canonicalPartsFromJSON(value, maskSystem)
-	}
-	appendTurn(turns, role, parts)
-	return hasCanonicalTurnCapacity(turns)
-}
-
-func defaultInteractionRole(inheritedRole string) string {
-	if role := canonicalRole(inheritedRole); role != "" {
-		return role
-	}
-	return "user"
-}
-
 func appendTurn(turns *[]CanonicalTurn, role string, parts []CanonicalPart) {
 	if !hasCanonicalTurnCapacity(turns) || len(parts) == 0 {
 		return
@@ -373,16 +248,6 @@ func canonicalPartsFromJSON(value ojson.Result, maskSystemDynamics bool) []Canon
 			if droppedCount > 0 {
 				parts = limitCanonicalPartsCount(parts, droppedCount)
 			}
-			return parts
-		}
-		if kind := geminiToolPartKind(value); kind != "" {
-			parts := make([]CanonicalPart, 0, 2)
-			if text := value.Get("text"); text.Type == ojson.String {
-				if textPart := canonicalTextPart(text, maskSystemDynamics); textPart.Value != "" {
-					parts = append(parts, textPart)
-				}
-			}
-			parts = append(parts, canonicalToolJSONPart(kind, value, true))
 			return parts
 		}
 		typ := strings.ToLower(strings.TrimSpace(value.Get("type").String()))
@@ -499,34 +364,6 @@ func stripVolatileExtraContentObject(extra ojson.Result) (string, bool) {
 		switch key.String() {
 		case "thoughtSignature", "thought_signature":
 			return true
-		case "google":
-			if val.IsObject() {
-				rebuiltGoogle, keepGoogle := stripVolatileGoogleObject(val)
-				if !keepGoogle {
-					return true
-				}
-				pairs = append(pairs, key.Raw+":"+rebuiltGoogle)
-				return true
-			}
-		}
-		pairs = append(pairs, key.Raw+":"+val.Raw)
-		return true
-	})
-	if len(pairs) == 0 {
-		return "", false
-	}
-	return "{" + strings.Join(pairs, ",") + "}", true
-}
-
-func stripVolatileGoogleObject(google ojson.Result) (string, bool) {
-	var pairs []string
-	google.ForEach(func(key, val ojson.Result) bool {
-		if key.Raw == "" || val.Raw == "" {
-			return true
-		}
-		switch key.String() {
-		case "thoughtSignature", "thought_signature":
-			return true
 		}
 		pairs = append(pairs, key.Raw+":"+val.Raw)
 		return true
@@ -628,20 +465,6 @@ func isReasoningJSONPart(value ojson.Result) bool {
 
 func isToolPartType(value string) bool {
 	return strings.Contains(value, "tool") || strings.Contains(value, "function_call") || value == "function"
-}
-
-func geminiToolPartKind(value ojson.Result) string {
-	for _, field := range []string{"functionCall", "function_call"} {
-		if isPresentJSON(value.Get(field)) {
-			return "tool:function_call"
-		}
-	}
-	for _, field := range []string{"functionResponse", "function_response"} {
-		if isPresentJSON(value.Get(field)) {
-			return "tool:function_response"
-		}
-	}
-	return ""
 }
 
 func canonicalRole(role string) string {

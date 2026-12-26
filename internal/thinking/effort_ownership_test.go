@@ -66,12 +66,6 @@ func TestUsageEffortDoesNotRetainRequestBuffer(t *testing.T) {
 			want:     "medium",
 			extract:  func(b []byte) string { return ExtractReasoningEffort(b, "openai", "gpt-5.4") },
 		},
-		{
-			name:     "Gemini translated request",
-			template: `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"high"}},"contents":"%s"}`,
-			want:     "high",
-			extract:  func(b []byte) string { return ExtractTranslatedReasoningEffort(b, "gemini") },
-		},
 	}
 
 	for _, tc := range cases {

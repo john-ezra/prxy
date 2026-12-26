@@ -67,10 +67,7 @@ func TestIsAIAPIPathIncludesPublicAPIGroups(t *testing.T) {
 		"/v1",
 		"/v1/models",
 		"/v1/alpha/search",
-		"/v1beta/interactions",
-		"/openai/v1/videos",
 		"/backend-api/codex/responses",
-		"/muse-code/models",
 	} {
 		if !isAIAPIPath(path) {
 			t.Fatalf("expected %s to be treated as AI API path", path)
@@ -79,9 +76,7 @@ func TestIsAIAPIPathIncludesPublicAPIGroups(t *testing.T) {
 	for _, path := range []string{
 		"/v0/management/config",
 		"/v10/models",
-		"/openai/v10/videos",
 		"/backend-api/codex-status",
-		"/muse-code-status",
 	} {
 		if isAIAPIPath(path) {
 			t.Fatalf("expected %s not to be treated as AI API path", path)
@@ -101,12 +96,6 @@ func TestIsAIAPIPathIncludesImages(t *testing.T) {
 	}
 	if !isAIAPIPath("/v1/videos/video_123") {
 		t.Fatalf("expected /v1/videos/video_123 to be treated as AI API path")
-	}
-	if !isAIAPIPath("/openai/v1/videos") {
-		t.Fatalf("expected /openai/v1/videos to be treated as AI API path")
-	}
-	if !isAIAPIPath("/openai/v1/videos/video_123/content") {
-		t.Fatalf("expected /openai/v1/videos/video_123/content to be treated as AI API path")
 	}
 }
 
@@ -275,35 +264,5 @@ func TestGinLogrusLoggerHealthProbeStatus(t *testing.T) {
 				t.Errorf("access log present = %v, want %v", got, tc.wantLog)
 			}
 		})
-	}
-}
-
-func TestGinLogrusLoggerOmitsGoogleUltraCallbackQuery(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	logger := log.StandardLogger()
-	previousHooks := logger.ReplaceHooks(make(log.LevelHooks))
-	previousLevel := logger.GetLevel()
-	hook := logtest.NewLocal(logger)
-	logger.SetLevel(log.InfoLevel)
-	t.Cleanup(func() { logger.ReplaceHooks(previousHooks); logger.SetLevel(previousLevel) })
-
-	engine := gin.New()
-	engine.Use(GinLogrusLogger())
-	engine.GET("/google-ultra/callback", func(c *gin.Context) {
-		c.Status(http.StatusOK)
-	})
-
-	recorder := httptest.NewRecorder()
-	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/google-ultra/callback?code=secret-auth-code&state=secret-state-token", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", recorder.Code)
-	}
-	entries := hook.AllEntries()
-	if len(entries) == 0 {
-		t.Fatal("expected access log entry")
-	}
-	msg := entries[len(entries)-1].Message
-	if strings.Contains(msg, "secret-auth-code") || strings.Contains(msg, "secret-state-token") || strings.Contains(msg, "?") {
-		t.Fatalf("callback access log leaked query parameters: %q", msg)
 	}
 }

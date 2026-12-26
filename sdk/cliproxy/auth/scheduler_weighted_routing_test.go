@@ -11,7 +11,7 @@ import (
 )
 
 func TestWeightedWebsocketPreferenceAcrossPriorities(t *testing.T) {
-	for _, provider := range []string{"codex", "xai"} {
+	for _, provider := range []string{"codex"} {
 		for _, mixed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/mixed=%t", provider, mixed), func(t *testing.T) {
 				manager := NewManager(nil, &WeightedRoundRobinSelector{}, nil)

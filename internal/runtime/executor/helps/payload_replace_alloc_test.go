@@ -16,9 +16,6 @@ func TestPayloadReplaceNoMatchAllocationsDoNotScaleWithTextFields(t *testing.T) 
 		{"chat blocks", "openai", "", "developer", "blocks"},
 		{"claude system blocks", "claude", "", "system", "system-blocks"},
 		{"responses blocks", "codex", "", "developer", "blocks"},
-		{"gemini parts", "gemini", "", "user", "parts"},
-		{"gemini system parts", "gemini", "", "system", "system-parts"},
-		{"antigravity rooted system parts", "antigravity", "request", "system", "system-parts"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			makeBody := func(count int) []byte {
@@ -27,10 +24,6 @@ func TestPayloadReplaceNoMatchAllocationsDoNotScaleWithTextFields(t *testing.T) 
 					switch tt.layout {
 					case "strings":
 						items[i] = map[string]any{"role": tt.role, "content": "unchanged"}
-					case "parts":
-						items[i] = map[string]any{"role": tt.role, "parts": []any{map[string]any{"text": "unchanged"}, map[string]any{"text": "unchanged"}}}
-					case "system-parts":
-						items[i] = map[string]any{"text": "unchanged"}
 					default:
 						typ := "text"
 						if tt.protocol == "codex" {
@@ -49,12 +42,8 @@ func TestPayloadReplaceNoMatchAllocationsDoNotScaleWithTextFields(t *testing.T) 
 						key = "input"
 					}
 					payload = map[string]any{key: []any{map[string]any{"role": tt.role, "content": items}}}
-				case "parts":
-					payload = map[string]any{"contents": items}
 				case "system-blocks":
 					payload = map[string]any{"system": items}
-				case "system-parts":
-					payload = map[string]any{"systemInstruction": map[string]any{"parts": items}}
 				}
 				if tt.root != "" {
 					payload = map[string]any{tt.root: payload}

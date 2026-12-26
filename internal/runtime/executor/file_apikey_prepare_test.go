@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,94 +19,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
-
-func TestMetaExecutorDoesNotPrepareOrRefreshExplicitFileAPIKey(t *testing.T) {
-	var mintCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mintCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"api_key":"LLM|unexpected-minted"}`))
-	}))
-	defer server.Close()
-	t.Setenv("META_MINT_URL", server.URL)
-
-	exec := NewMetaExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
-		ID:       "meta-file-apikey.json",
-		Provider: "meta",
-		Status:   cliproxyauth.StatusActive,
-		Attributes: map[string]string{
-			cliproxyauth.AttributeAuthKind:      cliproxyauth.AuthKindAPIKey,
-			cliproxyauth.AttributePath:          "/auths/meta-file-apikey.json",
-			cliproxyauth.AttributeSource:        "/auths/meta-file-apikey.json",
-			cliproxyauth.AttributeSourceBackend: cliproxyauth.AuthSourceFile,
-		},
-		Metadata: map[string]any{
-			"type":         "meta",
-			"auth_kind":    "apikey",
-			"dca_token":    "dca:stray-oauth-token",
-			"access_token": "dca:stray-oauth-token",
-		},
-	}
-
-	if exec.ShouldPrepareRequestAuth(auth) {
-		t.Fatal("ShouldPrepareRequestAuth() = true for explicit file apikey Meta credential, want false")
-	}
-	if _, errEnsure := exec.ensureAuth(context.Background(), auth); errEnsure == nil {
-		t.Fatal("ensureAuth() succeeded for Meta apikey credential without static key, want 401 error")
-	}
-	if _, errRefresh := exec.Refresh(context.Background(), auth); errRefresh == nil {
-		t.Fatal("Refresh() succeeded for Meta apikey credential, want error")
-	}
-	if got := mintCalls.Load(); got != 0 {
-		t.Fatalf("Meta file apikey credential triggered %d upstream DCA mint calls, want 0", got)
-	}
-}
-
-func TestAntigravityExecutorDoesNotRefreshExplicitFileAPIKey(t *testing.T) {
-	exec := NewAntigravityExecutor(&config.Config{})
-	staticAuth := &cliproxyauth.Auth{
-		ID:       "ag-static.json",
-		Provider: "antigravity",
-		Status:   cliproxyauth.StatusActive,
-		Attributes: map[string]string{
-			cliproxyauth.AttributeAuthKind:      cliproxyauth.AuthKindAPIKey,
-			cliproxyauth.AttributePath:          "/auths/ag-static.json",
-			cliproxyauth.AttributeSource:        "/auths/ag-static.json",
-			cliproxyauth.AttributeSourceBackend: cliproxyauth.AuthSourceFile,
-		},
-		Metadata: map[string]any{
-			"type":          "antigravity",
-			"auth_kind":     "apikey",
-			"access_token":  "static-ag-token",
-			"refresh_token": "stray-refresh-token",
-		},
-	}
-	if antigravityNeedsAccessTokenRefresh(staticAuth, exec.cfg) {
-		t.Fatal("antigravityNeedsAccessTokenRefresh() = true for file apikey credential, want false")
-	}
-	tok, updated, refreshed, errTok := exec.ensureAccessTokenWithOptions(context.Background(), staticAuth, false)
-	if errTok != nil || tok != "static-ag-token" || updated != nil || refreshed {
-		t.Fatalf("ensureAccessTokenWithOptions(static) = (%q, %v, %t, %v), want (static-ag-token, nil, false, nil)", tok, updated, refreshed, errTok)
-	}
-
-	emptyKeyAuth := staticAuth.Clone()
-	delete(emptyKeyAuth.Metadata, "access_token")
-	if _, _, _, errMissing := exec.ensureAccessTokenWithOptions(context.Background(), emptyKeyAuth, false); errMissing == nil {
-		t.Fatal("ensureAccessTokenWithOptions(missing key) = nil, want unauthorized error without refresh")
-	}
-
-	// 401 refresh retry and AICode exchange must also refuse API-key credentials even with a stray refresh_token.
-	if exec.shouldAttemptAntigravity401RefreshRetry(context.Background(), staticAuth, "application/json", []byte(`{"error":{"code":401}}`), false) {
-		t.Fatal("shouldAttemptAntigravity401RefreshRetry() = true for file apikey credential, want false")
-	}
-	if _, _, err401 := exec.forceRefreshAntigravityTokenOn401(context.Background(), staticAuth, false, "static-ag-token"); err401 == nil {
-		t.Fatal("forceRefreshAntigravityTokenOn401() succeeded for file apikey credential, want error")
-	}
-	if _, errAI := exec.ensureAICodeAccessTokenWithRejectedAndFlags(context.Background(), staticAuth, "", nil); errAI == nil {
-		t.Fatal("ensureAICodeAccessTokenWithRejectedAndFlags() succeeded for file apikey credential, want error")
-	}
-}
 
 func TestCodexFileAPIKeyDoesNotInheritUnrelatedConfigBySharedBaseURL(t *testing.T) {
 	disableMode := config.DisableImageGenerationAll
@@ -327,31 +238,6 @@ func TestCodexRefreshDoesNotOverwriteDiskFileSwitchedToAPIKey(t *testing.T) {
 	}
 	if got, _ := finalJSON["access_token"].(string); got != "static-token-unchanged" {
 		t.Fatalf("disk access_token overwritten to %q, want static-token-unchanged", got)
-	}
-}
-
-func TestAntigravityExecutorAcceptsNativeMetadataAPIKey(t *testing.T) {
-	agExec := NewAntigravityExecutor(&config.Config{})
-	metaAPIKeyAG := &cliproxyauth.Auth{
-		ID:       "ag-native-apikey.json",
-		FileName: "ag-native-apikey.json",
-		Provider: "antigravity",
-		Attributes: map[string]string{
-			cliproxyauth.AttributeAuthKind:      cliproxyauth.AuthKindAPIKey,
-			cliproxyauth.AttributeSourceBackend: cliproxyauth.AuthSourceFile,
-		},
-		Metadata: map[string]any{
-			"type":      "antigravity",
-			"auth_kind": "apikey",
-			"api_key":   "sk-ag-meta-apikey-9043",
-		},
-	}
-	gotMetaToken, _, errMetaToken := agExec.ensureAccessToken(context.Background(), metaAPIKeyAG)
-	if errMetaToken != nil {
-		t.Fatalf("ensureAccessToken(antigravity native Metadata[api_key]) error = %v", errMetaToken)
-	}
-	if gotMetaToken != "sk-ag-meta-apikey-9043" {
-		t.Fatalf("ensureAccessToken(antigravity native Metadata[api_key]) = %q, want sk-ag-meta-apikey-9043", gotMetaToken)
 	}
 }
 

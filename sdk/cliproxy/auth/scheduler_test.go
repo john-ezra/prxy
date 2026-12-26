@@ -457,32 +457,6 @@ func TestSchedulerPick_CodexWebsocketPrefersWebsocketEnabledSubset(t *testing.T)
 	}
 }
 
-func TestSchedulerPick_XAIWebsocketPrefersWebsocketEnabledSubset(t *testing.T) {
-	t.Parallel()
-
-	scheduler := newSchedulerForTest(
-		&RoundRobinSelector{},
-		&Auth{ID: "xai-http", Provider: "xai"},
-		&Auth{ID: "xai-ws-a", Provider: "xai", Attributes: map[string]string{"websockets": "true"}},
-		&Auth{ID: "xai-ws-b", Provider: "xai", Attributes: map[string]string{"websockets": "true"}},
-	)
-
-	ctx := cliproxyexecutor.WithDownstreamWebsocket(context.Background())
-	want := []string{"xai-ws-a", "xai-ws-b", "xai-ws-a"}
-	for index, wantID := range want {
-		got, errPick := scheduler.pickSingle(ctx, "xai", "", cliproxyexecutor.Options{}, nil)
-		if errPick != nil {
-			t.Fatalf("pickSingle() #%d error = %v", index, errPick)
-		}
-		if got == nil {
-			t.Fatalf("pickSingle() #%d auth = nil", index)
-		}
-		if got.ID != wantID {
-			t.Fatalf("pickSingle() #%d auth.ID = %q, want %q", index, got.ID, wantID)
-		}
-	}
-}
-
 func TestSchedulerPick_CodexWebsocketPrefersWebsocketEnabledAcrossPriorities(t *testing.T) {
 	t.Parallel()
 
@@ -1610,44 +1584,6 @@ func TestSelectHomeAuthWithCredentialPolicyTransportsAndValidatesPolicy(t *testi
 	}
 }
 
-func TestSelectHomeAuthByKindKeepsLogicalProviderWhenUsingCompatibilityExecutor(t *testing.T) {
-	dispatcher := &authKindHomeDispatcher{auths: []Auth{{
-		ID:       "compat-auth",
-		Provider: "base-url-provider",
-		Attributes: map[string]string{
-			"base_url":      "https://compat.example.com",
-			AttributeAPIKey: "test-key",
-		},
-	}}}
-	oldCurrentHomeDispatcher := currentHomeDispatcher
-	currentHomeDispatcher = func() homeAuthDispatcher {
-		return dispatcher
-	}
-	t.Cleanup(func() {
-		currentHomeDispatcher = oldCurrentHomeDispatcher
-	})
-
-	manager := NewManager(nil, nil, nil)
-	manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: true}})
-	manager.SetHomeExecutionRegistry(executionregistry.New())
-	manager.RegisterExecutor(schedulerTestExecutor{provider: "openai-compatibility"})
-
-	selection, errSelect := manager.SelectHomeAuthByKind(context.Background(), "base-url-provider", "gpt-5.4", AuthKindAPIKey, cliproxyexecutor.Options{})
-	if errSelect != nil {
-		t.Fatalf("SelectHomeAuthByKind() error = %v", errSelect)
-	}
-	if selection == nil || selection.Auth == nil || selection.Auth.ID != "compat-auth" {
-		t.Fatalf("SelectHomeAuthByKind() = %#v, want compat-auth", selection)
-	}
-	if selection.Provider != "base-url-provider" {
-		t.Fatalf("selection.Provider = %q, want logical provider base-url-provider", selection.Provider)
-	}
-	if selection.Executor == nil || selection.Executor.Identifier() != "openai-compatibility" {
-		t.Fatalf("selection.Executor = %#v, want openai-compatibility", selection.Executor)
-	}
-	selection.End("test_complete")
-}
-
 func TestPickNextViaHomeEndsPendingOnInvalidAuth(t *testing.T) {
 	dispatcher := &authKindHomeDispatcher{auths: []Auth{{Provider: "test"}}}
 	oldCurrentHomeDispatcher := currentHomeDispatcher
@@ -2710,8 +2646,8 @@ func TestManagerPluginSchedulerSelectionID(t *testing.T) {
 		}
 	})
 
-	t.Run("attempts_within_one_selection_keep_same_id_for_token_refresh_and_model_pool", func(t *testing.T) {
-		// Part A: 401 token refresh retry within one selection keeps the same SelectionID.
+	t.Run("attempts_within_one_selection_keep_same_id_for_token_refresh", func(t *testing.T) {
+		// 401 token refresh retry within one selection keeps the same SelectionID.
 		manager := NewManager(nil, &FillFirstSelector{}, nil)
 		reg := registry.GetGlobalRegistry()
 		reg.RegisterClient("auth-oauth", "gemini", []*registry.ModelInfo{{ID: "gemini-2.5-pro"}})
@@ -2766,75 +2702,6 @@ func TestManagerPluginSchedulerSelectionID(t *testing.T) {
 		}
 		if len(refreshSelIDs) != 2 || refreshSelIDs[0] != selID || refreshSelIDs[1] != selID {
 			t.Fatalf("refreshSelIDs = %v, want [%q, %q]", refreshSelIDs, selID, selID)
-		}
-
-		// Part B: Model pool attempts within one selection keep the same SelectionID.
-		poolManager := NewManager(nil, &FillFirstSelector{}, nil)
-		poolManager.SetConfig(&internalconfig.Config{
-			OpenAICompatibility: []internalconfig.OpenAICompatibility{
-				{
-					Name: "openai-compatibility",
-					APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{
-						{APIKey: "sk-pool"},
-					},
-					Models: []internalconfig.OpenAICompatibilityModel{
-						{Name: "model-pool-1", Alias: "route-model"},
-						{Name: "model-pool-2", Alias: "route-model"},
-					},
-				},
-			},
-		})
-		reg.RegisterClient("auth-pool", "openai-compatibility", []*registry.ModelInfo{{ID: "route-model"}, {ID: "model-pool-1"}, {ID: "model-pool-2"}})
-		t.Cleanup(func() {
-			reg.UnregisterClient("auth-pool")
-		})
-		poolAuth := &Auth{
-			ID:       "auth-pool",
-			Provider: "openai-compatibility",
-			Attributes: map[string]string{
-				"auth_kind":    "apikey",
-				"api_key":      "sk-pool",
-				"compat_name":  "openai-compatibility",
-				"provider_key": "openai-compatibility",
-			},
-		}
-		if _, errRegister := poolManager.Register(context.Background(), poolAuth); errRegister != nil {
-			t.Fatalf("Register(auth-pool) error = %v", errRegister)
-		}
-
-		var poolSelIDs []string
-		var poolModels []string
-		poolManager.executors["openai-compatibility"] = &callbackSchedulerTestExecutor{
-			schedulerTestExecutor: schedulerTestExecutor{provider: "openai-compatibility"},
-			execute: func(ctx context.Context, a *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-				poolSelIDs = append(poolSelIDs, coreusage.SelectionIDFromContext(ctx))
-				poolModels = append(poolModels, req.Model)
-				if len(poolSelIDs) == 1 {
-					return cliproxyexecutor.Response{}, &Error{Code: "upstream_error", Message: "500", HTTPStatus: http.StatusInternalServerError, Retryable: true}
-				}
-				return cliproxyexecutor.Response{Payload: []byte(`{"ok":true}`)}, nil
-			},
-		}
-
-		poolScheduler := &fakePluginScheduler{
-			resp:    pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-pool"},
-			handled: true,
-		}
-		poolManager.SetPluginScheduler(poolScheduler)
-
-		_, errPoolExec := poolManager.Execute(context.Background(), []string{"openai-compatibility"}, cliproxyexecutor.Request{Model: "route-model"}, cliproxyexecutor.Options{})
-		if errPoolExec != nil {
-			t.Fatalf("Execute(model pool) error = %v, want nil", errPoolExec)
-		}
-		if len(poolScheduler.requests) != 1 {
-			t.Fatalf("len(poolScheduler.requests) = %d, want 1", len(poolScheduler.requests))
-		}
-		poolPickID, _ := poolScheduler.requests[0].Options.Metadata[cliproxyexecutor.SelectionIDMetadataKey].(string)
-		if poolPickID == "" {
-			t.Fatal("poolPickID is empty")
-		}
-		if len(poolSelIDs) != 2 || poolSelIDs[0] != poolPickID || poolSelIDs[1] != poolPickID {
-			t.Fatalf("poolSelIDs = %v (models=%v), want [%q, %q]", poolSelIDs, poolModels, poolPickID, poolPickID)
 		}
 	})
 
@@ -2955,54 +2822,6 @@ func TestManagerPluginSchedulerSelectionID(t *testing.T) {
 		}
 		if execCalled {
 			t.Fatal("executor was called after rejected Pick")
-		}
-
-		// Rejected Pick with default RejectCode ("auth_unavailable") must not trigger Antigravity credits fallback
-		// on either Execute or ExecuteStream.
-		creditsManager := NewManager(nil, &FillFirstSelector{}, nil)
-		creditsManager.SetConfig(&internalconfig.Config{
-			QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
-		})
-		reg.RegisterClient("ag-auth-1", "antigravity", []*registry.ModelInfo{{ID: "claude-sonnet-4-5"}})
-		t.Cleanup(func() {
-			reg.UnregisterClient("ag-auth-1")
-		})
-		if _, errRegister := creditsManager.Register(context.Background(), &Auth{ID: "ag-auth-1", Provider: "antigravity"}); errRegister != nil {
-			t.Fatalf("Register(ag-auth-1) error = %v", errRegister)
-		}
-		agExecCalled := false
-		agStreamCalled := false
-		creditsManager.executors["antigravity"] = &callbackSchedulerTestExecutor{
-			schedulerTestExecutor: schedulerTestExecutor{provider: "antigravity"},
-			execute: func(ctx context.Context, auth *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-				agExecCalled = true
-				return cliproxyexecutor.Response{Payload: []byte(`{"ok":true}`)}, nil
-			},
-			executeStream: func(ctx context.Context, auth *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
-				agStreamCalled = true
-				ch := make(chan cliproxyexecutor.StreamChunk, 1)
-				close(ch)
-				return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
-			},
-		}
-		creditsManager.SetPluginScheduler(&fakePluginScheduler{
-			resp: pluginapi.SchedulerPickResponse{
-				Handled: true,
-				Reject:  true, // Omit RejectCode so it defaults to "auth_unavailable".
-			},
-			handled: true,
-		})
-		if _, errAgExec := creditsManager.Execute(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: "claude-sonnet-4-5"}, cliproxyexecutor.Options{}); errAgExec == nil {
-			t.Fatal("Execute(antigravity rejected) error = nil, want rejection error")
-		}
-		if agExecCalled {
-			t.Fatal("antigravity executor Execute was called via credits fallback after rejected Pick")
-		}
-		if _, errAgStream := creditsManager.ExecuteStream(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: "claude-sonnet-4-5"}, cliproxyexecutor.Options{Stream: true}); errAgStream == nil {
-			t.Fatal("ExecuteStream(antigravity rejected) error = nil, want rejection error")
-		}
-		if agStreamCalled {
-			t.Fatal("antigravity executor ExecuteStream was called via credits fallback after rejected Pick")
 		}
 	})
 
@@ -3515,123 +3334,6 @@ func TestManagerPluginSchedulerRejectAfterFailedAttempt_Issue7434(t *testing.T) 
 				}
 				if len(scheduler.requests) != 1 {
 					t.Fatalf("len(scheduler.requests) = %d, want 1", len(scheduler.requests))
-				}
-			})
-		}
-	})
-
-	t.Run("antigravity_credits_fallback_not_triggered_after_attempt_failure_and_plugin_reject", func(t *testing.T) {
-		prevQuota := quotaCooldownDisabled.Load()
-		quotaCooldownDisabled.Store(false)
-		t.Cleanup(func() {
-			quotaCooldownDisabled.Store(prevQuota)
-		})
-
-		for _, retryRounds := range []int{0, 1} {
-			roundCase := "request_retry_0"
-			if retryRounds == 1 {
-				roundCase = "request_retry_1_sticky_reject_in_round_1"
-			}
-			t.Run(roundCase, func(t *testing.T) {
-				for _, mode := range []string{"execute", "stream"} {
-					t.Run(mode, func(t *testing.T) {
-						manager := NewManager(nil, &FillFirstSelector{}, nil)
-						manager.SetConfig(&internalconfig.Config{
-							QuotaExceeded: internalconfig.QuotaExceeded{AntigravityCredits: true},
-						})
-						manager.SetRetryConfig(retryRounds, 0, 0)
-
-						authAID := "issue7434-ag-a-" + roundCase + "-" + mode
-						authBID := "issue7434-ag-b-" + roundCase + "-" + mode
-						modelID := "claude-sonnet-4-5"
-						reg := registry.GetGlobalRegistry()
-						reg.RegisterClient(authAID, "antigravity", []*registry.ModelInfo{{ID: modelID}})
-						reg.RegisterClient(authBID, "antigravity", []*registry.ModelInfo{{ID: modelID}})
-						t.Cleanup(func() {
-							reg.UnregisterClient(authAID)
-							reg.UnregisterClient(authBID)
-							antigravityCreditsHintByAuth.Delete(authAID)
-							antigravityCreditsHintByAuth.Delete(authBID)
-						})
-						if _, errRegister := manager.Register(context.Background(), &Auth{ID: authAID, Provider: "antigravity"}); errRegister != nil {
-							t.Fatalf("Register(%s) error = %v", authAID, errRegister)
-						}
-						if _, errRegister := manager.Register(context.Background(), &Auth{ID: authBID, Provider: "antigravity"}); errRegister != nil {
-							t.Fatalf("Register(%s) error = %v", authBID, errRegister)
-						}
-						SetAntigravityCreditsHint(authBID, AntigravityCreditsHint{
-							Known:        true,
-							Available:    true,
-							CreditAmount: 100,
-							UpdatedAt:    time.Now(),
-						})
-
-						var attemptedAuths []string
-						creditsRequested := false
-						manager.executors["antigravity"] = &callbackSchedulerTestExecutor{
-							schedulerTestExecutor: schedulerTestExecutor{provider: "antigravity"},
-							execute: func(ctx context.Context, auth *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-								cliproxyexecutor.MarkUpstreamAttempt(ctx)
-								attemptedAuths = append(attemptedAuths, auth.ID)
-								if AntigravityCreditsRequested(ctx) {
-									creditsRequested = true
-									return cliproxyexecutor.Response{Payload: []byte(`{"credits":true}`)}, nil
-								}
-								return cliproxyexecutor.Response{}, &Error{Code: "rate_limited", Message: "ag 429", HTTPStatus: http.StatusTooManyRequests, Retryable: true}
-							},
-							executeStream: func(ctx context.Context, auth *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
-								cliproxyexecutor.MarkUpstreamAttempt(ctx)
-								attemptedAuths = append(attemptedAuths, auth.ID)
-								if AntigravityCreditsRequested(ctx) {
-									creditsRequested = true
-									ch := make(chan cliproxyexecutor.StreamChunk, 1)
-									ch <- cliproxyexecutor.StreamChunk{Payload: []byte("data: ok\n\n")}
-									close(ch)
-									return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
-								}
-								return nil, &Error{Code: "rate_limited", Message: "ag 429", HTTPStatus: http.StatusTooManyRequests, Retryable: true}
-							},
-						}
-
-						scheduler := &fakePluginScheduler{
-							pick: func(_ context.Context, req pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
-								for _, c := range req.Candidates {
-									if c.ID == authAID {
-										return pluginapi.SchedulerPickResponse{Handled: true, AuthID: authAID}, true, nil
-									}
-								}
-								return pluginapi.SchedulerPickResponse{
-									Handled:      true,
-									Reject:       true,
-									RejectReason: "do not bypass bound credential via credits fallback",
-								}, true, nil
-							},
-						}
-						manager.SetPluginScheduler(scheduler)
-
-						var gotErr error
-						if mode == "execute" {
-							_, gotErr = manager.Execute(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: modelID}, cliproxyexecutor.Options{})
-						} else {
-							_, gotErr = manager.ExecuteStream(context.Background(), []string{"antigravity"}, cliproxyexecutor.Request{Model: modelID}, cliproxyexecutor.Options{Stream: true})
-						}
-						if creditsRequested {
-							t.Fatalf("Antigravity credits fallback ran despite scheduler Reject (attemptedAuths=%v)", attemptedAuths)
-						}
-						if len(attemptedAuths) != 1 || attemptedAuths[0] != authAID {
-							t.Fatalf("attemptedAuths = %v, want [%s]", attemptedAuths, authAID)
-						}
-						if gotErr == nil {
-							t.Fatal("error = nil, want upstream 429 error")
-						}
-						authErr, okType := gotErr.(*Error)
-						if !okType || authErr == nil {
-							t.Fatalf("error concrete type = %T (%v), want unwrapped *auth.Error", gotErr, gotErr)
-						}
-						if authErr.Code != "rate_limited" || authErr.HTTPStatus != http.StatusTooManyRequests {
-							t.Fatalf("error = %s (status %d), want rate_limited (status 429)", authErr.Code, authErr.HTTPStatus)
-						}
-					})
 				}
 			})
 		}

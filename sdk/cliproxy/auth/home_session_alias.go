@@ -23,17 +23,7 @@ const (
 	// CanonicalSessionIDMetadataKey cannot split verified binding groups on writeback.
 	homeDispatchedCanonicalSessionIDMetadataKey = "_home_dispatched_canonical_session_id"
 	homeLCPRouteVersionMetadataKey              = "_home_lcp_route_version"
-	homeLCPRouteGrantMetadataKey                = "_home_lcp_route_grant"
-	homeLCPPreserveCrossAccountPinMetadataKey   = "_home_lcp_preserve_cross_account_pin"
 )
-
-func isHomeLCPPreserveCrossAccountPinMetadata(meta map[string]any) bool {
-	if len(meta) == 0 {
-		return false
-	}
-	flag, ok := meta[homeLCPPreserveCrossAccountPinMetadataKey].(bool)
-	return ok && flag
-}
 
 type homeSessionAliasEntry struct {
 	canonical         string
@@ -44,7 +34,6 @@ type homeSessionAliasEntry struct {
 	authID            string
 	provider          string
 	crossAccount      bool
-	lcpRouteGrant     string
 	lcpRouteVersion   uint64
 }
 
@@ -556,7 +545,6 @@ func sameHomeSessionAliasGroup(left, right homeSessionAliasEntry) bool {
 		left.expiresAt.Equal(right.expiresAt) &&
 		left.authID == right.authID && left.provider == right.provider &&
 		left.crossAccount == right.crossAccount &&
-		left.lcpRouteGrant == right.lcpRouteGrant &&
 		left.lcpRouteVersion == right.lcpRouteVersion &&
 		equalSessionAliases(left.aliases, right.aliases) &&
 		equalSessionAliases(left.verifiedAliases, right.verifiedAliases)
@@ -641,7 +629,6 @@ type homeDispatchSessionResult struct {
 	matchedLCPAuthID  string
 	previousLCPAuthID string
 	crossAccount      bool
-	keepaliveBound    bool
 }
 
 func isRealHomeBoundAuthID(authID string) bool {
@@ -666,15 +653,12 @@ func (m *Manager) resolveHomeDispatchSession(opts cliproxyexecutor.Options) home
 	if isCountTokensOperationMetadata(opts.Metadata) {
 		return homeDispatchSessionResult{}
 	}
-	isKeepalive := cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest)
 	primary, fallback, explicitAliases := extractExplicitSessionIDsWithAliases(opts.Headers, opts.OriginalRequest, opts.Metadata)
 	hasAuthoritativeInput := primary != ""
 	if primary == "" {
 		if canonicalID, ok := opts.Metadata[cliproxyexecutor.CanonicalSessionIDMetadataKey].(string); ok && strings.TrimSpace(canonicalID) != "" {
 			trimmedCanonical := strings.TrimSpace(canonicalID)
-			if !isKeepalive || !isContentHashSessionID(trimmedCanonical) {
-				primary = trimmedCanonical
-			}
+			primary = trimmedCanonical
 		} else if lcpID, ok := opts.Metadata[cliproxyexecutor.LCPAffinitySessionIDMetadataKey].(string); ok && strings.TrimSpace(lcpID) != "" {
 			primary = strings.TrimSpace(lcpID)
 		}
@@ -712,80 +696,6 @@ func (m *Manager) resolveHomeDispatchSession(opts cliproxyexecutor.Options) home
 			if len(turns) > 0 {
 				fingerprints, minPrefixLength, tailFingerprints, envDigest := affinity.matcher.PrepareExt(turns)
 				if len(fingerprints) > 0 && minPrefixLength > 0 && minPrefixLength <= len(fingerprints) {
-					if isKeepalive {
-						// Keepalive pings are strictly read-only against LCP state: never refresh TTL,
-						// mutate LRU order, or create a home-pending binding on miss. Resolve the matched
-						// session via PeekLatestSessionBinding so a shorter newer trajectory on auth B
-						// wins over a longer older trajectory on auth A, and reject ambiguous/non-real bindings.
-						match, okMatch := affinity.matcher.PeekFingerprintsWithContext(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength)
-						if !okMatch {
-							return homeDispatchSessionResult{}
-						}
-						keepaliveSessionID := strings.TrimSpace(match.BoundSessionID)
-						if keepaliveSessionID == "" {
-							if match.IsFork && strings.TrimSpace(match.ParentSessionID) != "" {
-								keepaliveSessionID = strings.TrimSpace(match.ParentSessionID)
-							} else {
-								keepaliveSessionID = strings.TrimSpace(match.SessionID)
-							}
-						}
-						if keepaliveSessionID == "" {
-							return homeDispatchSessionResult{}
-						}
-						latestBinding, okLatest := affinity.matcher.PeekLatestSessionBinding(keepaliveSessionID)
-						if latestBinding.Ambiguous || !okLatest || latestBinding.Namespace != namespace || !isRealHomeBoundAuthID(latestBinding.AuthID) {
-							return homeDispatchSessionResult{}
-						}
-						boundAuthID := strings.TrimSpace(latestBinding.AuthID)
-						resolvedCrossAccount := match.CrossAccount || latestBinding.CrossAccount
-						canonical := keepaliveSessionID
-						if m != nil {
-							now := time.Now()
-							matchedAliasKey := keepaliveSessionID
-							aliasEntry, okAlias := m.homeSessionAliases.peekEntry(now, keepaliveSessionID)
-							if !okAlias {
-								if boundedKeepalive := cliproxysession.BoundSessionIdentity(keepaliveSessionID); boundedKeepalive != "" && boundedKeepalive != keepaliveSessionID {
-									if boundedEntry, okBounded := m.homeSessionAliases.peekEntry(now, boundedKeepalive); okBounded {
-										aliasEntry = boundedEntry
-										okAlias = true
-										matchedAliasKey = boundedKeepalive
-									}
-								}
-							}
-							if okAlias && aliasEntry.isVerifiedFor(matchedAliasKey) {
-								if (aliasEntry.provider != "" && aliasEntry.provider != "antigravity") || strings.TrimSpace(aliasEntry.authID) != boundAuthID {
-									return homeDispatchSessionResult{}
-								}
-								if aliasEntry.canonical != "" {
-									canonical = aliasEntry.canonical
-								}
-								resolvedCrossAccount = resolvedCrossAccount || aliasEntry.crossAccount
-							}
-						}
-						canonical = cliproxysession.BoundSessionIdentity(canonical)
-						if canonical == "" {
-							return homeDispatchSessionResult{}
-						}
-						if opts.Metadata != nil {
-							opts.Metadata[cliproxyexecutor.LCPAffinitySessionIDMetadataKey] = keepaliveSessionID
-							opts.Metadata[cliproxyexecutor.CanonicalSessionIDMetadataKey] = canonical
-							delete(opts.Metadata, cliproxyexecutor.ParentSessionIDMetadataKey)
-							delete(opts.Metadata, cliproxyexecutor.LCPAccessGenerationMetadataKey)
-							delete(opts.Metadata, cliproxyexecutor.IsForkMetadataKey)
-							delete(opts.Metadata, cliproxyexecutor.IsCompactionMetadataKey)
-							delete(opts.Metadata, cliproxyexecutor.NodeKindMetadataKey)
-							if resolvedCrossAccount {
-								opts.Metadata[cliproxyexecutor.CrossAccountFailoverMetadataKey] = true
-							}
-						}
-						return homeDispatchSessionResult{
-							sessionID:         canonical,
-							lcpBoundSessionID: keepaliveSessionID,
-							matchedLCPAuthID:  boundAuthID,
-							crossAccount:      resolvedCrossAccount,
-							keepaliveBound:    true,
-						}
-					}
 
 					if match, okMatch := affinity.matcher.MatchFingerprintsWithContext(namespace, fingerprints, tailFingerprints, envDigest, minPrefixLength); okMatch {
 						primary = match.SessionID
@@ -867,7 +777,7 @@ func (m *Manager) resolveHomeDispatchSession(opts cliproxyexecutor.Options) home
 		}
 	}
 
-	if primary == "" && !isKeepalive {
+	if primary == "" {
 		primary, fallback = extractImplicitSessionIDs(opts.OriginalRequest, opts.Metadata)
 		if caller := sessionMetadataString(opts.Metadata, cliproxyexecutor.CallerScopeMetadataKey); caller != "" {
 			scope := func(id string) string {
@@ -892,125 +802,6 @@ func (m *Manager) resolveHomeDispatchSession(opts cliproxyexecutor.Options) home
 			previousLCPAuthID: previousLCPAuthID,
 			lcpBoundSessionID: lcpBoundSessionID,
 			crossAccount:      crossAccount,
-		}
-	}
-
-	if isKeepalive {
-		now := time.Now()
-		candidates := make([]string, 0, 2+len(explicitAliases))
-		candidates = append(candidates, primary)
-		if fallback != "" && fallback != primary && !isHierarchyParent(primary, fallback) {
-			candidates = append(candidates, fallback)
-		}
-		candidates = append(candidates, explicitAliases...)
-		candidates = mergeSessionAliases(nil, candidates...)
-
-		type verifiedKeepaliveBinding struct {
-			canonical    string
-			authID       string
-			crossAccount bool
-		}
-		var (
-			resolved    verifiedKeepaliveBinding
-			hasResolved bool
-		)
-		mergeVerified := func(target *verifiedKeepaliveBinding, hasTarget *bool, next verifiedKeepaliveBinding) bool {
-			next.canonical = cliproxysession.BoundSessionIdentity(strings.TrimSpace(next.canonical))
-			next.authID = strings.TrimSpace(next.authID)
-			if next.canonical == "" || !isRealHomeBoundAuthID(next.authID) {
-				return true
-			}
-			if !*hasTarget {
-				*target = next
-				*hasTarget = true
-				return true
-			}
-			if target.canonical != next.canonical || target.authID != next.authID {
-				return false
-			}
-			target.crossAccount = target.crossAccount || next.crossAccount
-			return true
-		}
-
-		for _, rawCand := range candidates {
-			cand := strings.TrimSpace(rawCand)
-			if cand == "" || isContentHashSessionID(cand) {
-				continue
-			}
-			matchedAliasKey := cand
-			aliasEntry, hasAlias := m.homeSessionAliases.peekEntry(now, cand)
-			if !hasAlias {
-				if boundedCand := cliproxysession.BoundSessionIdentity(cand); boundedCand != "" && boundedCand != cand {
-					if boundedEntry, okBounded := m.homeSessionAliases.peekEntry(now, boundedCand); okBounded {
-						aliasEntry = boundedEntry
-						hasAlias = true
-						matchedAliasKey = boundedCand
-					}
-				}
-			}
-			aliasVerified := hasAlias && aliasEntry.isVerifiedFor(matchedAliasKey)
-
-			var (
-				candBinding verifiedKeepaliveBinding
-				hasCand     bool
-			)
-			// Source 1: Single authoritative verified binding store for Home explicit sessions.
-			if aliasVerified && (aliasEntry.provider == "" || aliasEntry.provider == "antigravity") {
-				if !mergeVerified(&candBinding, &hasCand, verifiedKeepaliveBinding{
-					canonical:    aliasEntry.canonical,
-					authID:       aliasEntry.authID,
-					crossAccount: aliasEntry.crossAccount,
-				}) {
-					return homeDispatchSessionResult{}
-				}
-			}
-
-			// Source 2: Uniquely latest live non-pending LCP binding for this candidate (or its verified alias canonical).
-			if affinity != nil && affinity.matcher != nil {
-				lcpTargets := []string{cand}
-				if aliasVerified && aliasEntry.canonical != "" && aliasEntry.canonical != cand {
-					lcpTargets = append([]string{aliasEntry.canonical}, lcpTargets...)
-				}
-				for _, target := range lcpTargets {
-					binding, okPeek := affinity.matcher.PeekLatestSessionBinding(target)
-					if binding.Ambiguous {
-						return homeDispatchSessionResult{}
-					}
-					if okPeek && isRealHomeBoundAuthID(binding.AuthID) {
-						if !mergeVerified(&candBinding, &hasCand, verifiedKeepaliveBinding{
-							canonical:    target,
-							authID:       binding.AuthID,
-							crossAccount: binding.CrossAccount,
-						}) {
-							return homeDispatchSessionResult{}
-						}
-					}
-				}
-			}
-
-			if hasCand {
-				if !mergeVerified(&resolved, &hasResolved, candBinding) {
-					return homeDispatchSessionResult{}
-				}
-			}
-		}
-
-		// Reject unbound, auth-less, pending, ambiguous, or conflicting keepalive bindings before RPC.
-		if !hasResolved || !isRealHomeBoundAuthID(resolved.authID) || resolved.canonical == "" {
-			return homeDispatchSessionResult{}
-		}
-		crossAccount = crossAccount || resolved.crossAccount
-		if opts.Metadata != nil {
-			opts.Metadata[cliproxyexecutor.CanonicalSessionIDMetadataKey] = resolved.canonical
-			if crossAccount {
-				opts.Metadata[cliproxyexecutor.CrossAccountFailoverMetadataKey] = true
-			}
-		}
-		return homeDispatchSessionResult{
-			sessionID:        resolved.canonical,
-			matchedLCPAuthID: resolved.authID,
-			crossAccount:     crossAccount,
-			keepaliveBound:   true,
 		}
 	}
 
@@ -1075,40 +866,30 @@ func homeLCPRouteKey(metadata map[string]any, sessionID string) string {
 	return "ctx:v1:home-lcp-route:" + home.HashKeyPart(caller+"\x00"+sessionID)
 }
 
-func homeLCPRouteGrant(auth *Auth) string {
-	if !isAntigravityAuth(auth) {
-		return ""
-	}
-	if registration := strings.TrimSpace(auth.Attributes[AntigravityModelEnumHomeScopeAttribute]); registration != "" {
-		return "home:" + registration
-	}
-	return AntigravityAuthGrantFingerprint(auth)
-}
-
 // A default LCP namespace starts without a route. Once Home returns a
 // credential, only that verified provider/credential may use the session.
-func (c *homeSessionAliasCache) claimLCPRoute(key, provider, authID, grant string, ttl time.Duration, now time.Time) (uint64, bool) {
+func (c *homeSessionAliasCache) claimLCPRoute(key, provider, authID string, ttl time.Duration, now time.Time) (uint64, bool) {
 	if key == "" || provider == "" || !isRealHomeBoundAuthID(authID) {
 		return 0, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitializedLocked()
-	if current, ok := c.groupLocked(key, now); ok && (current.provider != provider || current.authID != authID || current.lcpRouteGrant != grant) {
+	if current, ok := c.groupLocked(key, now); ok && (current.provider != provider || current.authID != authID) {
 		return 0, false
 	}
 	c.routeSeq++
 	version := c.routeSeq
-	c.setGroupLocked(homeSessionAliasEntry{canonical: key, canonicalVerified: true, authID: authID, provider: provider, lcpRouteGrant: grant, lcpRouteVersion: version, expiresAt: now.Add(ttl)})
+	c.setGroupLocked(homeSessionAliasEntry{canonical: key, canonicalVerified: true, authID: authID, provider: provider, lcpRouteVersion: version, expiresAt: now.Add(ttl)})
 	c.enforceLimitLocked(homeSessionAliasSoftLimit)
 	return version, true
 }
 
 // releaseLCPRoute deletes a cached default-LCP route entry atomically only when
-// it still matches expectedAuthID, expectedGrant, and non-zero expectedVersion.
+// it still matches expectedAuthID, and non-zero expectedVersion.
 // It reports whether an entry was removed and whether a newer/different live
 // route now owns key.
-func (c *homeSessionAliasCache) releaseLCPRoute(key, expectedAuthID, expectedGrant string, expectedVersion uint64, now time.Time) (removed bool, conflicted bool) {
+func (c *homeSessionAliasCache) releaseLCPRoute(key, expectedAuthID string, expectedVersion uint64, now time.Time) (removed bool, conflicted bool) {
 	if c == nil {
 		return false, false
 	}
@@ -1126,7 +907,7 @@ func (c *homeSessionAliasCache) releaseLCPRoute(key, expectedAuthID, expectedGra
 	if !ok {
 		return false, false
 	}
-	if expectedVersion == 0 || current.authID != expectedAuthID || current.lcpRouteGrant != expectedGrant || current.lcpRouteVersion != expectedVersion {
+	if expectedVersion == 0 || current.authID != expectedAuthID || current.lcpRouteVersion != expectedVersion {
 		return false, true
 	}
 	c.removeGroupLocked(current)
@@ -1167,12 +948,12 @@ func collectHomeDispatchSessionAliases(canonical, parentSessionID, primary strin
 }
 
 // recordHomeSessionBinding updates local Home explicit-session bindings after
-// a normal Home execution so subsequent keepalives can pin to the bound auth.
+// a normal Home execution.
 func (m *Manager) recordHomeSessionBinding(result Result) {
 	if m == nil || !isRealHomeBoundAuthID(result.AuthID) {
 		return
 	}
-	if isAntigravityKeepaliveResult(result) || isCountTokensResult(result) {
+	if isCountTokensResult(result) {
 		return
 	}
 	primary, fallback, explicitAliases := extractExplicitSessionIDsWithAliases(result.Options.Headers, result.Options.OriginalRequest, result.Options.Metadata)
@@ -1229,9 +1010,6 @@ func (m *Manager) releaseHomeLCPRouteOnFailure(result Result, affinity *SessionA
 	if result.Error != nil && shouldSkipCredentialCooldown(result.Error) {
 		return
 	}
-	if isHomeLCPPreserveCrossAccountPinMetadata(result.Options.Metadata) {
-		return
-	}
 	if affinity != nil && (affinity.rebindNeverForModel(sessionAffinityResultModel(result)) || (affinity.rebindOnQuotaOnly && !shouldRebindSessionAffinityOnError(result.Error))) {
 		return
 	}
@@ -1247,7 +1025,6 @@ func (m *Manager) releaseHomeLCPRouteOnFailure(result Result, affinity *SessionA
 		return
 	}
 	expectedAuthID := strings.TrimSpace(result.AuthID)
-	expectedGrant := sessionMetadataString(result.Options.Metadata, homeLCPRouteGrantMetadataKey)
 	expectedVersion, _ := result.Options.Metadata[homeLCPRouteVersionMetadataKey].(uint64)
 	if expectedVersion == 0 {
 		return
@@ -1263,7 +1040,7 @@ func (m *Manager) releaseHomeLCPRouteOnFailure(result Result, affinity *SessionA
 			}
 		}
 	}
-	m.homeSessionAliases.releaseLCPRoute(routeKey, expectedAuthID, expectedGrant, expectedVersion, time.Now())
+	m.homeSessionAliases.releaseLCPRoute(routeKey, expectedAuthID, expectedVersion, time.Now())
 }
 
 func (m *Manager) homeDispatchSessionID(opts cliproxyexecutor.Options) string {
@@ -1278,9 +1055,6 @@ func homeAffinityProvider(opts cliproxyexecutor.Options) string {
 	provider := canonicalLCPProvider(sessionMetadataString(opts.Metadata, cliproxyexecutor.SessionAffinityProviderMetadataKey))
 	if provider != "" && provider != "home" && provider != "mixed" {
 		return provider
-	}
-	if providerFromSourceFormat(opts.SourceFormat) == "antigravity" {
-		return "antigravity"
 	}
 	return ""
 }
@@ -1298,14 +1072,8 @@ func withHomeAffinityProvider(opts cliproxyexecutor.Options, providers []string)
 
 func providerFromSourceFormat(format sdktranslator.Format) string {
 	switch {
-	case strings.EqualFold(string(format), string(sdktranslator.FormatAntigravity)):
-		return "antigravity"
-	case strings.EqualFold(string(format), string(sdktranslator.FormatGemini)):
-		return "google"
 	case strings.EqualFold(string(format), string(sdktranslator.FormatClaude)):
 		return "claude"
-	case strings.EqualFold(string(format), string(sdktranslator.FormatInteractions)):
-		return "devin"
 	default:
 		return "openai"
 	}

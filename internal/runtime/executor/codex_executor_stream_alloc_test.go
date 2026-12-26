@@ -43,7 +43,7 @@ func TestCodexStreamChunksRemainOwnedAfterScannerAdvances(t *testing.T) {
 	const deltas = 48
 	const deltaSize = 512
 	for _, buffered := range []bool{false, true} {
-		for _, format := range []sdktranslator.Format{sdktranslator.FormatClaude, sdktranslator.FormatOpenAIResponse, "test-codex-raw-ownership"} {
+		for _, format := range []sdktranslator.Format{sdktranslator.FormatOpenAIResponse} {
 			t.Run(fmt.Sprintf("buffered=%t/%s", buffered, format), func(t *testing.T) {
 				cfg := &config.Config{}
 				cfg.Codex.StreamBootstrapBuffering = buffered
@@ -98,7 +98,7 @@ func TestCodexStreamChunksRemainOwnedAfterScannerAdvances(t *testing.T) {
 
 func BenchmarkCodexExecuteStreamAllocations(b *testing.B) {
 	for _, buffered := range []bool{false, true} {
-		for _, format := range []sdktranslator.Format{sdktranslator.FormatClaude, sdktranslator.FormatOpenAIResponse} {
+		for _, format := range []sdktranslator.Format{sdktranslator.FormatOpenAIResponse} {
 			b.Run(fmt.Sprintf("buffered=%t/%s", buffered, format), func(b *testing.B) {
 				stream := codexAllocationStream(256, 1024)
 				cfg := &config.Config{}

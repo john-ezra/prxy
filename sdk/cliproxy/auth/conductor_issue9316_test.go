@@ -537,17 +537,6 @@ func TestIssue9316_QuotaObservationAccountBoundaryAndFreshness(t *testing.T) {
 			},
 		},
 		{
-			name: "different devin org_id",
-			existing: &Auth{
-				ID: "a.json", Provider: "devin", Status: StatusActive,
-				Metadata: map[string]any{"user_id": "u-1", "org_id": "org-1", "access_token": "tok-1", "refresh_token": "rt-1"},
-			},
-			incoming: &Auth{
-				ID: "a.json", Provider: "devin", Disabled: true, Status: StatusDisabled,
-				Metadata: map[string]any{"user_id": "u-1", "org_id": "org-2", "access_token": "tok-2", "refresh_token": "rt-2"},
-			},
-		},
-		{
 			name: "different provider",
 			existing: &Auth{
 				ID: "a.json", Provider: "claude", Status: StatusActive,
@@ -590,28 +579,6 @@ func TestIssue9316_QuotaObservationAccountBoundaryAndFreshness(t *testing.T) {
 			incoming: &Auth{
 				ID: "a.json", Provider: "claude", Disabled: true, Status: StatusDisabled,
 				Metadata: map[string]any{"access_token": "tok-2", "refresh_token": "rt-2"},
-			},
-		},
-		{
-			name: "anonymous devin session_token replaced with different session_token",
-			existing: &Auth{
-				ID: "a.json", Provider: "devin", Status: StatusActive,
-				Metadata: map[string]any{"session_token": "devin-sess-1"},
-			},
-			incoming: &Auth{
-				ID: "a.json", Provider: "devin", Disabled: true, Status: StatusDisabled,
-				Metadata: map[string]any{"session_token": "devin-sess-2"},
-			},
-		},
-		{
-			name: "anonymous devin attribute token replaced with different token",
-			existing: &Auth{
-				ID: "a.json", Provider: "devin", Status: StatusActive,
-				Attributes: map[string]string{"token": "devin-attr-tok-1"},
-			},
-			incoming: &Auth{
-				ID: "a.json", Provider: "devin", Disabled: true, Status: StatusDisabled,
-				Attributes: map[string]string{"token": "devin-attr-tok-2"},
 			},
 		},
 		{

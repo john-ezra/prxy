@@ -304,55 +304,6 @@ func TestNormalizeCodexToolIntegerTypes(t *testing.T) {
 		}
 	})
 
-	t.Run("gemini function_declarations format supported", func(t *testing.T) {
-		geminiInput := []byte(`{
-			"tools": [
-				{
-					"function_declarations": [
-						{
-							"name": "sleep",
-							"parameters": {
-								"type": "object",
-								"properties": {
-									"duration_ms": {"type": "number"}
-								}
-							}
-						}
-					]
-				}
-			]
-		}`)
-		headers := http.Header{"User-Agent": []string{"codex-desktop/0.159.0"}}
-		out := NormalizeCodexToolIntegerTypes(geminiInput, headers)
-		if got := ojson.GetBytesNoCopy(out, "tools.0.function_declarations.0.parameters.properties.duration_ms.type").String(); got != "integer" {
-			t.Errorf("gemini tool duration_ms type = %q, want integer", got)
-		}
-	})
-
-	t.Run("gemini parametersJsonSchema format supported directly", func(t *testing.T) {
-		geminiInput := []byte(`{
-			"tools": [
-				{
-					"functionDeclarations": [
-						{
-							"name": "exec_command",
-							"parametersJsonSchema": {
-								"type": "object",
-								"properties": {
-									"yield_time_ms": {"type": "number"}
-								}
-							}
-						}
-					]
-				}
-			]
-		}`)
-		headers := http.Header{"User-Agent": []string{"codex-desktop/0.159.0"}}
-		out := NormalizeCodexToolIntegerTypes(geminiInput, headers)
-		if got := ojson.GetBytesNoCopy(out, "tools.0.functionDeclarations.0.parametersJsonSchema.properties.yield_time_ms.type").String(); got != "integer" {
-			t.Errorf("gemini parametersJsonSchema yield_time_ms type = %q, want integer", got)
-		}
-	})
 }
 
 func TestNormalizeCodexToolSchemasDocCrossMethod(t *testing.T) {

@@ -2,199 +2,13 @@ package cliproxy
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	log "github.com/sirupsen/logrus"
 )
-
-type openAICompatibilityRegistrationCache struct {
-	cfg     *config.Config
-	byName  map[string]*openAICompatibilityRegistrationEntry
-	byIndex map[int]*openAICompatibilityRegistrationEntry
-}
-
-// pluginHostHasAuthProvider is overridable in tests to avoid loading real plugins.
-var pluginHostHasAuthProvider = func(host *pluginhost.Host, provider string) bool {
-	return host != nil && host.HasAuthProvider(provider)
-}
-
-// pluginHostHasAuthModelProvider only checks declarations, never model discovery.
-var pluginHostHasAuthModelProvider = func(host *pluginhost.Host, provider string) bool {
-	return host != nil && host.HasAuthModelProvider(provider)
-}
-
-type openAICompatibilityRegistrationEntry struct {
-	providerKey string
-	compatName  string
-	baseURL     string
-	models      []*ModelInfo
-}
-
-func (s *Service) newOpenAICompatibilityRegistrationCache() *openAICompatibilityRegistrationCache {
-	if s == nil {
-		return nil
-	}
-	return newOpenAICompatibilityRegistrationCacheForConfig(s.currentConfig())
-}
-
-func newOpenAICompatibilityRegistrationCacheForConfig(cfg *config.Config) *openAICompatibilityRegistrationCache {
-	if cfg == nil || len(cfg.OpenAICompatibility) == 0 {
-		return nil
-	}
-
-	cache := &openAICompatibilityRegistrationCache{
-		cfg:     cfg,
-		byName:  make(map[string]*openAICompatibilityRegistrationEntry, len(cfg.OpenAICompatibility)),
-		byIndex: make(map[int]*openAICompatibilityRegistrationEntry, len(cfg.OpenAICompatibility)),
-	}
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		if compat.Disabled {
-			continue
-		}
-		compatName := strings.TrimSpace(compat.Name)
-		key := strings.ToLower(compatName)
-		providerName := strings.ToLower(compatName)
-		if providerName == "" {
-			providerName = "openai-compatibility"
-		}
-		entry := &openAICompatibilityRegistrationEntry{
-			providerKey: util.OpenAICompatibleProviderKey(providerName),
-			compatName:  compatName,
-			baseURL:     strings.TrimSpace(compat.BaseURL),
-			models:      buildOpenAICompatibilityConfigModels(compat),
-		}
-		cache.byIndex[i] = entry
-		if _, exists := cache.byName[key]; !exists {
-			cache.byName[key] = entry
-		}
-	}
-	if len(cache.byName) == 0 {
-		return nil
-	}
-	return cache
-}
-
-func (c *openAICompatibilityRegistrationCache) lookup(auth *coreauth.Auth, compatName string) (*openAICompatibilityRegistrationEntry, bool) {
-	if c == nil {
-		return nil, false
-	}
-	if auth != nil && auth.AuthSourceKind() == coreauth.AuthSourceConfig && auth.Attributes != nil {
-		if index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[coreauth.AttributeConfigIndex])); errIndex == nil {
-			if entry, ok := c.byIndex[index]; ok && coreauth.MatchesCatalogCompatibility(entry.compatName, entry.baseURL, compatName, auth) {
-				return entry, true
-			}
-		}
-	}
-	entry, ok := c.byName[strings.ToLower(strings.TrimSpace(compatName))]
-	if !ok || entry == nil {
-		return nil, false
-	}
-	if auth != nil && auth.Attributes != nil {
-		if attrBase := strings.TrimSpace(auth.Attributes["base_url"]); attrBase != "" && !coreauth.MatchesCatalogCompatibility(entry.compatName, entry.baseURL, compatName, auth) {
-			return nil, false
-		}
-	}
-	return entry, true
-}
-
-func (s *Service) hasNativeOpenAICompatExecutorConfig(a *coreauth.Auth, providerKey string, cfg *config.Config) bool {
-	if a == nil {
-		return false
-	}
-	providerKey = strings.ToLower(strings.TrimSpace(providerKey))
-	if a.Attributes != nil {
-		if strings.TrimSpace(a.Attributes["base_url"]) != "" {
-			return true
-		}
-		if strings.TrimSpace(a.Attributes["compat_name"]) != "" {
-			return true
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(a.Provider), "openai-compatibility") {
-		return true
-	}
-	if s == nil || cfg == nil {
-		return false
-	}
-
-	candidates := make([]string, 0, 3)
-	if providerKey != "" {
-		candidates = append(candidates, providerKey)
-	}
-	if a.Attributes != nil {
-		if v := strings.TrimSpace(a.Attributes["provider_key"]); v != "" {
-			candidates = append(candidates, strings.ToLower(v))
-		}
-	}
-	if provider := strings.TrimSpace(a.Provider); provider != "" {
-		candidates = append(candidates, strings.ToLower(provider))
-	}
-
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		if compat.Disabled {
-			continue
-		}
-		name := strings.ToLower(strings.TrimSpace(compat.Name))
-		if name == "" {
-			continue
-		}
-		for _, candidate := range candidates {
-			if candidate != "" && candidate == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *Service) unregisterOpenAICompatExecutor(providerKey string) {
-	if s == nil || s.coreManager == nil {
-		return
-	}
-	providerKey = strings.ToLower(strings.TrimSpace(providerKey))
-	if providerKey == "" {
-		return
-	}
-	existing, okExecutor := s.coreManager.Executor(providerKey)
-	if !okExecutor || existing == nil {
-		return
-	}
-	// The published executor may be an embedder wrapper around a native
-	// executor; consult the tracked owned executor instead.
-	owned, hasOwned := s.ownedExecutor(providerKey)
-	candidate := existing
-	if hasOwned && owned != nil {
-		candidate = owned
-	}
-	if _, okOpenAICompat := candidate.(*executor.OpenAICompatExecutor); okOpenAICompat {
-		s.coreManager.UnregisterExecutor(providerKey)
-		if s.ownedExecutors != nil {
-			delete(s.ownedExecutors, providerKey)
-		}
-		if s.ownedRevisions != nil {
-			delete(s.ownedRevisions, providerKey)
-		}
-		return
-	}
-	if pluginhost.IsPluginRefreshCompatExecutor(candidate) {
-		s.coreManager.UnregisterExecutor(providerKey)
-		if s.ownedExecutors != nil {
-			delete(s.ownedExecutors, providerKey)
-		}
-		if s.ownedRevisions != nil {
-			delete(s.ownedRevisions, providerKey)
-		}
-	}
-}
 
 func (s *Service) ownedExecutor(provider string) (coreauth.ProviderExecutor, bool) {
 	if s == nil || s.coreManager == nil {
@@ -299,29 +113,12 @@ func baselineExecutorAuths() []*coreauth.Auth {
 	providers := []string{
 		"codex",
 		"claude",
-		constant.Gemini,
-		constant.GeminiInteractions,
-		constant.GoogleUltra,
-		"vertex",
-		"aistudio",
-		"antigravity",
-		"kimi",
-		"kimi-ai",
-		"kimi.ai",
-		"xai",
-		"copilot",
-		"devin",
-		"meta",
-		"openai-compatibility",
 	}
 	auths := make([]*coreauth.Auth, 0, len(providers))
 	for _, provider := range providers {
 		auth := &coreauth.Auth{
 			ID:       provider,
 			Provider: provider,
-		}
-		if provider == "openai-compatibility" {
-			auth.Attributes = map[string]string{"compat_name": "openai-compatibility"}
 		}
 		auths = append(auths, auth)
 	}
@@ -330,19 +127,12 @@ func baselineExecutorAuths() []*coreauth.Auth {
 
 func (s *Service) registerExecutorsForAuths(auths []*coreauth.Auth, forceReplace bool) {
 	reboundCodex := false
-	reboundXAI := false
 	for _, auth := range auths {
 		if auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
 			if reboundCodex && forceReplace {
 				continue
 			}
 			reboundCodex = true
-		}
-		if auth != nil && !auth.Disabled && strings.EqualFold(strings.TrimSpace(auth.Provider), "xai") {
-			if reboundXAI && forceReplace {
-				continue
-			}
-			reboundXAI = true
 		}
 		s.registerExecutorForAuth(auth, forceReplace)
 	}
@@ -369,37 +159,10 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		return
 	}
 	// Skip disabled auth entries when (re)binding executors.
-	// Disabled auths can linger during config reloads (e.g., removed OpenAI-compat entries)
-	// and must not override active provider executors.
 	if a.Disabled {
 		return
 	}
-	if compatProviderKey, _, isCompat := openAICompatInfoFromAuth(a); isCompat {
-		if compatProviderKey == "" {
-			compatProviderKey = strings.ToLower(strings.TrimSpace(a.Provider))
-		}
-		if compatProviderKey == "" {
-			compatProviderKey = "openai-compatibility"
-		}
-		s.registerOpenAICompatProviderExecutor(compatProviderKey, a, cfg, forceReplace, false)
-		return
-	}
 	switch strings.ToLower(a.Provider) {
-	case constant.Gemini:
-		s.registerExecutor(executor.NewGeminiExecutor(cfg))
-	case constant.GeminiInteractions:
-		s.registerExecutor(executor.NewGeminiInteractionsExecutor(cfg))
-	case constant.GoogleUltra:
-		s.registerExecutor(executor.NewGoogleUltraExecutor(cfg))
-	case "vertex":
-		s.registerExecutor(executor.NewGeminiVertexExecutor(cfg))
-	case "aistudio":
-		if s.wsGateway != nil {
-			s.registerExecutor(executor.NewAIStudioExecutor(cfg, a.ID, s.wsGateway))
-		}
-		return
-	case "antigravity":
-		s.registerExecutor(executor.NewAntigravityExecutor(cfg))
 	case "claude":
 		if existing, found := s.ownedExecutor("claude"); found {
 			if previous, ok := existing.(*executor.ClaudeExecutor); ok {
@@ -408,152 +171,7 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 			}
 		}
 		s.registerExecutor(executor.NewClaudeExecutor(cfg))
-	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
-		s.registerExecutor(executor.NewKimiExecutor(cfg))
-	case "xai":
-		if !forceReplace {
-			existingExecutor, hasExecutor := s.ownedExecutor("xai")
-			if hasExecutor {
-				existingXAIAutoExecutor, isXAIAutoExecutor := existingExecutor.(*executor.XAIAutoExecutor)
-				if isXAIAutoExecutor && existingXAIAutoExecutor.UsesConfig(cfg) {
-					return
-				}
-			}
-		}
-		s.registerExecutor(executor.NewXAIAutoExecutor(cfg))
-	case "copilot":
-		if existing, found := s.ownedExecutor("copilot"); found {
-			if previous, ok := existing.(*executor.CopilotExecutor); ok {
-				s.registerExecutor(previous.WithConfig(cfg))
-				return
-			}
-		}
-		s.registerExecutor(executor.NewCopilotExecutor(cfg))
-	case "devin":
-		s.registerExecutor(executor.NewDevinExecutor(cfg))
-	case "meta":
-		s.registerExecutor(executor.NewMetaExecutor(cfg))
-	default:
-		providerKey := strings.ToLower(strings.TrimSpace(a.Provider))
-		if providerKey == "" {
-			providerKey = "openai-compatibility"
-		}
-		if s.pluginHost != nil &&
-			s.pluginHost.HasExecutorCandidateProvider(providerKey) &&
-			!s.hasNativeOpenAICompatExecutorConfig(a, providerKey, cfg) {
-			s.unregisterOpenAICompatExecutor(providerKey)
-			return
-		}
-		// Keep native OpenAI-compat inference for base_url routing, but delegate
-		// OAuth refresh to the plugin AuthProvider when one is registered.
-		s.registerOpenAICompatProviderExecutor(providerKey, a, cfg, forceReplace, true)
 	}
-}
-
-// registerOpenAICompatProviderExecutor binds a native OpenAI-compat executor, optionally
-// wrapping it so plugin AuthProvider refresh remains available.
-// When respectNonOwned is true, an existing non-owned executor is preserved unless it is a
-// bare OpenAI-compat executor that should be upgraded to the plugin-refresh wrapper.
-func (s *Service) registerOpenAICompatProviderExecutor(providerKey string, auth *coreauth.Auth, cfg *config.Config, forceReplace bool, respectNonOwned bool) {
-	if s == nil || s.coreManager == nil {
-		return
-	}
-	providerKey = strings.ToLower(strings.TrimSpace(providerKey))
-	if providerKey == "" {
-		providerKey = "openai-compatibility"
-	}
-	compatExecutor := executor.NewOpenAICompatExecutor(providerKey, cfg)
-	nextExecutor := s.wrapOpenAICompatIfPluginAuth(compatExecutor, auth, cfg)
-	if !forceReplace {
-		if existingExecutor, hasExecutor := s.coreManager.Executor(providerKey); hasExecutor {
-			decisionExisting := existingExecutor
-			if _, hasOwned := s.ownedExecutor(providerKey); hasOwned {
-				if owned, ownedOK := s.ownedExecutor(providerKey); ownedOK && owned != nil {
-					decisionExisting = owned
-				}
-			}
-			if shouldKeepExistingOpenAICompatExecutor(s, decisionExisting, nextExecutor, cfg, respectNonOwned) {
-				return
-			}
-		}
-	}
-	s.registerExecutor(nextExecutor)
-}
-
-func (s *Service) wrapOpenAICompatIfPluginAuth(compatExecutor *executor.OpenAICompatExecutor, auth *coreauth.Auth, cfg *config.Config) coreauth.ProviderExecutor {
-	if compatExecutor == nil {
-		return nil
-	}
-	for _, candidate := range pluginAuthProviderLookupKeys(auth, compatExecutor.Identifier()) {
-		if pluginHostHasAuthProvider(s.pluginHost, candidate) {
-			return pluginhost.NewPluginRefreshCompatExecutor(compatExecutor, s.pluginHost, cfg)
-		}
-	}
-	return compatExecutor
-}
-
-func pluginAuthProviderLookupKeys(auth *coreauth.Auth, fallback string) []string {
-	keys := make([]string, 0, 4)
-	add := func(value string) {
-		value = strings.ToLower(strings.TrimSpace(value))
-		if value == "" {
-			return
-		}
-		for _, existing := range keys {
-			if existing == value {
-				return
-			}
-		}
-		keys = append(keys, value)
-	}
-	if auth != nil {
-		add(auth.Provider)
-		if auth.Attributes != nil {
-			add(auth.Attributes["provider_key"])
-			add(auth.Attributes["compat_name"])
-		}
-	}
-	add(fallback)
-	return keys
-}
-
-func shouldKeepExistingOpenAICompatExecutor(s *Service, existing, next coreauth.ProviderExecutor, cfg *config.Config, respectNonOwned bool) bool {
-	if existing == nil || next == nil {
-		return false
-	}
-	if shouldUpgradeOpenAICompatToPluginRefresh(existing, next) {
-		return false
-	}
-	if cfgHolder, ok := existing.(interface{ UsesConfig(*config.Config) bool }); ok && !cfgHolder.UsesConfig(cfg) {
-		return false
-	}
-	if pluginhost.IsPluginRefreshCompatExecutor(existing) && pluginhost.IsPluginRefreshCompatExecutor(next) {
-		return true
-	}
-	_, existingBare := existing.(*executor.OpenAICompatExecutor)
-	_, nextBare := next.(*executor.OpenAICompatExecutor)
-	if existingBare && nextBare {
-		return true
-	}
-	if !respectNonOwned {
-		// Historical openai-compatibility path only short-circuits bare native executors.
-		return existingBare
-	}
-	if s != nil && s.pluginHost != nil && s.pluginHost.OwnsExecutor(existing) {
-		return false
-	}
-	return true
-}
-
-func shouldUpgradeOpenAICompatToPluginRefresh(existing, next coreauth.ProviderExecutor) bool {
-	if existing == nil || next == nil {
-		return false
-	}
-	if !pluginhost.IsPluginRefreshCompatExecutor(next) {
-		return false
-	}
-	_, bareOpenAICompat := existing.(*executor.OpenAICompatExecutor)
-	return bareOpenAICompat
 }
 
 func normalizeModelsForRegistration(models []*ModelInfo) []*ModelInfo {
@@ -703,9 +321,6 @@ func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Con
 	if result.Err != nil {
 		return true, true
 	}
-	if s.coreManager != nil && strings.EqualFold(a.Provider, "antigravity") && !s.antigravityHomeEnabled() {
-		defer s.coreManager.ReconcileRegistryModelStates(ctx, a.ID)
-	}
 	activeAuth := a
 	providerKey := strings.ToLower(strings.TrimSpace(result.Provider))
 	if providerKey == "" {
@@ -779,9 +394,6 @@ func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Con
 		return true, true
 	}
 	models := result.Models
-	if _, _, compat := openAICompatInfoFromAuth(activeAuth); providerKey == "copilot" && !compat {
-		models = s.copilotPublicPluginModels(activeAuth, models)
-	}
 	var candidates []*ModelInfo
 	if !strings.EqualFold(strings.TrimSpace(activeAuthKind), coreauth.AuthKindAPIKey) {
 		candidates = normalizeModelsForRegistration(models)

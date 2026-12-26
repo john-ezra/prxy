@@ -2,31 +2,8 @@ package credentials
 
 import "testing"
 
-func TestExecutionOptionsFromConfigUsesOneCompatibilityKey(t *testing.T) {
-	key := map[string]any{"api-key": "private", "weight": 0, "connection-pool": map[string]any{"enabled": false}}
-	group := map[string]any{
-		"api-key-entries": []any{key}, "connection-pool": map[string]any{"enabled": true, "idle-conn-timeout": "30s"},
-		"support-prompt-cache-key": false, "refresh_token": "private",
-	}
-	options, err := ExecutionOptionsFromConfig("custom", group, map[string]any{"support-prompt-cache-key": true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool, _ := options["connection-pool"].(map[string]any)
-	if pool["enabled"] != false || pool["idle-conn-timeout"] != "30s" || options["weight"] != float64(0) || options["support-prompt-cache-key"] != false {
-		t.Fatal("lost explicit key override or inherited option")
-	}
-	if options["api-key-entries"] != nil || options["api-key"] != nil || options["refresh_token"] != nil {
-		t.Fatal("exposed private configuration")
-	}
-	group["api-key-entries"] = []any{key, key}
-	if _, errMultiple := ExecutionOptionsFromConfig("custom", group, nil); errMultiple == nil {
-		t.Fatal("accepted ambiguous sibling credentials")
-	}
-}
-
 func TestExecutionOptionsUseProviderNormalization(t *testing.T) {
-	for _, provider := range []string{"meta", "xai", "codex"} {
+	for _, provider := range []string{"codex"} {
 		t.Run(provider, func(t *testing.T) {
 			source := map[string]any{"http-to-websockets": true, "alpha-search": true}
 			options, err := ExecutionOptionsFromConfig(provider, source, source)
@@ -39,19 +16,6 @@ func TestExecutionOptionsUseProviderNormalization(t *testing.T) {
 				}
 			}
 		})
-	}
-	source := map[string]any{"openapi-location": " global ", "models": []any{map[string]any{"name": "    "}, map[string]any{"name": " upstream ", "alias": " alias "}}}
-	options, err := ExecutionOptionsFromConfig("vertex", source, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	models, _ := options["models"].([]any)
-	if options["openapi-location"] != "global" || len(models) != 1 {
-		t.Fatal("Vertex options did not use the server's normalization")
-	}
-	model, _ := models[0].(map[string]any)
-	if model["name"] != "upstream" || model["alias"] != "alias" {
-		t.Fatal("Vertex model fields were not normalized")
 	}
 }
 
@@ -67,11 +31,7 @@ func TestStripRenewalSecretsRemovesDeviceProof(t *testing.T) {
 
 func TestReprojectExplicitFalseClearsLegacyAttributes(t *testing.T) {
 	for _, tt := range []struct{ provider, field, attr string }{
-		{"vertex", "stream-function-call-arguments", "stream_function_call_arguments"},
-		{"vertex", "interactions", "interactions"},
-		{"gemini", "allow-vertex-signatures", "allow_vertex_signatures"},
 		{"claude", "rebuild-mid-system-message", "rebuild_mid_system_message"},
-		{"claude", "native-tool-search", "native_tool_search"},
 		{"claude", "experimental-cch-signing", "experimental_cch_signing"},
 		{"codex", "alpha-search", "codex_alpha_search"},
 		{"codex", "websockets", "websockets"},

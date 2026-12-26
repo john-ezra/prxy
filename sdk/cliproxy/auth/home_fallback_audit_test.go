@@ -33,18 +33,6 @@ func TestHomeWebsocketReusesCanonicalModelSelection(t *testing.T) {
 	}
 }
 
-func TestAuditHomeCreditsFailClosed(t *testing.T) {
-	manager := NewManager(nil, nil, nil)
-	manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: true}})
-	manager.auths["local-credits"] = &Auth{ID: "local-credits", Provider: "antigravity", Status: StatusActive}
-
-	_, _, errExecute := manager.tryAntigravityCreditsExecute(context.Background(), cliproxyexecutor.Request{Model: "claude-test"}, cliproxyexecutor.Options{})
-	assertHomeCreditsFallbackUnsupported(t, errExecute)
-
-	_, _, errStream := manager.tryAntigravityCreditsExecuteStream(context.Background(), cliproxyexecutor.Request{Model: "claude-test"}, cliproxyexecutor.Options{Stream: true})
-	assertHomeCreditsFallbackUnsupported(t, errStream)
-}
-
 func assertHomeCreditsFallbackUnsupported(t *testing.T, err error) {
 	t.Helper()
 	var authErr *Error

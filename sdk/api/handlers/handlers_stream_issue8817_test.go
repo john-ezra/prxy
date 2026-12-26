@@ -17,14 +17,6 @@ func (issue8817StreamTruncatedMarkerErr) Error() string           { return "upst
 func (issue8817StreamTruncatedMarkerErr) StatusCode() int         { return http.StatusBadGateway }
 func (issue8817StreamTruncatedMarkerErr) IsStreamTruncated() bool { return true }
 
-type issue8817TOSPoolPausedMarkerErr struct{}
-
-func (issue8817TOSPoolPausedMarkerErr) Error() string {
-	return "antigravity pool paused after TOS_VIOLATION"
-}
-func (issue8817TOSPoolPausedMarkerErr) StatusCode() int                  { return http.StatusServiceUnavailable }
-func (issue8817TOSPoolPausedMarkerErr) IsAntigravityTOSPoolPaused() bool { return true }
-
 type issue8817UnclassifiedUnauthorizedMarkerErr struct{}
 
 func (issue8817UnclassifiedUnauthorizedMarkerErr) Error() string                    { return "unclassified 401" }
@@ -56,18 +48,6 @@ func TestIssue8817_BootstrapRetryBlockedForTerminalAndNonReplayableStreamErrors(
 		{
 			name: "stream_truncated_interface_marker",
 			err:  issue8817StreamTruncatedMarkerErr{},
-		},
-		{
-			name: "antigravity_tos_pool_paused_error_code",
-			err: &coreauth.Error{
-				Code:       coreauth.ErrorCodeAntigravityTOSPoolPaused,
-				Message:    "antigravity pool paused after TOS_VIOLATION",
-				HTTPStatus: http.StatusServiceUnavailable,
-			},
-		},
-		{
-			name: "antigravity_tos_pool_paused_interface_marker",
-			err:  issue8817TOSPoolPausedMarkerErr{},
 		},
 		{
 			name: "unclassified_unauthorized_error_code",

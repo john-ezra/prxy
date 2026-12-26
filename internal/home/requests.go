@@ -29,8 +29,7 @@ func WithExecutorPlugins(ctx context.Context, plugins map[string][]string) conte
 	return context.WithValue(ctx, executorPluginsContextKey{}, plugins)
 }
 
-// WithSessionAliases carries alternative explicit session identifiers (such as
-// Antigravity cascade_id aliases) through legacy dispatcher interfaces.
+// WithSessionAliases carries alternative explicit session identifiers through legacy dispatcher interfaces.
 func WithSessionAliases(ctx context.Context, aliases []string) context.Context {
 	var copied []string
 	if len(aliases) > 0 {
@@ -97,23 +96,6 @@ type refreshRequest struct {
 	Type                      string `json:"type"`
 	AuthIndex                 string `json:"auth_index"`
 	ObservedAccessTokenSHA256 string `json:"access_token_sha256,omitempty"`
-}
-
-type aicodeTokenRequest struct {
-	Type                      string `json:"type"`
-	AuthIndex                 string `json:"auth_index"`
-	GrantScope                string `json:"grant_scope,omitempty"`
-	ObservedAccessTokenSHA256 string `json:"access_token_sha256,omitempty"`
-	RejectedAICodeTokenSHA256 string `json:"rejected_aicode_token_sha256,omitempty"`
-	ForceRefresh              bool   `json:"force_refresh,omitempty"`
-}
-
-type aicodeTokenResponse struct {
-	AccessToken               string `json:"access_token,omitempty"`
-	ExpiresIn                 int    `json:"expires_in,omitempty"`
-	Scope                     string `json:"scope,omitempty"`
-	VerifiedGrantScope        string `json:"verified_grant_scope,omitempty"`
-	VerifiedAccessTokenSHA256 string `json:"verified_access_token_sha256,omitempty"`
 }
 
 type InFlightFrameKind string

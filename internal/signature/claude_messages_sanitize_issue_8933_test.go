@@ -147,18 +147,6 @@ func TestClaudeIssue8933_SignatureSanitizeToolUseSemanticsPreserved(t *testing.T
 }
 
 func TestClaudeIssue8933_SignatureSanitizeDuplicateKeysSemanticsPreserved(t *testing.T) {
-	t.Run("duplicate extra_content on Gemini target preserves bypass replacement and report", func(t *testing.T) {
-		payload := []byte(`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{},"extra_content":{"keep":1},"extra_content":{"google":{"thought_signature":null}}}]}]}`)
-		out, report := SanitizeClaudeMessagesSignaturesForModel(payload, "gemini-3.5-flash")
-		wantBytes := `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{},"extra_content":{"keep":1,"google":{"thought_signature":"skip_thought_signature_validator"}},"extra_content":{"google":{"thought_signature":null}}}]}]}`
-		if string(out) != wantBytes {
-			t.Fatalf("output bytes mismatch:\n got: %s\nwant: %s", string(out), wantBytes)
-		}
-		if report.ReplacedSignatures != 1 || report.DroppedSignatures != 0 {
-			t.Fatalf("unexpected report: %+v", report)
-		}
-	})
-
 	t.Run("duplicate extra_content on Claude upstream strips and reports", func(t *testing.T) {
 		payload := []byte(`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{},"extra_content":{"keep":1},"extra_content":{"google":{"thought_signature":"s"}}}]}]}`)
 		out, report := SanitizeClaudeMessagesForClaudeUpstream(payload, "claude-sonnet-4-5")
@@ -195,7 +183,7 @@ func TestClaudeIssue8933_SignatureSanitizeDuplicateKeysSemanticsPreserved(t *tes
 	t.Run("duplicate content key in message on model sanitize preserves empty extra_content fallback", func(t *testing.T) {
 		payload := []byte(`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}],"content":[{"type":"tool_use","id":"t1","name":"Read","input":{},"extra_content":{}}]}]}`)
 		out, report := SanitizeClaudeMessagesSignaturesForModel(payload, "claude-sonnet-4-5")
-		if report.DroppedSignatures != 0 || report.ReplacedSignatures != 0 {
+		if report.DroppedSignatures != 0 {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		if string(out) != string(payload) {

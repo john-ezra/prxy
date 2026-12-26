@@ -1,6 +1,6 @@
 // Package handlers provides core API handler functionality for the CLI Proxy API server.
 // It includes common types, client management, load balancing, and error handling
-// shared across all API endpoint handlers (OpenAI, Claude, Gemini).
+// shared across all API endpoint handlers (OpenAI, Claude).
 package handlers
 
 import (
@@ -201,8 +201,7 @@ func buildErrorResponseBodyWithError(status int, errText string, err error, forc
 		code = "invalid_api_key"
 	case http.StatusForbidden:
 		errType = "permission_error"
-		if clienterror.IsDevinContentPolicyError(status, err) || clienterror.IsDevinContentPolicyText(errText) ||
-			clienterror.IsCloudflareSignatureBlock(status, err) || clienterror.IsCloudflareSignatureBlockText(errText) ||
+		if clienterror.IsCloudflareSignatureBlock(status, err) || clienterror.IsCloudflareSignatureBlockText(errText) ||
 			(authErr != nil && clienterror.IsCloudflareSignatureBlockText(authErr.Message)) {
 			code = "unauthorized_client"
 		} else {

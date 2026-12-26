@@ -448,12 +448,6 @@ func TestExtractResponseModelClonesFromReusableBuffer(t *testing.T) {
 			want:     "claude-sonnet-4-5-20250929",
 		},
 		{
-			name:     "gemini modelVersion",
-			provider: "gemini",
-			payload:  `data: {"modelVersion":"gemini-2.5-pro-001","candidates":[{"finishReason":"STOP"}]}`,
-			want:     "gemini-2.5-pro-001",
-		},
-		{
 			name:     "generic chat completion",
 			provider: "openai",
 			payload:  `data: {"model":"gpt-4.1-mini","choices":[{"finish_reason":"stop"}]}`,

@@ -1,39 +1,13 @@
 package helps
 
 import (
-	"bytes"
-	"context"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/MoeForge/moego/ojson"
-	log "github.com/sirupsen/logrus"
 	"github.com/tiktoken-go/tokenizer"
-
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
-
-type failingClaudeInputCodec struct{}
-
-func (failingClaudeInputCodec) GetName() string {
-	return "failing"
-}
-
-func (failingClaudeInputCodec) Count(string) (int, error) {
-	return 0, errors.New("count failed")
-}
-
-func (failingClaudeInputCodec) Encode(string) ([]uint, []string, error) {
-	return nil, nil, errors.New("encode failed")
-}
-
-func (failingClaudeInputCodec) Decode([]uint) (string, error) {
-	return "", errors.New("decode failed")
-}
 
 func TestCollectClaudeInputTokenSegments(t *testing.T) {
 	payload := []byte(`{
@@ -237,185 +211,6 @@ func TestCollectClaudeInputTokenSegmentsIncludesOutputConfigFormat(t *testing.T)
 	}
 }
 
-func TestTranslateStreamWithClaudeInputTokensPatchesMessageStartOnce(t *testing.T) {
-	upstreamFormat := sdktranslator.Format("claude-input-token-test-upstream")
-	sdktranslator.Register(sdktranslator.FormatClaude, upstreamFormat, nil, sdktranslator.ResponseTransform{
-		Stream: func(_ context.Context, _ string, _, _, rawJSON []byte, _ *any) [][]byte {
-			return [][]byte{rawJSON}
-		},
-	})
-
-	originalRequest := []byte(`{"system":"System text.","messages":[{"role":"user","content":"Hello."}]}`)
-	state := NewClaudeInputTokenState(sdktranslator.FormatClaude, upstreamFormat, sdktranslator.FormatClaude, originalRequest)
-	var param any
-	combined := []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n" +
-		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0}\n\n")
-
-	got := TranslateStreamWithClaudeInputTokens(
-		context.Background(),
-		upstreamFormat,
-		sdktranslator.FormatClaude,
-		"claude-test",
-		originalRequest,
-		nil,
-		combined,
-		&param,
-		state,
-	)
-	if tokens := messageStartInputTokens(got); tokens <= 0 {
-		t.Fatalf("message_start input_tokens = %d, want positive estimate; output = %q", tokens, joinClaudeInputChunks(got))
-	}
-	if !state.handled {
-		t.Fatal("state.handled = false, want true after message_start")
-	}
-	if !strings.Contains(joinClaudeInputChunks(got), `"type":"content_block_start"`) {
-		t.Fatalf("combined non-target event was not preserved: %q", joinClaudeInputChunks(got))
-	}
-
-	secondStart := []byte(`event: message_start
-data: {"type":"message_start","message":{"usage":{"input_tokens":0}}}
-
-`)
-	gotSecond := TranslateStreamWithClaudeInputTokens(
-		context.Background(),
-		upstreamFormat,
-		sdktranslator.FormatClaude,
-		"claude-test",
-		originalRequest,
-		nil,
-		secondStart,
-		&param,
-		state,
-	)
-	if tokens := messageStartInputTokens(gotSecond); tokens != 0 {
-		t.Fatalf("second message_start input_tokens = %d, want 0 after state handled", tokens)
-	}
-}
-
-func TestClaudeInputTokenStatePreservesCRLFAndNonTargetEvents(t *testing.T) {
-	originalRequest := []byte(`{"messages":[{"role":"user","content":"Hello."}]}`)
-	state := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, originalRequest)
-	chunk := []byte("event: message_start\r\ndata:  {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}  \r\n\r\n" +
-		"event: ping\r\ndata: {\"type\":\"ping\",\"value\":\"keep\"}\r\n\r\n")
-
-	got := state.apply(context.Background(), [][]byte{chunk})
-	tokens := messageStartInputTokens(got)
-	if tokens <= 0 {
-		t.Fatalf("input_tokens = %d, want positive estimate", tokens)
-	}
-	want := fmt.Sprintf("event: message_start\r\ndata:  {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":%d,\"output_tokens\":0}}}  \r\n\r\n"+
-		"event: ping\r\ndata: {\"type\":\"ping\",\"value\":\"keep\"}\r\n\r\n", tokens)
-	if joined := joinClaudeInputChunks(got); joined != want {
-		t.Fatalf("output bytes changed unexpectedly:\n got: %q\nwant: %q", joined, want)
-	}
-}
-
-func TestClaudeInputTokenStatePatchesMissingAndPreservesNonZero(t *testing.T) {
-	originalRequest := []byte(`{"messages":[{"role":"user","content":"Hello."}]}`)
-
-	t.Run("missing", func(t *testing.T) {
-		state := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, originalRequest)
-		chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"output_tokens\":0}}}\n\n")}
-		got := state.apply(context.Background(), chunks)
-		if tokens := messageStartInputTokens(got); tokens <= 0 {
-			t.Fatalf("input_tokens = %d, want positive estimate", tokens)
-		}
-	})
-
-	t.Run("non-zero", func(t *testing.T) {
-		state := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatOpenAI, sdktranslator.FormatClaude, []byte(`not valid json`))
-		chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":73}}}\n\n")}
-		got := state.apply(context.Background(), chunks)
-		if tokens := messageStartInputTokens(got); tokens != 73 {
-			t.Fatalf("input_tokens = %d, want preserved value 73", tokens)
-		}
-		if !state.handled {
-			t.Fatal("state.handled = false, want true")
-		}
-	})
-}
-
-func TestClaudeInputTokenStateSkipsUnsupportedFlows(t *testing.T) {
-	originalRequest := []byte(`{"messages":[{"role":"user","content":"Hello."}]}`)
-	testCases := []struct {
-		name           string
-		sourceFormat   sdktranslator.Format
-		upstreamFormat sdktranslator.Format
-		responseFormat sdktranslator.Format
-	}{
-		{name: "non-Claude source", sourceFormat: sdktranslator.FormatOpenAI, upstreamFormat: sdktranslator.FormatGemini, responseFormat: sdktranslator.FormatClaude},
-		{name: "Claude passthrough", sourceFormat: sdktranslator.FormatClaude, upstreamFormat: sdktranslator.FormatClaude, responseFormat: sdktranslator.FormatClaude},
-		{name: "non-Claude response", sourceFormat: sdktranslator.FormatClaude, upstreamFormat: sdktranslator.FormatOpenAI, responseFormat: sdktranslator.FormatOpenAI},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			state := NewClaudeInputTokenState(tc.sourceFormat, tc.upstreamFormat, tc.responseFormat, originalRequest)
-			chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n")}
-			got := state.apply(context.Background(), chunks)
-			if tokens := messageStartInputTokens(got); tokens != 0 {
-				t.Fatalf("input_tokens = %d, want unchanged 0", tokens)
-			}
-			if !state.handled {
-				t.Fatal("state.handled = false, want disabled flow handled at initialization")
-			}
-		})
-	}
-}
-
-func TestClaudeInputTokenStateCountErrorKeepsZero(t *testing.T) {
-	originalLogOutput := log.StandardLogger().Out
-	log.SetOutput(io.Discard)
-	defer log.SetOutput(originalLogOutput)
-
-	state := NewClaudeInputTokenState(
-		sdktranslator.FormatClaude,
-		sdktranslator.FormatOpenAI,
-		sdktranslator.FormatClaude,
-		[]byte(`{"messages":[{"role":"user","content":"Hello."}]}`),
-	)
-	state.codec = failingClaudeInputCodec{}
-	chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n")}
-
-	got := state.apply(context.Background(), chunks)
-	if tokens := messageStartInputTokens(got); tokens != 0 {
-		t.Fatalf("input_tokens = %d, want fallback 0", tokens)
-	}
-	if !state.handled {
-		t.Fatal("state.handled = false, want true after failed estimate")
-	}
-}
-
-func TestClaudeInputTokenStateInvalidJSONKeepsZeroWithoutLoggingRequest(t *testing.T) {
-	originalLogOutput := log.StandardLogger().Out
-	var logOutput bytes.Buffer
-	log.SetOutput(&logOutput)
-	defer log.SetOutput(originalLogOutput)
-
-	const sensitiveRequest = `{"messages":["sensitive-original-request"`
-	state := NewClaudeInputTokenState(
-		sdktranslator.FormatClaude,
-		sdktranslator.FormatOpenAI,
-		sdktranslator.FormatClaude,
-		[]byte(sensitiveRequest),
-	)
-	chunks := [][]byte{[]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\n")}
-
-	got := state.apply(context.Background(), chunks)
-	if tokens := messageStartInputTokens(got); tokens != 0 {
-		t.Fatalf("input_tokens = %d, want fallback 0", tokens)
-	}
-	if !state.handled {
-		t.Fatal("state.handled = false, want true after invalid JSON")
-	}
-	if !strings.Contains(logOutput.String(), "failed to estimate Claude input tokens") {
-		t.Fatalf("warning not logged: %q", logOutput.String())
-	}
-	if strings.Contains(logOutput.String(), "sensitive-original-request") {
-		t.Fatalf("warning leaked original request: %q", logOutput.String())
-	}
-}
-
 func TestClaudeInputTokenizerConcurrentCount(t *testing.T) {
 	first, errFirst := claudeInputTokenizer()
 	if errFirst != nil {
@@ -457,28 +252,4 @@ func TestClaudeInputTokenizerConcurrentCount(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-}
-
-func messageStartInputTokens(chunks [][]byte) int64 {
-	for _, chunk := range chunks {
-		for _, line := range strings.Split(string(chunk), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if !strings.HasPrefix(trimmed, "data:") {
-				continue
-			}
-			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-			if ojson.Get(payload, "type").String() == "message_start" {
-				return ojson.Get(payload, "message.usage.input_tokens").Int()
-			}
-		}
-	}
-	return 0
-}
-
-func joinClaudeInputChunks(chunks [][]byte) string {
-	var builder strings.Builder
-	for _, chunk := range chunks {
-		builder.Write(chunk)
-	}
-	return builder.String()
 }

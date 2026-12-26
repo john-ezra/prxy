@@ -15,7 +15,6 @@ import (
 )
 
 func TestCodexOutboundSystemInstructions(t *testing.T) {
-	const interactions = `{"system_instruction":"Be brief","input":"hi"}`
 	for _, tc := range []struct {
 		name         string
 		from         sdktranslator.Format
@@ -23,10 +22,6 @@ func TestCodexOutboundSystemInstructions(t *testing.T) {
 		overrideText string
 	}{
 		{"chat", sdktranslator.FormatOpenAI, `{"messages":[{"role":"system","content":"Be brief"},{"role":"user","content":"hi"}]}`, ""},
-		{"claude", sdktranslator.FormatClaude, `{"system":"Be brief","messages":[{"role":"user","content":"hi"}]}`, ""},
-		{"gemini", sdktranslator.FormatGemini, `{"systemInstruction":{"parts":[{"text":"Be brief"}]},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, ""},
-		{"interactions", sdktranslator.FormatInteractions, interactions, ""},
-		{"interactions_payload_override", sdktranslator.FormatInteractions, interactions, "Configured prefix"},
 		{"responses", sdktranslator.FormatOpenAIResponse, `{"instructions":"Be brief","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`, ""},
 	} {
 		for _, auth := range []struct {

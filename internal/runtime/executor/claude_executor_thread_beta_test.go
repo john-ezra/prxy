@@ -184,11 +184,7 @@ func TestClaudeThreadStreamPublishesStateBeforeCompletion(t *testing.T) {
 		oauth  bool
 	}{
 		{format: sdktranslator.FormatClaude},
-		{format: sdktranslator.FormatOpenAI},
-		{format: sdktranslator.FormatOpenAIResponse},
 		{format: sdktranslator.FormatClaude, oauth: true},
-		{format: sdktranslator.FormatOpenAI, oauth: true},
-		{format: sdktranslator.FormatOpenAIResponse, oauth: true},
 	} {
 		t.Run(fmt.Sprintf("%s/oauth=%v", test.format, test.oauth), func(t *testing.T) {
 			waitingStop := make(chan struct{})

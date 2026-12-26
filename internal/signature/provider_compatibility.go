@@ -45,20 +45,17 @@ type SignatureCompatibilityAction string
 const (
 	SignatureActionPreserve                SignatureCompatibilityAction = "preserve"
 	SignatureActionDropBlock               SignatureCompatibilityAction = "drop_block"
-	SignatureActionDropSignature           SignatureCompatibilityAction = "drop_signature"
-	SignatureActionReplaceWithGeminiBypass SignatureCompatibilityAction = "replace_with_gemini_bypass"
 	SignatureActionNoCompatibleReplacement SignatureCompatibilityAction = "no_compatible_replacement"
 )
 
 type SignatureCompatibilityDecision struct {
-	TargetProvider       SignatureProvider
-	DetectedProvider     SignatureProvider
-	BlockKind            SignatureBlockKind
-	Compatible           bool
-	Action               SignatureCompatibilityAction
-	ReplacementSignature string
-	NormalizedSignature  string
-	Reason               string
+	TargetProvider      SignatureProvider
+	DetectedProvider    SignatureProvider
+	BlockKind           SignatureBlockKind
+	Compatible          bool
+	Action              SignatureCompatibilityAction
+	NormalizedSignature string
+	Reason              string
 }
 
 // SignatureProviderFromModelName maps common model names to the provider family
@@ -386,42 +383,12 @@ func DecideSignatureCompatibilityForModel(targetProvider SignatureProvider, targ
 
 	decision.Compatible = false
 	switch targetProvider {
-	case SignatureProviderGemini:
-		if blockKind == SignatureBlockKindGeminiFunctionCall || blockKind == SignatureBlockKindGeminiModelPart || blockKind == SignatureBlockKindUnknown {
-			decision.Action = SignatureActionReplaceWithGeminiBypass
-			decision.ReplacementSignature = GeminiSkipThoughtSignatureValidator
-			decision.Reason = "missing or incompatible signature"
-			return decision
-		}
-		decision.Action = SignatureActionDropBlock
-		decision.Reason = "signature is not compatible with Gemini and this block is not a bypass-safe Gemini model part"
 	case SignatureProviderClaude:
 		decision.Action = SignatureActionDropBlock
 		decision.Reason = "Claude has no cross-provider bypass sentinel for thinking blocks"
 	case SignatureProviderGPT:
 		decision.Action = SignatureActionDropBlock
 		decision.Reason = "GPT reasoning encrypted_content cannot be synthesized from another provider signature"
-	case SignatureProviderSWE:
-		decision.Action = SignatureActionDropBlock
-		decision.Reason = "SWE requires sealed.v1 signature from its own backend"
-	case SignatureProviderMeta:
-		decision.Action = SignatureActionDropBlock
-		decision.Reason = "Meta Muse requires its native encrypted_content envelope and has no cross-provider bypass sentinel"
-	case SignatureProviderKimi:
-		// Kimi is the only target that can keep the reasoning text when the
-		// signature does not match. Its Messages endpoint never reads the field
-		// back: a mutated, truncated, non-base64 or absent signature all return
-		// 200, because reasoning continuity there travels in OpenAI-style
-		// reasoning_content instead. Dropping the block would discard recoverable
-		// thinking text for no upstream benefit, so drop only the signature.
-		decision.Action = SignatureActionDropSignature
-		decision.Reason = "Kimi does not validate replayed thinking signatures, so the block survives without one"
-	case SignatureProviderGrok:
-		// xAI decrypts encrypted_content and rejects the request with 400
-		// "Could not decrypt" when the blob is foreign or mutated, so a
-		// non-matching value has to leave with the block.
-		decision.Action = SignatureActionDropBlock
-		decision.Reason = "xAI verifies encrypted_content on replay and rejects foreign or mutated blobs"
 	default:
 		decision.Action = SignatureActionNoCompatibleReplacement
 		decision.Reason = "unknown target provider"
@@ -487,24 +454,6 @@ func CompatibleSignatureForProviderBlock(targetProvider SignatureProvider, rawSi
 	return decision.NormalizedSignature, true
 }
 
-// CompatibleAntigravityClaudeThinkingSignature returns the double-layer R or Q form
-// required by Antigravity Claude replay. It only accepts signatures that are
-// strictly identifiable as Claude, so Gemini E-prefixed envelopes cannot slip
-// through the looser Antigravity bypass normalization path.
-func CompatibleAntigravityClaudeThinkingSignature(rawSignature string) (string, bool) {
-	if DetectSignatureProviderForBlock(rawSignature, SignatureBlockKindClaudeThinking) != SignatureProviderClaude {
-		return "", false
-	}
-	normalized, err := NormalizeClaudeThinkingSignature(
-		SignaturePayloadWithoutProviderPrefix(rawSignature),
-		ClaudeSignatureValidationOptions{Strict: true},
-	)
-	if err != nil {
-		return "", false
-	}
-	return normalized, true
-}
-
 // claudeCompatibleSignatureReason explains why a matching signature is
 // replayable. Claude CAIS signatures carry the issuing model inside the payload,
 // so the embedded model and the target model are both reported to make signature
@@ -543,22 +492,11 @@ func normalizeSignatureTargetProvider(provider SignatureProvider) SignatureProvi
 
 func signatureProviderMatchesTarget(target, detected SignatureProvider) bool {
 	switch target {
-	case SignatureProviderGemini:
-		return detected == SignatureProviderGemini || detected == SignatureProviderGeminiBypass
 	case SignatureProviderClaude:
 		return detected == SignatureProviderClaude
 	case SignatureProviderGPT:
 		return detected == SignatureProviderGPT
-	case SignatureProviderSWE:
-		return detected == SignatureProviderSWE
-	case SignatureProviderMeta:
-		return detected == SignatureProviderMeta
-	case SignatureProviderKimi:
-		return detected == SignatureProviderKimi
 	default:
-		// SignatureProviderGrok is deliberately absent. Detection never yields it,
-		// so a Grok target must decide replay safety from provenance plus
-		// InspectGrokEncryptedContent rather than from a detected-provider match.
 		return false
 	}
 }
@@ -575,27 +513,8 @@ func normalizeCompatibleSignatureForProvider(targetProvider SignatureProvider, r
 			return ""
 		}
 		return normalized
-	case SignatureProviderGemini:
-		if IsGeminiThoughtSignatureBypass(payload) {
-			return payload
-		}
-		if isRecognizedGeminiProviderSignature(payload, blockKind) {
-			return payload
-		}
 	case SignatureProviderGPT:
 		if IsValidGPTReasoningSignature(payload) {
-			return payload
-		}
-	case SignatureProviderSWE:
-		if strings.HasPrefix(payload, "sealed.v1.") {
-			return payload
-		}
-	case SignatureProviderMeta:
-		if IsValidMetaReasoningSignature(payload) {
-			return payload
-		}
-	case SignatureProviderKimi:
-		if IsValidKimiThinkingSignature(payload) {
 			return payload
 		}
 	}
@@ -610,18 +529,4 @@ func isRecognizedGeminiProviderSignature(rawSignature string, blockKind Signatur
 		return true
 	}
 	return false
-}
-
-// IsRecognizedReasoningSignature reports whether rawSignature is a structurally valid
-// reasoning signature or encrypted_content payload from any known provider
-// (GPT, Claude, Gemini, Kimi, Grok, Devin, Meta).
-func IsRecognizedReasoningSignature(rawSignature string) bool {
-	sig := strings.TrimSpace(rawSignature)
-	if sig == "" {
-		return false
-	}
-	if DetectSignatureProvider(sig) != SignatureProviderUnknown {
-		return true
-	}
-	return IsValidGrokEncryptedContent(sig)
 }

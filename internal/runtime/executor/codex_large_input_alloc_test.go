@@ -11,7 +11,6 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -592,37 +591,6 @@ func TestCodexResponsesSingleSerializationAvoidsDoubleImageCopy(t *testing.T) {
 		}
 		if ojson.GetBytesNoCopy(gotBody, "parallel_tool_calls").Exists() {
 			t.Fatalf("expected filtered parallel_tool_calls to remain deleted: %s", gotBody)
-		}
-	})
-
-	t.Run("default_empty_plugin_host_keeps_single_serialization", func(t *testing.T) {
-		// Reproduce normal server startup where pluginhost.New() is installed unconditionally.
-		host := pluginhost.New()
-		sdktranslator.SetPluginHooks(host)
-		t.Cleanup(func() { sdktranslator.SetPluginHooks(nil) })
-
-		payload := makeCodexSystemAndUnsupportedFieldsLargeImagePayload(imageBytes)
-		benchServer := newCodexMockSSEServer(nil)
-		defer benchServer.Close()
-
-		exec := NewCodexExecutor(&config.Config{})
-		auth := newCodexSignatureTestAuth(benchServer.URL)
-		req := cliproxyexecutor.Request{Model: "gpt-5.4", Payload: payload}
-		opts := cliproxyexecutor.Options{
-			SourceFormat:    sdktranslator.FormatOpenAIResponse,
-			OriginalRequest: payload,
-			Headers:         http.Header{"Session-Id": {"sess-9190-empty-host"}},
-		}
-		res := testing.Benchmark(func(b *testing.B) {
-			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
-				if _, errBench := exec.Execute(context.Background(), auth, req, opts); errBench != nil {
-					b.Fatalf("Execute: %v", errBench)
-				}
-			}
-		})
-		if res.AllocedBytesPerOp() > maxSingleSerializationBytes {
-			t.Fatalf("4 MiB Execute with empty plugin host allocated %d B/op, want <= %d", res.AllocedBytesPerOp(), maxSingleSerializationBytes)
 		}
 	})
 

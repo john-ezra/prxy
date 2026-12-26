@@ -1,9 +1,7 @@
 package management
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,19 +10,14 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
-	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
 const defaultAPICallTimeout = 60 * time.Second
-
-var antigravityOAuthTokenURL = "https://oauth2.googleapis.com/token"
 
 type apiCallRequest struct {
 	AuthIndexSnake  *string           `json:"auth_index"`
@@ -92,11 +85,6 @@ type apiCallResponse struct {
 //	  -H "Authorization: Bearer <MANAGEMENT_KEY>" \
 //	  -H "Content-Type: application/json" \
 //	  -d '{"auth_index":"<AUTH_INDEX>","method":"GET","url":"https://api.example.com/v1/ping","header":{"Authorization":"Bearer $TOKEN$"}}'
-//
-//	curl -sS -X POST "http://127.0.0.1:8317/v0/management/api-call" \
-//	  -H "Authorization: Bearer 831227" \
-//	  -H "Content-Type: application/json" \
-//	  -d '{"auth_index":"<AUTH_INDEX>","method":"POST","url":"https://api.example.com/v1/fetchAvailableModels","header":{"Authorization":"Bearer $TOKEN$","Content-Type":"application/json","User-Agent":"cliproxyapi"},"data":"{}"}'
 func (h *Handler) APICall(c *gin.Context) {
 	var body apiCallRequest
 	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil {
@@ -137,23 +125,16 @@ func (h *Handler) APICall(c *gin.Context) {
 		reqHeaders = map[string]string{}
 	}
 
-	// /v0/management is deprecated and frozen to legacy Consumer OAuth semantics;
-	// Unified OAuth refresh and automatic Account-Track injection apply to /v8/management only.
-	isV8 := c.GetBool(ConfigV8ContextKey)
 	var hostOverride string
 	var token string
 	var tokenResolved bool
-	var tokenErr error
 
 	resolveToken := func() error {
 		if !tokenResolved {
-			token, tokenErr = h.resolveTokenForAuthWithOptions(c.Request.Context(), auth, requestProxyURL, isV8)
+			token = tokenValueForAuth(auth)
 			tokenResolved = true
 		}
 		if token == "" {
-			if tokenErr != nil {
-				return errors.New("auth token refresh failed")
-			}
 			if authIndex != "" && auth == nil {
 				return errors.New("auth credential not found for auth_index")
 			}
@@ -208,29 +189,9 @@ func (h *Handler) APICall(c *gin.Context) {
 	if hostOverride != "" {
 		req.Host = hostOverride
 	}
-	autoInjectedAccountTrack := false
-	if isV8 && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") &&
-		isTrustedAntigravityCloudCodeAPICallTarget(req.URL, hostOverride) &&
-		req.Header.Get(antigravity.AccountTrackHeader) == "" {
-		if track := antigravity.AccountTrackForMetadata(auth.Metadata); track != "" {
-			antigravity.ApplyAccountTrackHeader(req.Header, track)
-			autoInjectedAccountTrack = true
-		}
-	}
 
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
-	}
-	if autoInjectedAccountTrack {
-		httpClient.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			if !isTrustedAntigravityCloudCodeAPICallTarget(nextReq.URL, "") {
-				nextReq.Header.Del(antigravity.AccountTrackHeader)
-			}
-			return nil
-		}
 	}
 	httpClient.Transport = h.apiCallTransport(auth, requestProxyURL)
 
@@ -285,589 +246,6 @@ func tokenValueForAuth(auth *coreauth.Auth) string {
 		if v := strings.TrimSpace(auth.Attributes["session_token"]); v != "" {
 			return v
 		}
-	}
-	return ""
-}
-
-func isTrustedAntigravityCloudCodeAPICallTarget(targetURL *url.URL, hostOverride string) bool {
-	if targetURL == nil || !strings.EqualFold(targetURL.Scheme, "https") || !strings.HasPrefix(targetURL.Path, "/v1internal") {
-		return false
-	}
-	if !antigravity.IsCloudCodeV1InternalHost(targetURL.Hostname()) {
-		return false
-	}
-	if trimmedOverride := strings.TrimSpace(hostOverride); trimmedOverride != "" {
-		overrideHost := trimmedOverride
-		if parsed, errParse := url.Parse("https://" + trimmedOverride); errParse == nil && parsed.Hostname() != "" {
-			overrideHost = parsed.Hostname()
-		}
-		if !antigravity.IsCloudCodeV1InternalHost(overrideHost) {
-			return false
-		}
-	}
-	return true
-}
-
-// resolveTokenForAuth preserves frozen /v0/management legacy Consumer refresh behavior.
-func (h *Handler) resolveTokenForAuth(ctx context.Context, auth *coreauth.Auth, requestProxyURL string) (string, error) {
-	return h.resolveTokenForAuthWithOptions(ctx, auth, requestProxyURL, false)
-}
-
-func (h *Handler) resolveTokenForAuthWithOptions(ctx context.Context, auth *coreauth.Auth, requestProxyURL string, allowUnifiedAntigravity bool) (string, error) {
-	if auth == nil {
-		return "", nil
-	}
-
-	if strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") {
-		token, errToken := h.refreshAntigravityOAuthAccessTokenWithOptions(ctx, auth, requestProxyURL, allowUnifiedAntigravity)
-		return token, errToken
-	}
-
-	if strings.EqualFold(strings.TrimSpace(auth.Provider), "meta") {
-		token, errToken := h.resolveMetaToken(ctx, auth, requestProxyURL)
-		return token, errToken
-	}
-
-	if strings.EqualFold(strings.TrimSpace(auth.Provider), "xai") {
-		token, errToken := h.resolveXAIToken(ctx, auth, requestProxyURL)
-		return token, errToken
-	}
-
-	return tokenValueForAuth(auth), nil
-}
-
-func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requestProxyURL string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if auth == nil {
-		return "", nil
-	}
-	if auth.AuthKind() == coreauth.AuthKindAPIKey {
-		return xaiTokenValue(auth), nil
-	}
-
-	current := xaiTokenValue(auth)
-	if current != "" && !xaiOAuthTokenNeedsRefresh(auth) {
-		return current, nil
-	}
-
-	refreshToken := xaiRefreshToken(auth)
-	if refreshToken == "" {
-		return current, nil
-	}
-
-	base := auth.Clone()
-	proxyURL := strings.TrimSpace(requestProxyURL)
-	if proxyURL == "" {
-		proxyURL = strings.TrimSpace(auth.ProxyURL)
-	}
-	var cfg *config.Config
-	if h != nil {
-		cfg = h.cfg
-	}
-	svc := xaiauth.NewXAIAuthWithProxyURL(cfg, proxyURL)
-	tokenEndpoint := xaiTokenEndpoint(auth)
-	td, errRefresh := svc.RefreshTokens(ctx, refreshToken, tokenEndpoint)
-	if errRefresh != nil {
-		return "", errRefresh
-	}
-	if td == nil || strings.TrimSpace(td.AccessToken) == "" {
-		return "", fmt.Errorf("xai oauth token refresh returned empty access_token")
-	}
-
-	now := time.Now()
-	updated := auth.Clone()
-	metadata := make(map[string]any, len(updated.Metadata)+10)
-	if updated.Metadata != nil {
-		for k, v := range updated.Metadata {
-			metadata[k] = v
-		}
-	}
-	metadata["type"] = "xai"
-	metadata["auth_kind"] = "oauth"
-	metadata["access_token"] = strings.TrimSpace(td.AccessToken)
-	if strings.TrimSpace(td.RefreshToken) != "" {
-		metadata["refresh_token"] = strings.TrimSpace(td.RefreshToken)
-	}
-	if strings.TrimSpace(td.IDToken) != "" {
-		metadata["id_token"] = strings.TrimSpace(td.IDToken)
-	}
-	if strings.TrimSpace(td.TokenType) != "" {
-		metadata["token_type"] = strings.TrimSpace(td.TokenType)
-	}
-	if td.ExpiresIn > 0 {
-		metadata["expires_in"] = td.ExpiresIn
-	}
-	if strings.TrimSpace(td.Expire) != "" {
-		metadata["expired"] = strings.TrimSpace(td.Expire)
-	}
-	if strings.TrimSpace(td.Email) != "" {
-		metadata["email"] = strings.TrimSpace(td.Email)
-	}
-	if strings.TrimSpace(td.Subject) != "" {
-		metadata["sub"] = strings.TrimSpace(td.Subject)
-	}
-	if tokenEndpoint != "" {
-		metadata["token_endpoint"] = tokenEndpoint
-	}
-	if stringValue(metadata, "base_url") == "" {
-		metadata["base_url"] = xaiauth.DefaultAPIBaseURL
-	}
-	metadata["last_refresh"] = now.UTC().Format(time.RFC3339)
-	updated.Metadata = metadata
-
-	attributes := make(map[string]string, len(updated.Attributes)+2)
-	if updated.Attributes != nil {
-		for k, v := range updated.Attributes {
-			attributes[k] = v
-		}
-	}
-	attributes["auth_kind"] = "oauth"
-	if strings.TrimSpace(attributes["base_url"]) == "" {
-		attributes["base_url"] = xaiauth.DefaultAPIBaseURL
-	}
-	updated.Attributes = attributes
-
-	if ts := xaiTokenStorage(updated); ts != nil {
-		copyStorage := *ts
-		copyStorage.AccessToken = strings.TrimSpace(td.AccessToken)
-		if strings.TrimSpace(td.RefreshToken) != "" {
-			copyStorage.RefreshToken = strings.TrimSpace(td.RefreshToken)
-		}
-		if strings.TrimSpace(td.IDToken) != "" {
-			copyStorage.IDToken = strings.TrimSpace(td.IDToken)
-		}
-		if strings.TrimSpace(td.TokenType) != "" {
-			copyStorage.TokenType = strings.TrimSpace(td.TokenType)
-		}
-		if td.ExpiresIn > 0 {
-			copyStorage.ExpiresIn = td.ExpiresIn
-		}
-		if strings.TrimSpace(td.Expire) != "" {
-			copyStorage.Expire = strings.TrimSpace(td.Expire)
-		}
-		if strings.TrimSpace(td.Email) != "" {
-			copyStorage.Email = strings.TrimSpace(td.Email)
-		}
-		if strings.TrimSpace(td.Subject) != "" {
-			copyStorage.Subject = strings.TrimSpace(td.Subject)
-		}
-		copyStorage.LastRefresh = now.UTC().Format(time.RFC3339)
-		updated.Storage = &copyStorage
-	}
-
-	if h != nil && h.authManager != nil {
-		updated.LastRefreshedAt = now
-		updated.UpdatedAt = now
-		committed, errUpdate := h.authManager.UpdateRefreshedAuth(ctx, base, updated)
-		if errUpdate != nil {
-			log.WithError(errUpdate).Warn("management APICall: failed to update refreshed xai oauth credential in manager")
-			return "", fmt.Errorf("xai credential changed or removed during oauth token refresh: %w", errUpdate)
-		}
-		if committed == nil {
-			return "", fmt.Errorf("xai credential removed during oauth token refresh")
-		}
-		if committed.AuthKind() == coreauth.AuthKindAPIKey {
-			return "", fmt.Errorf("xai credential switched to apikey during oauth token refresh")
-		}
-	} else if store := h.tokenStoreWithBaseDir(); store != nil && !coreauth.IsConfigAPIKeyAuth(updated) && updated.AuthKind() != coreauth.AuthKindAPIKey {
-		if _, errSave := store.Save(ctx, updated); errSave != nil {
-			log.WithError(errSave).Warn("management APICall: failed to persist refreshed xai oauth token")
-		}
-	}
-
-	return strings.TrimSpace(td.AccessToken), nil
-}
-
-func xaiTokenValue(auth *coreauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	if auth.Attributes != nil {
-		if v := strings.TrimSpace(auth.Attributes["api_key"]); v != "" {
-			return v
-		}
-	}
-	if auth.Metadata != nil {
-		if v := stringValue(auth.Metadata, "api_key"); v != "" {
-			return v
-		}
-		if v := stringValue(auth.Metadata, "access_token"); v != "" {
-			return v
-		}
-		if v := stringValue(auth.Metadata, "accessToken"); v != "" {
-			return v
-		}
-	}
-	if ts := xaiTokenStorage(auth); ts != nil {
-		if v := strings.TrimSpace(ts.AccessToken); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func xaiRefreshToken(auth *coreauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	if v := stringValue(auth.Metadata, "refresh_token"); v != "" {
-		return v
-	}
-	if ts := xaiTokenStorage(auth); ts != nil {
-		return strings.TrimSpace(ts.RefreshToken)
-	}
-	return ""
-}
-
-func xaiTokenEndpoint(auth *coreauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	if v := stringValue(auth.Metadata, "token_endpoint"); v != "" {
-		return v
-	}
-	if ts := xaiTokenStorage(auth); ts != nil {
-		return strings.TrimSpace(ts.TokenEndpoint)
-	}
-	return ""
-}
-
-func xaiTokenStorage(auth *coreauth.Auth) *xaiauth.TokenStorage {
-	if auth == nil {
-		return nil
-	}
-	ts, ok := auth.Storage.(*xaiauth.TokenStorage)
-	if !ok {
-		return nil
-	}
-	return ts
-}
-
-func xaiOAuthTokenNeedsRefresh(auth *coreauth.Auth) bool {
-	if auth == nil {
-		return true
-	}
-	tokenStr := xaiTokenValue(auth)
-	if tokenStr == "" {
-		return true
-	}
-
-	lead := xaiauth.RefreshLead()
-	now := time.Now()
-	if lead > 0 {
-		now = now.Add(lead)
-	}
-
-	temp := auth.Clone()
-	if temp.Metadata == nil {
-		temp.Metadata = make(map[string]any)
-	}
-	if stringValue(temp.Metadata, "access_token") == "" {
-		temp.Metadata["access_token"] = tokenStr
-	}
-	if ts := xaiTokenStorage(auth); ts != nil {
-		if stringValue(temp.Metadata, "expired") == "" && strings.TrimSpace(ts.Expire) != "" {
-			temp.Metadata["expired"] = strings.TrimSpace(ts.Expire)
-		}
-		if _, ok := temp.Metadata["expires_in"]; !ok && ts.ExpiresIn > 0 {
-			temp.Metadata["expires_in"] = ts.ExpiresIn
-		}
-		if stringValue(temp.Metadata, "last_refresh") == "" && strings.TrimSpace(ts.LastRefresh) != "" {
-			temp.Metadata["last_refresh"] = strings.TrimSpace(ts.LastRefresh)
-		}
-	}
-
-	return !temp.HasValidAccessToken(now)
-}
-
-// refreshAntigravityOAuthAccessToken preserves frozen /v0/management legacy Consumer refresh behavior.
-func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *coreauth.Auth, requestProxyURL string) (string, error) {
-	return h.refreshAntigravityOAuthAccessTokenWithOptions(ctx, auth, requestProxyURL, false)
-}
-
-func (h *Handler) refreshAntigravityOAuthAccessTokenWithOptions(ctx context.Context, auth *coreauth.Auth, requestProxyURL string, allowUnified bool) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if auth == nil {
-		return "", nil
-	}
-	if auth.AuthKind() == coreauth.AuthKindAPIKey {
-		return tokenValueForAuth(auth), nil
-	}
-
-	metadata := auth.Metadata
-	if len(metadata) == 0 {
-		return "", fmt.Errorf("antigravity oauth metadata missing")
-	}
-
-	current := strings.TrimSpace(tokenValueFromMetadata(metadata))
-	if current != "" && !antigravityTokenNeedsRefresh(metadata) {
-		return current, nil
-	}
-
-	refreshToken := stringValue(metadata, "refresh_token")
-	if refreshToken == "" {
-		return "", fmt.Errorf("antigravity refresh token missing")
-	}
-
-	tokenURL := strings.TrimSpace(antigravityOAuthTokenURL)
-	if tokenURL == "" {
-		tokenURL = "https://oauth2.googleapis.com/token"
-	}
-	clientID, clientSecret := antigravity.ClientID, antigravity.ClientSecret
-	if allowUnified {
-		clientID, clientSecret = antigravity.OAuthClientCredentials(metadata)
-	}
-	form := url.Values{}
-	form.Set("client_id", clientID)
-	form.Set("client_secret", clientSecret)
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refreshToken)
-	if allowUnified {
-		if scope := antigravity.UnifiedRefreshScopeForMetadata(metadata); scope != "" {
-			form.Set("scope", scope)
-		}
-	}
-
-	base := auth.Clone()
-	httpClient := &http.Client{
-		Timeout:   defaultAPICallTimeout,
-		Transport: h.apiCallTransport(auth, requestProxyURL),
-	}
-	doTokenForm := func(values url.Values) (int, []byte, error) {
-		req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(values.Encode()))
-		if errReq != nil {
-			return 0, nil, errReq
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, errDo := httpClient.Do(req)
-		if errDo != nil {
-			return 0, nil, errDo
-		}
-		defer func() {
-			if errClose := resp.Body.Close(); errClose != nil {
-				log.Errorf("response body close error: %v", errClose)
-			}
-		}()
-		body, errRead := io.ReadAll(resp.Body)
-		if errRead != nil {
-			return 0, nil, errRead
-		}
-		return resp.StatusCode, body, nil
-	}
-
-	statusCode, bodyBytes, errRefresh := doTokenForm(form)
-	if errRefresh != nil {
-		return "", errRefresh
-	}
-	if allowUnified &&
-		(statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices) &&
-		antigravity.HasAICodeScope(form.Get("scope")) &&
-		antigravity.IsUnifiedOAuthScopeRefusal(statusCode, bodyBytes) {
-		fallbackForm := url.Values{}
-		for k, v := range form {
-			fallbackForm[k] = append([]string(nil), v...)
-		}
-		fallbackForm.Set("scope", strings.Join(antigravity.UnifiedBusinessScopes, " "))
-		statusCode, bodyBytes, errRefresh = doTokenForm(fallbackForm)
-		if errRefresh != nil {
-			return "", errRefresh
-		}
-	}
-	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("antigravity oauth token refresh failed: status %d: %s", statusCode, strings.TrimSpace(string(bodyBytes)))
-	}
-
-	var tokenResp struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int64  `json:"expires_in"`
-		TokenType    string `json:"token_type"`
-	}
-	if errUnmarshal := json.Unmarshal(bodyBytes, &tokenResp); errUnmarshal != nil {
-		return "", errUnmarshal
-	}
-
-	if strings.TrimSpace(tokenResp.AccessToken) == "" {
-		return "", fmt.Errorf("antigravity oauth token refresh returned empty access_token")
-	}
-
-	updated := auth.Clone()
-	if updated.Metadata == nil {
-		updated.Metadata = make(map[string]any)
-	}
-	now := time.Now()
-	updated.Metadata["access_token"] = strings.TrimSpace(tokenResp.AccessToken)
-	if strings.TrimSpace(tokenResp.RefreshToken) != "" {
-		updated.Metadata["refresh_token"] = strings.TrimSpace(tokenResp.RefreshToken)
-	}
-	if tokenResp.ExpiresIn > 0 {
-		updated.Metadata["expires_in"] = tokenResp.ExpiresIn
-		updated.Metadata["timestamp"] = now.UnixMilli()
-		updated.Metadata["expired"] = now.Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339)
-	}
-	updated.Metadata["type"] = "antigravity"
-
-	if h != nil && h.authManager != nil {
-		updated.LastRefreshedAt = now
-		updated.UpdatedAt = now
-		committed, errUpdate := h.authManager.UpdateRefreshedAuth(ctx, base, updated)
-		if errUpdate != nil {
-			return "", fmt.Errorf("antigravity credential changed or removed during oauth token refresh: %w", errUpdate)
-		}
-		if committed == nil {
-			return "", fmt.Errorf("antigravity credential removed during oauth token refresh")
-		}
-		if committed.AuthKind() == coreauth.AuthKindAPIKey {
-			return "", fmt.Errorf("antigravity credential switched to apikey during oauth token refresh")
-		}
-	}
-
-	return strings.TrimSpace(tokenResp.AccessToken), nil
-}
-
-func metaTokenFromAuth(auth *coreauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	if auth.Metadata != nil {
-		if k, ok := auth.Metadata["api_key"].(string); ok && strings.TrimSpace(k) != "" && !strings.HasPrefix(strings.TrimSpace(k), "dca:") {
-			return strings.TrimSpace(k)
-		}
-		if t, ok := auth.Metadata["access_token"].(string); ok && strings.TrimSpace(t) != "" && !strings.HasPrefix(strings.TrimSpace(t), "dca:") {
-			return strings.TrimSpace(t)
-		}
-	}
-	if auth.Attributes != nil {
-		if k := strings.TrimSpace(auth.Attributes["api_key"]); k != "" && !strings.HasPrefix(k, "dca:") {
-			return k
-		}
-		if t := strings.TrimSpace(auth.Attributes["access_token"]); t != "" && !strings.HasPrefix(t, "dca:") {
-			return t
-		}
-	}
-	return ""
-}
-
-// metaManagementPreparer applies the tool's proxy override only to acquisition.
-// The saved credential retains its configured proxy.
-type metaManagementPreparer struct {
-	executor *executor.MetaExecutor
-	proxyURL string
-}
-
-func (p metaManagementPreparer) ShouldPrepareRequestAuth(auth *coreauth.Auth) bool {
-	return p.executor.ShouldPrepareRequestAuth(auth)
-}
-
-func (p metaManagementPreparer) PrepareRequestAuth(ctx context.Context, auth *coreauth.Auth) (*coreauth.Auth, error) {
-	proxyURL := auth.ProxyURL
-	if strings.TrimSpace(p.proxyURL) != "" {
-		auth.ProxyURL = p.proxyURL
-	}
-	updated, err := p.executor.PrepareRequestAuth(ctx, auth)
-	if updated != nil {
-		updated.ProxyURL = proxyURL
-	}
-	return updated, err
-}
-
-func (h *Handler) resolveMetaToken(ctx context.Context, auth *coreauth.Auth, requestProxyURL string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if auth == nil {
-		return "", nil
-	}
-	if token := metaTokenFromAuth(auth); token != "" {
-		return token, nil
-	}
-	if coreauth.IsConfigAPIKeyAuth(auth) || coreauth.IsExplicitAPIKeyAuth(auth) {
-		return "", nil
-	}
-	var cfg *config.Config
-	if h != nil {
-		cfg = h.cfg
-	}
-	preparer := metaManagementPreparer{executor: executor.NewMetaExecutor(cfg), proxyURL: requestProxyURL}
-	if !preparer.ShouldPrepareRequestAuth(auth) {
-		return "", nil
-	}
-	if h == nil || h.authManager == nil || auth.ID == "" {
-		return "", fmt.Errorf("meta token mint requires a registered credential")
-	}
-	updated, err := h.authManager.PrepareRequestAuth(ctx, preparer, auth)
-	if err != nil {
-		return "", err
-	}
-	return metaTokenFromAuth(updated), nil
-}
-
-func antigravityTokenNeedsRefresh(metadata map[string]any) bool {
-	// Refresh a bit early to avoid requests racing token expiry.
-	const skew = 30 * time.Second
-
-	if metadata == nil {
-		return true
-	}
-	if expStr, ok := metadata["expired"].(string); ok {
-		if ts, errParse := time.Parse(time.RFC3339, strings.TrimSpace(expStr)); errParse == nil {
-			return !ts.After(time.Now().Add(skew))
-		}
-	}
-	expiresIn := int64Value(metadata["expires_in"])
-	timestampMs := int64Value(metadata["timestamp"])
-	if expiresIn > 0 && timestampMs > 0 {
-		exp := time.UnixMilli(timestampMs).Add(time.Duration(expiresIn) * time.Second)
-		return !exp.After(time.Now().Add(skew))
-	}
-	return true
-}
-
-func int64Value(raw any) int64 {
-	switch typed := raw.(type) {
-	case int:
-		return int64(typed)
-	case int32:
-		return int64(typed)
-	case int64:
-		return typed
-	case uint:
-		return int64(typed)
-	case uint32:
-		return int64(typed)
-	case uint64:
-		if typed > uint64(^uint64(0)>>1) {
-			return 0
-		}
-		return int64(typed)
-	case float32:
-		return int64(typed)
-	case float64:
-		return int64(typed)
-	case json.Number:
-		if i, errParse := typed.Int64(); errParse == nil {
-			return i
-		}
-	case string:
-		if s := strings.TrimSpace(typed); s != "" {
-			if i, errParse := json.Number(s).Int64(); errParse == nil {
-				return i
-			}
-		}
-	}
-	return 0
-}
-
-func stringValue(metadata map[string]any, key string) string {
-	if len(metadata) == 0 || key == "" {
-		return ""
-	}
-	if v, ok := metadata[key].(string); ok {
-		return strings.TrimSpace(v)
 	}
 	return ""
 }
@@ -1032,31 +410,12 @@ func proxyURLFromAPIKeyConfig(cfg *config.Config, auth *coreauth.Auth) string {
 	if cfg == nil || auth == nil || auth.AuthSourceKind() == coreauth.AuthSourceFile {
 		return ""
 	}
-	authKind, authAccount := auth.AccountInfo()
+	authKind, _ := auth.AccountInfo()
 	if !strings.EqualFold(strings.TrimSpace(authKind), "api_key") {
 		return ""
 	}
 
-	attrs := auth.Attributes
-	compatName := ""
-	providerKey := ""
-	if len(attrs) > 0 {
-		compatName = strings.TrimSpace(attrs["compat_name"])
-		providerKey = strings.TrimSpace(attrs["provider_key"])
-	}
-	if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
-		return resolveOpenAICompatAPIKeyProxyURL(cfg, auth, strings.TrimSpace(authAccount), providerKey, compatName)
-	}
-
 	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
-	case "gemini":
-		if entry := resolveAPIKeyConfig(cfg.GeminiKey, auth); entry != nil {
-			return strings.TrimSpace(entry.ProxyURL)
-		}
-	case "gemini-interactions":
-		if entry := resolveAPIKeyConfig(cfg.InteractionsKey, auth); entry != nil {
-			return strings.TrimSpace(entry.ProxyURL)
-		}
 	case "claude":
 		if entry := resolveAPIKeyConfig(cfg.ClaudeKey, auth); entry != nil {
 			return strings.TrimSpace(entry.ProxyURL)
@@ -1064,53 +423,6 @@ func proxyURLFromAPIKeyConfig(cfg *config.Config, auth *coreauth.Auth) string {
 	case "codex":
 		if entry := resolveAPIKeyConfig(cfg.CodexKey, auth); entry != nil {
 			return strings.TrimSpace(entry.ProxyURL)
-		}
-	case "xai":
-		if entry := resolveAPIKeyConfig(cfg.XAIKey, auth); entry != nil {
-			return strings.TrimSpace(entry.ProxyURL)
-		}
-	case "meta":
-		if entry := resolveAPIKeyConfig(cfg.MetaKey, auth); entry != nil {
-			return strings.TrimSpace(entry.ProxyURL)
-		}
-	}
-	return ""
-}
-
-func resolveOpenAICompatAPIKeyProxyURL(cfg *config.Config, auth *coreauth.Auth, apiKey, providerKey, compatName string) string {
-	if cfg == nil || auth == nil {
-		return ""
-	}
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return ""
-	}
-	candidates := make([]string, 0, 3)
-	if v := strings.TrimSpace(compatName); v != "" {
-		candidates = append(candidates, v)
-	}
-	if v := strings.TrimSpace(providerKey); v != "" {
-		candidates = append(candidates, v)
-	}
-	if v := strings.TrimSpace(auth.Provider); v != "" {
-		candidates = append(candidates, v)
-	}
-
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		if compat.Disabled {
-			continue
-		}
-		for _, candidate := range candidates {
-			if candidate != "" && strings.EqualFold(strings.TrimSpace(candidate), compat.Name) {
-				for j := range compat.APIKeyEntries {
-					entry := &compat.APIKeyEntries[j]
-					if strings.EqualFold(strings.TrimSpace(entry.APIKey), apiKey) {
-						return strings.TrimSpace(entry.ProxyURL)
-					}
-				}
-				return ""
-			}
 		}
 	}
 	return ""

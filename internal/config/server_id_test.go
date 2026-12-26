@@ -96,7 +96,7 @@ func TestServerIDStartupValidationParity(t *testing.T) {
 		{"invalid", "port: [", true},
 		{"null", "null\n", true},
 		{"trailing invalid", "port: 1\n---\n[", true},
-		{"bad weight", "gemini-api-key: [{api-key: x, weight: '0'}]\n", true},
+		{"bad weight", "claude-api-key: [{api-key: x, weight: '0'}]\n", true},
 		{"long secret", "management: {secret-key: " + strings.Repeat("x", 73) + "}\n", false},
 	}
 	for _, tc := range cases {

@@ -106,11 +106,6 @@ func IsRequestFault(status int, err error) bool {
 	if IsClaudeThreadNotFound(status, err) {
 		return true
 	}
-	// Devin's MCP tool configuration and content-policy rejections are caused by
-	// the request payload rather than credential permissions.
-	if IsDevinRequestPermissionDenied(status, err) {
-		return true
-	}
 	// Cloudflare 403 "error code: 1010" rejects the caller's browser/client
 	// signature (such as a blocked User-Agent) rather than credential validity.
 	if IsCloudflareSignatureBlock(status, err) {
@@ -130,7 +125,7 @@ func IsRequestFault(status int, err error) bool {
 	if hasRequestFaultBody(err) {
 		return true
 	}
-	if err != nil && (IsItemNotPersisted(err.Error()) || IsOpenAIPolicyBlockError(err) || IsGeminiFilterBlockError(err) || IsClaudePolicyRefusalError(err)) {
+	if err != nil && (IsItemNotPersisted(err.Error()) || IsOpenAIPolicyBlockError(err) || IsClaudePolicyRefusalError(err)) {
 		return true
 	}
 	switch status {
@@ -158,89 +153,6 @@ func IsItemNotPersisted(message string) bool {
 	return strings.Contains(lower, "item with id") &&
 		strings.Contains(lower, "not found") &&
 		strings.Contains(lower, "items are not persisted when `store` is set to false")
-}
-
-// GeminiFilterBlockMessagePrefix is the leading text of Gemini's mid-stream content filter block frame.
-const GeminiFilterBlockMessagePrefix = "This request was blocked by Gemini's filters."
-
-// GeminiFilterBlockPolicyURL is the policy URL embedded in Gemini's mid-stream content filter block frame.
-const GeminiFilterBlockPolicyURL = "https://policies.google.com/terms/generative-ai/use-policy"
-
-// GeminiFilterBlockMessage inspects a raw Gemini / Antigravity JSON payload and returns the filter
-// block message when the payload is an injected mid-stream Gemini content filter frame.
-//
-// Upstream injects this frame inside an HTTP 200 SSE stream with only candidates[0].content.parts[0].text
-// and without content.role, responseId, modelVersion, or usageMetadata.
-func GeminiFilterBlockMessage(payload []byte) (string, bool) {
-	if len(payload) == 0 || !bytes.Contains(payload, []byte(GeminiFilterBlockMessagePrefix)) || !ojson.ValidBytes(payload) {
-		return "", false
-	}
-	for _, path := range []string{"responseId", "response.responseId", "modelVersion", "response.modelVersion", "usageMetadata", "response.usageMetadata", "cpaUsageMetadata", "response.cpaUsageMetadata"} {
-		if ojson.GetBytesNoCopy(payload, path).Exists() {
-			return "", false
-		}
-	}
-	for _, cPath := range []string{"candidates", "response.candidates"} {
-		candidates := ojson.GetBytesNoCopy(payload, cPath)
-		if !candidates.Exists() || candidates.Get("1").Exists() {
-			continue
-		}
-		candidate := candidates.Get("0")
-		if !candidate.Exists() {
-			continue
-		}
-		if role := strings.TrimSpace(candidate.Get("content.role").String()); role != "" {
-			return "", false
-		}
-		if finishReason := strings.TrimSpace(candidate.Get("finishReason").String()); finishReason != "" {
-			return "", false
-		}
-		if candidate.Get("index").Exists() || candidate.Get("safetyRatings").Exists() || candidate.Get("citationMetadata").Exists() {
-			return "", false
-		}
-		parts := candidate.Get("content.parts")
-		if !parts.Exists() || parts.Get("1").Exists() {
-			return "", false
-		}
-		part := parts.Get("0")
-		if part.Get("thought").Exists() || part.Get("thoughtSignature").Exists() || part.Get("functionCall").Exists() {
-			return "", false
-		}
-		text := strings.TrimSpace(part.Get("text").String())
-		if isGeminiFilterBlockText(text) {
-			return text, true
-		}
-	}
-	return "", false
-}
-
-// IsGeminiFilterBlockError reports whether err carries a Gemini mid-stream content filter block message.
-func IsGeminiFilterBlockError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if isGeminiFilterBlockText(err.Error()) {
-		return true
-	}
-	type responseBodyProvider interface {
-		ResponseBody() []byte
-	}
-	var responseBody responseBodyProvider
-	if errors.As(err, &responseBody) && responseBody != nil && len(responseBody.ResponseBody()) > 0 {
-		if _, ok := GeminiFilterBlockMessage(responseBody.ResponseBody()); ok {
-			return true
-		}
-		if isGeminiFilterBlockText(string(responseBody.ResponseBody())) {
-			return true
-		}
-	}
-	return false
-}
-
-func isGeminiFilterBlockText(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	return strings.HasPrefix(trimmed, GeminiFilterBlockMessagePrefix) &&
-		strings.Contains(trimmed, GeminiFilterBlockPolicyURL)
 }
 
 // ClaudePolicyRefusalMessage inspects a Claude Messages JSON payload (either a non-stream
@@ -426,61 +338,6 @@ func IsClaudeThreadNotFound(status int, err error) bool {
 	return strings.Contains(lower, "thread state") && strings.Contains(lower, "previous_message_id")
 }
 
-// IsDevinRequestPermissionDenied reports whether a 403 error from Devin is
-// deterministically caused by the request payload (such as the MCP tool
-// configuration filter or the prompt content policy filter) rather than
-// credential permissions.
-func IsDevinRequestPermissionDenied(status int, err error) bool {
-	if status <= 0 && err != nil {
-		status = HTTPStatusFromError(err)
-	}
-	if status != http.StatusForbidden || err == nil {
-		return false
-	}
-	if isDevinRequestPermissionDeniedText(err.Error()) {
-		return true
-	}
-	type responseBodyProvider interface {
-		ResponseBody() []byte
-	}
-	var responseBody responseBodyProvider
-	if errors.As(err, &responseBody) && responseBody != nil && len(responseBody.ResponseBody()) > 0 {
-		return isDevinRequestPermissionDeniedText(string(responseBody.ResponseBody()))
-	}
-	return false
-}
-
-// IsDevinContentPolicyError reports whether a 403 error from Devin is a
-// prompt content-policy rejection rather than a quota or credential failure.
-func IsDevinContentPolicyError(status int, err error) bool {
-	if status <= 0 && err != nil {
-		status = HTTPStatusFromError(err)
-	}
-	if status != http.StatusForbidden || err == nil {
-		return false
-	}
-	if IsDevinContentPolicyText(err.Error()) {
-		return true
-	}
-	type responseBodyProvider interface {
-		ResponseBody() []byte
-	}
-	var responseBody responseBodyProvider
-	if errors.As(err, &responseBody) && responseBody != nil && len(responseBody.ResponseBody()) > 0 {
-		return IsDevinContentPolicyText(string(responseBody.ResponseBody()))
-	}
-	return false
-}
-
-// IsDevinContentPolicyText reports whether text describes a Devin
-// permission_denied content-policy rejection.
-func IsDevinContentPolicyText(text string) bool {
-	lower := strings.ToLower(strings.TrimSpace(text))
-	return lower != "" &&
-		strings.Contains(lower, "devin upstream error (permission_denied):") &&
-		strings.Contains(lower, "blocked by our content policy")
-}
-
 // IsCloudflareSignatureBlock reports whether a 403 error is Cloudflare's
 // plain-text "error code: 1010" browser-signature rejection caused by the
 // request's client headers (for example a blocked User-Agent) rather than
@@ -513,15 +370,6 @@ func IsCloudflareSignatureBlockText(text string) bool {
 		return false
 	}
 	return strings.EqualFold(trimmed, "error code: 1010")
-}
-
-func isDevinRequestPermissionDeniedText(text string) bool {
-	lower := strings.ToLower(strings.TrimSpace(text))
-	if lower == "" || !strings.Contains(lower, "permission_denied") {
-		return false
-	}
-	return strings.Contains(lower, "unable to process request due to an mcp configuration issue") ||
-		strings.Contains(lower, "blocked by our content policy")
 }
 
 // IsCreditBalanceTooLow reports the Anthropic 400 response returned when a

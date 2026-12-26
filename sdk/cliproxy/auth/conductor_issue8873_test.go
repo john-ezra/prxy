@@ -612,42 +612,4 @@ func TestIssue8873_ExecuteStream_CanceledPrimaryBootstrapDoesNotRecordEmptyStrea
 			t.Fatalf("model state after uncanceled empty_stream = %+v, want active cooldown", state)
 		}
 	})
-
-	t.Run("control_canceled_primary_bootstrap_with_tos_violation_still_disables_auth", func(t *testing.T) {
-		const provider = "antigravity"
-		model := "issue8873-cancel-tos-" + uuid.NewString()
-		hook := &issue8873ResultHook{sigCh: make(chan Result, 4)}
-		manager := NewManager(nil, nil, hook)
-		manager.SetRetryConfig(0, 0, 0)
-		registered := registerIssue8873Auth(t, manager, provider, model, "at-tos")
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		manager.RegisterExecutor(&issue8873Executor{
-			provider: provider,
-			streamFn: func(_ context.Context, _ *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options, _ int32) (*cliproxyexecutor.StreamResult, error) {
-				ch := make(chan cliproxyexecutor.StreamChunk, 1)
-				cancel()
-				ch <- cliproxyexecutor.StreamChunk{Err: &issue8816TypedTOSError{msg: "TOS_VIOLATION", appealURL: "https://support.google.com/appeal/8873"}}
-				close(ch)
-				return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
-			},
-		})
-
-		_, errStream := manager.ExecuteStream(ctx, []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{Stream: true})
-		if !errors.Is(errStream, context.Canceled) {
-			t.Fatalf("ExecuteStream() error = %v, want context.Canceled", errStream)
-		}
-
-		_ = hook.waitResult(t)
-		current, ok := manager.GetByID(registered.ID)
-		if !ok || current == nil {
-			t.Fatalf("GetByID(%q) missing", registered.ID)
-		}
-		if !current.Disabled || current.Status != StatusDisabled || current.StatusMessage != "tos_violation" {
-			t.Fatalf("auth state = (disabled=%v status=%q msg=%q), want disabled/tos_violation",
-				current.Disabled, current.Status, current.StatusMessage)
-		}
-	})
 }

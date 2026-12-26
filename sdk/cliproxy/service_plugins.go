@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	modelRegistrationMaxWorkersPerCategory         = 5
-	modelRegistrationMaxWorkersOpenAICompatibility = 20
-	homeSubscriberPreAckRetryBackoff               = 100 * time.Millisecond
+	modelRegistrationMaxWorkersPerCategory = 5
+	homeSubscriberPreAckRetryBackoff       = 100 * time.Millisecond
 )
 
 const (
@@ -31,7 +30,7 @@ const (
 type modelRegistrationTask struct {
 	phase    int
 	category string
-	run      func(*openAICompatibilityRegistrationCache)
+	run      func()
 	done     func()
 }
 
@@ -57,7 +56,7 @@ var supportPluginHeaderValue = pluginhost.SupportPluginHeaderValue
 var modelRegistrationTaskHook func()
 
 // modelRegistrationTaskPostRunHook, if set, runs synchronously inside model registration
-// tasks after completeModelRegistrationForAuthWithCache completes. Tests use it to inject
+// tasks after completeModelRegistrationForAuth completes. Tests use it to inject
 // concurrent auth updates before batch registration finishes.
 var modelRegistrationTaskPostRunHook func(authID string)
 
@@ -194,8 +193,8 @@ func (s *Service) registerModelsForAuthBatch(ctx context.Context, auths []*corea
 		tasks = append(tasks, modelRegistrationTask{
 			phase:    modelRegistrationPhase(authForRegistration),
 			category: modelRegistrationCategory(authForRegistration),
-			run: func(compatCache *openAICompatibilityRegistrationCache) {
-				gen := s.completeModelRegistrationForAuthWithCache(ctx, authForRegistration, compatCache)
+			run: func() {
+				gen := s.completeModelRegistrationForAuth(ctx, authForRegistration)
 				registeredGen.Store(authForRegistration.ID, gen)
 				if modelRegistrationTaskPostRunHook != nil {
 					modelRegistrationTaskPostRunHook(authForRegistration.ID)
@@ -208,7 +207,6 @@ func (s *Service) registerModelsForAuthBatch(ctx context.Context, auths []*corea
 		return
 	}
 
-	compatCache := s.newOpenAICompatibilityRegistrationCache()
 	for _, latest := range s.coreManager.List() {
 		if latest == nil || latest.ID == "" {
 			continue
@@ -217,7 +215,7 @@ func (s *Service) registerModelsForAuthBatch(ctx context.Context, auths []*corea
 		lastGen, _ := lastGenVal.(uint64)
 		if !loaded || latest.Generation != lastGen {
 			s.ensureExecutorsForAuthWithContext(ctx, latest, false)
-			s.completeModelRegistrationForAuthWithCache(ctx, latest, compatCache)
+			s.completeModelRegistrationForAuth(ctx, latest)
 		}
 	}
 }
@@ -240,12 +238,11 @@ func (s *Service) runModelRegistrationTasks(ctx context.Context, tasks []modelRe
 		otherTasks = append(otherTasks, task)
 	}
 
-	compatCache := s.newOpenAICompatibilityRegistrationCache()
-	s.runModelRegistrationTaskPhase(ctx, configAPIKeyTasks, compatCache)
-	s.runModelRegistrationTaskPhase(ctx, otherTasks, compatCache)
+	s.runModelRegistrationTaskPhase(ctx, configAPIKeyTasks)
+	s.runModelRegistrationTaskPhase(ctx, otherTasks)
 }
 
-func (s *Service) runModelRegistrationTaskPhase(ctx context.Context, tasks []modelRegistrationTask, compatCache *openAICompatibilityRegistrationCache) {
+func (s *Service) runModelRegistrationTaskPhase(ctx context.Context, tasks []modelRegistrationTask) {
 	if len(tasks) == 0 {
 		return
 	}
@@ -296,7 +293,7 @@ func (s *Service) runModelRegistrationTaskPhase(ctx context.Context, tasks []mod
 						if modelRegistrationTaskHook != nil {
 							modelRegistrationTaskHook()
 						}
-						task.run(compatCache)
+						task.run()
 					}(task)
 				}
 			}()
@@ -327,13 +324,6 @@ func modelRegistrationCategory(auth *coreauth.Auth) string {
 		return "unknown"
 	}
 	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
-	if compatProviderKey, _, compatDetected := openAICompatInfoFromAuth(auth); compatDetected {
-		if compatProviderKey != "" {
-			provider = compatProviderKey
-		} else {
-			provider = "openai-compatibility"
-		}
-	}
 	if provider == "" {
 		provider = "unknown"
 	}
@@ -346,10 +336,6 @@ func modelRegistrationCategory(auth *coreauth.Auth) string {
 }
 
 func modelRegistrationMaxWorkersForCategory(category string) int {
-	category = strings.ToLower(strings.TrimSpace(category))
-	if strings.HasPrefix(category, "openai-compatible-") || strings.HasPrefix(category, "openai-compatibility") {
-		return modelRegistrationMaxWorkersOpenAICompatibility
-	}
 	return modelRegistrationMaxWorkersPerCategory
 }
 
@@ -373,13 +359,6 @@ func (s *Service) registerModelRefreshCallback() {
 			norm := strings.ToLower(strings.TrimSpace(p))
 			if norm != "" {
 				providerSet[norm] = true
-				switch norm {
-				case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
-					providerSet["kimi"] = true
-					providerSet["kimi-ai"] = true
-					providerSet["kimi.ai"] = true
-					providerSet["kimi.com"] = true
-				}
 			}
 		}
 
@@ -403,8 +382,8 @@ func (s *Service) registerModelRefreshCallback() {
 			tasks = append(tasks, modelRegistrationTask{
 				phase:    modelRegistrationPhase(authForRefresh),
 				category: modelRegistrationCategory(authForRefresh),
-				run: func(compatCache *openAICompatibilityRegistrationCache) {
-					if s.refreshModelRegistrationForAuthWithCache(authForRefresh, compatCache) {
+				run: func() {
+					if s.refreshModelRegistrationForAuth(authForRefresh) {
 						refreshedMu.Lock()
 						refreshed++
 						refreshedMu.Unlock()

@@ -38,15 +38,7 @@ func CredentialCooldowns(auth *Auth, now time.Time, coolingDisabled bool) []Cool
 type CredentialResultPolicy struct {
 	CodexModelLevelCooling        bool
 	DisableCooling                bool
-	DevinModelLevelCooling        bool
 	TransientErrorCooldownSeconds int
-}
-
-// CredentialScopedFailure resolves the reported scope against provider policy.
-// Hosts can use it to order observations before applying a result.
-func (p CredentialResultPolicy) CredentialScopedFailure(provider string, err *Error, reported bool) bool {
-	return reported && !(p.DevinModelLevelCooling && strings.EqualFold(strings.TrimSpace(provider), "devin") &&
-		statusCodeFromResult(err) == http.StatusTooManyRequests && !isForceCooldownError(err) && isDevinQuotaExhaustionMessage(err.Message))
 }
 
 // UsageFailure returns the classified execution failure for a usage record.
@@ -159,11 +151,6 @@ func ProjectedModelAvailability[T any](base *Auth, states map[string]*T, records
 		}
 	}
 	lookup := canonicalModelLookupKey(model)
-	if UsesPublishedCredentialModels(base.Provider) {
-		// Resolve against the complete snapshot before filtering out historical keys.
-		// Keep the winning state and its cooldown records under the same lookup key.
-		lookup = canonicalModelLookupKey(resolveAuthModelKeys(base, model, states, project).Current)
-	}
 	base.ModelStates = make(map[string]*ModelState)
 	matches := func(key string) bool { return modelStateLookupKey(base, key) == lookup }
 	var otherKey string
@@ -243,7 +230,6 @@ func ResultPolicyForConfig(cfg *config.Config) CredentialResultPolicy {
 	return CredentialResultPolicy{
 		DisableCooling:                cfg.DisableCooling,
 		TransientErrorCooldownSeconds: cfg.TransientErrorCooldownSeconds,
-		DevinModelLevelCooling:        cfg.Devin.ModelLevelCooling,
 		CodexModelLevelCooling:        cfg.Codex.ModelLevelCooling,
 	}
 }
@@ -344,25 +330,6 @@ func isTransientCooldownStatus(status int) bool {
 	return false
 }
 
-// DevinSessionToken resolves the same session identity for quota and execution.
-// Older stored grants can use the OAuth access-token aliases.
-func DevinSessionToken(a *Auth) string {
-	if a == nil {
-		return ""
-	}
-	for _, field := range []string{"api_key", "session_token", "token"} {
-		if token := strings.TrimSpace(a.Attributes[field]); token != "" {
-			return token
-		}
-	}
-	for _, field := range []string{"api_key", "session_token", "access_token", "accessToken"} {
-		if value, ok := a.Metadata[field].(string); ok && strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
-}
-
 // SchedulingMetadata returns an independent allowlist of the common fields
 // needed by a scheduling index. Never copy provider secrets into this view.
 func (a *Auth) SchedulingMetadata() map[string]any {
@@ -389,27 +356,6 @@ func (a *Auth) SchedulingMetadata() map[string]any {
 	}
 	if weight, ok := a.Metadata[AttributeWeight]; ok {
 		out[AttributeWeight] = weight
-	}
-	if strings.EqualFold(strings.TrimSpace(a.Provider), "antigravity") {
-		if value, exists := a.Metadata["aicode_scope_granted"]; exists {
-			granted, _ := value.(bool)
-			out["aicode_scope_granted"] = granted
-		}
-		if project := ResolveAntigravityAICodeQuotaProject(a); project != "" {
-			out["quota_project"] = project
-		}
-		// Preserve the catalog identity verbatim. Trimming control characters
-		// could also turn an invalid quota fallback into a valid project.
-		for _, key := range []string{"project_id", "projectId", "project"} {
-			if value, ok := a.Metadata[key].(string); ok && value != "" {
-				out[key] = value
-			}
-		}
-		for _, key := range []string{"base_url", "user_agent", "auth_mode", "authMode"} {
-			if value, ok := a.Metadata[key].(string); ok && strings.TrimSpace(value) != "" {
-				out[key] = strings.TrimSpace(value)
-			}
-		}
 	}
 	return out
 }

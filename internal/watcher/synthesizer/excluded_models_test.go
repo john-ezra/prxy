@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
@@ -20,54 +19,6 @@ func mustSynthesizeAuthFile(t *testing.T, ctx *SynthesisContext, fullPath string
 		t.Fatalf("SynthesizeAuthFile(%s) error = %v", fullPath, errSynthesize)
 	}
 	return auths
-}
-
-func TestExtractExcludedModelsFromMetadata(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		metadata map[string]any
-		want     []string
-	}{
-		{name: "absent", metadata: map[string]any{}},
-		{name: "null", metadata: map[string]any{"excluded_models": nil}},
-		{name: "empty array", metadata: map[string]any{"excluded_models": []any{}}, want: []string{}},
-		{name: "array", metadata: map[string]any{"excluded_models": []any{" a ", "", "b"}}, want: []string{"a", "b"}},
-		{name: "string slice", metadata: map[string]any{"excluded_models": []string{"a"}}, want: []string{"a"}},
-		{name: "single string", metadata: map[string]any{"excluded_models": "gemini-pro-agent"}, want: []string{"gemini-pro-agent"}},
-		{name: "comma string", metadata: map[string]any{"excluded_models": " gemini-pro-agent , ,gemini-3-flash"}, want: []string{"gemini-pro-agent", "gemini-3-flash"}},
-		{name: "blank string", metadata: map[string]any{"excluded_models": "  "}, want: []string{}},
-		{name: "legacy key string", metadata: map[string]any{"excluded-models": "a,b"}, want: []string{"a", "b"}},
-		{name: "canonical key wins", metadata: map[string]any{"excluded_models": []any{}, "excluded-models": []any{"legacy"}}, want: []string{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, errExtract := ExtractExcludedModelsFromMetadata(tc.metadata)
-			if errExtract != nil {
-				t.Fatalf("ExtractExcludedModelsFromMetadata() error = %v", errExtract)
-			}
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("ExtractExcludedModelsFromMetadata() = %#v, want %#v", got, tc.want)
-			}
-		})
-	}
-	for _, tc := range []struct {
-		value any
-		want  []string
-	}{
-		{value: 123},
-		{value: true},
-		{value: map[string]any{}},
-		{value: []any{"a", 123, " b "}, want: []string{"a", "b"}},
-		{value: []any{nil}, want: []string{}},
-	} {
-		got, errExtract := ExtractExcludedModelsFromMetadata(map[string]any{"excluded_models": tc.value})
-		if errExtract == nil {
-			t.Fatalf("ExtractExcludedModelsFromMetadata(%#v) = %v, want error", tc.value, got)
-		}
-		// Valid string entries are still returned for lenient readers.
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Fatalf("ExtractExcludedModelsFromMetadata(%#v) = %#v, want %#v", tc.value, got, tc.want)
-		}
-	}
 }
 
 func TestSynthesizeAuthFileKeepsCredentialWithInvalidExcludedModels(t *testing.T) {

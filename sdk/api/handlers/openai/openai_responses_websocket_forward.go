@@ -559,9 +559,6 @@ func isResponsesWebsocketTOSViolationError(errMsg *interfaces.ErrorMessage) bool
 	if body == "" {
 		return false
 	}
-	if matched, _, _ := coreauth.ParseStructuredTOSViolationBody([]byte(body)); matched {
-		return true
-	}
 	if ojson.Valid(body) {
 		for _, path := range []string{"error.code", "code", "response.error.code", "body.error.code"} {
 			if strings.EqualFold(strings.TrimSpace(ojson.Get(body, path).String()), "tos_violation") {
@@ -1311,12 +1308,6 @@ func applyResponsesWebsocketTOSViolationDoc(payloadDoc *ojson.Doc, errCause erro
 	}
 
 	appealURL, _ := coreauth.TOSAppealMetadata(errCause)
-	if appealURL == "" && len(rawBody) > 0 {
-		_, appealURL, _ = coreauth.ParseStructuredTOSViolationBody(rawBody)
-	}
-	if appealURL == "" && len(errObjRaw) > 0 {
-		_, appealURL, _ = coreauth.ParseStructuredTOSViolationBody(errObjRaw)
-	}
 	if appealURL == "" {
 		appealURL = existingAppeal
 	}

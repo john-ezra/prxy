@@ -3,59 +3,7 @@ package auth
 import (
 	"strings"
 	"time"
-
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
-
-// RefreshPolicy holds provider-specific overrides, independent of a host's refresh lease.
-type RefreshPolicy struct {
-	SkipAntigravityTOS bool
-	mode               string
-	lead               time.Duration
-}
-
-// RefreshPolicyForConfig reads provider refresh settings from the SDK configuration.
-func RefreshPolicyForConfig(cfg *config.Config) RefreshPolicy {
-	if cfg == nil {
-		return RefreshPolicy{}
-	}
-	lead, _ := time.ParseDuration(cfg.Antigravity.RefreshLead)
-	return RefreshPolicy{SkipAntigravityTOS: cfg.Antigravity.SkipRefreshOnTOSViolation, mode: strings.ToLower(strings.TrimSpace(cfg.Antigravity.RefreshMode)), lead: lead}
-}
-
-// Background reports whether proactive refresh should be scheduled for the provider.
-func (p RefreshPolicy) Background(provider string) bool {
-	return !strings.EqualFold(provider, "antigravity") || p.mode != "lazy"
-}
-
-// Lead chooses the configured provider override or the registered provider's default.
-func (p RefreshPolicy) Lead(provider string, fallback *time.Duration) *time.Duration {
-	if p.lead > 0 && strings.EqualFold(provider, "antigravity") {
-		lead := p.lead
-		return &lead
-	}
-	return fallback
-}
-
-// AntigravityRequestTokenSafetyWindow is the minimum remaining token lifetime
-// used at dispatch when no provider-specific lead was configured.
-const AntigravityRequestTokenSafetyWindow = 5 * time.Minute
-
-func (p RefreshPolicy) AntigravityRequestWindow() time.Duration {
-	if p.lead > 0 {
-		return p.lead
-	}
-	return AntigravityRequestTokenSafetyWindow
-}
-
-// AntigravityRequestTokenReady applies the executor's token lifetime check.
-func (p RefreshPolicy) AntigravityRequestTokenReady(a *Auth, now time.Time) bool {
-	if a == nil || AntigravityAccessToken(a) == "" {
-		return false
-	}
-	expiry, ok := a.ExpirationTime()
-	return ok && expiry.After(now.Add(p.AntigravityRequestWindow()))
-}
 
 // NextTokenRefresh returns the next check based on the observed token lifetime.
 func NextTokenRefresh(now, last, expiry time.Time, preferred time.Duration, lead *time.Duration) (time.Time, bool) {
@@ -93,18 +41,12 @@ func TokenRefreshDue(now, last, expiry time.Time, preferred time.Duration, lead 
 	return scheduled && !next.After(now)
 }
 
-// IsAntigravityTOSPayload recognizes a structured suspension in a provider response.
-func IsAntigravityTOSPayload(status int, body string) bool {
-	return isStructuredAntigravityTOSPayload(status, body)
-}
-
 // RefreshCapabilities describes acquisition paths supplied by the host.
 // A partial scheduling projection may omit tokens that exist in the full row.
 type RefreshCapabilities struct {
 	RuntimeEvaluator    bool
 	AcquireMissingToken bool
 	CheckUnknownExpiry  bool
-	QuotaRevalidation   bool
 	RetryBlocked        bool
 }
 
@@ -117,16 +59,11 @@ type CredentialRefreshCheck struct {
 
 // CredentialCheck resolves the next refresh from the credential, config and
 // runtime override. An empty Next removes the credential from the refresh loop.
-func (p RefreshPolicy) CredentialCheck(a *Auth, now time.Time, interval time.Duration, background bool, caps RefreshCapabilities) CredentialRefreshCheck {
-	if a == nil || (background && !p.Background(a.Provider) && !caps.RetryBlocked) ||
+func CredentialCheck(a *Auth, now time.Time, interval time.Duration, caps RefreshCapabilities) CredentialRefreshCheck {
+	if a == nil ||
 		hasUnauthorizedAuthFailure(a) || hasDisabledInvalidGrantFailure(a) || hasClaudeAccountOnHoldDisabled(a) ||
 		authDisallowsRefresh(a) || a.AuthKind() == AuthKindAPIKey {
 		return CredentialRefreshCheck{}
-	}
-	if !caps.RuntimeEvaluator && caps.QuotaRevalidation {
-		if at, ok := DevinQuotaRevalidateAt(a, now); ok {
-			return CredentialRefreshCheck{Next: laterTime(now, laterTime(at, a.NextRefreshAfter))}
-		}
 	}
 	if a.NextRefreshAfter.After(now) {
 		return CredentialRefreshCheck{Next: a.NextRefreshAfter}
@@ -172,7 +109,7 @@ func (p RefreshPolicy) CredentialCheck(a *Auth, now time.Time, interval time.Dur
 	preferred := authPreferredInterval(a)
 	var lead *time.Duration
 	if preferred <= 0 {
-		lead = p.Lead(a.Provider, ProviderRefreshLead(a.Provider, a.Runtime))
+		lead = ProviderRefreshLead(a.Provider, a.Runtime)
 		if caps.CheckUnknownExpiry && expiry.IsZero() && lead != nil {
 			return CredentialRefreshCheck{Next: now.Add(interval)}
 		}
@@ -186,7 +123,7 @@ func standaloneRefreshCapabilities(a *Auth) RefreshCapabilities {
 		return RefreshCapabilities{}
 	}
 	_, custom := a.Runtime.(RefreshEvaluator)
-	return RefreshCapabilities{RuntimeEvaluator: custom, QuotaRevalidation: true, RetryBlocked: refreshRetryBlocked(a)}
+	return RefreshCapabilities{RuntimeEvaluator: custom, RetryBlocked: refreshRetryBlocked(a)}
 }
 
 func refreshRetryBlocked(a *Auth) bool {

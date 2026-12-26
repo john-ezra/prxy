@@ -47,18 +47,6 @@ func TestResolveModelInfoAnthropicQualifiedClaude(t *testing.T) {
 	}
 }
 
-func TestResolveModelInfoDecisionsUsesProviderCatalog(t *testing.T) {
-	for _, tc := range []struct {
-		provider string
-		want     bool
-	}{{"copilot", true}, {"openai-compatibility", false}, {"codex", false}} {
-		info := ResolveModelInfo("gpt-6-luna-decisions(high)", tc.provider, nil)
-		if info.SupportsDecisions != tc.want {
-			t.Errorf("%s supports_decisions = %t, want %t", tc.provider, info.SupportsDecisions, tc.want)
-		}
-	}
-}
-
 func TestCodexEffortUpdatesStayOnCodexRoutes(t *testing.T) {
 	const model = "gpt-6.3-astra"
 	for _, tc := range []struct {

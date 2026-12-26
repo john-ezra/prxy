@@ -3,7 +3,6 @@ package executor
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -44,7 +43,6 @@ func TestClaudeIssue7389RejectedPropertyNamesDoNotBreakRequests(t *testing.T) {
 		format  sdktranslator.Format
 		payload string
 	}{
-		{name: "openai responses", format: sdktranslator.FormatOpenAIResponse, payload: claudeIssue7389ResponsesPayload},
 		{name: "claude", format: sdktranslator.FormatClaude, payload: claudeIssue7389ClaudePayload},
 	}
 	auths := []struct {
@@ -139,50 +137,6 @@ func TestClaudeIssue7389CountTokensDoesNotSendRejectedPropertyNames(t *testing.T
 		t.Fatalf("CountTokens() error = %v", err)
 	}
 	claudeIssue7389AssertUpstream(t, upstreamBody)
-}
-
-// User payload rules are the final semantic barrier: values they configure
-// must reach upstream exactly as configured.
-func TestClaudeIssue7389PayloadRulesRunAfterSchemaFallback(t *testing.T) {
-	for _, stream := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
-			var upstreamBody []byte
-			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-				upstreamBody, _ = io.ReadAll(req.Body)
-				body := claudeIssue7389SSEResponse("list_merge_requests")
-				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-			})
-			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
-			models := []config.PayloadModelRule{{Name: "claude-opus-5-5"}}
-			cfg := &config.Config{Payload: config.PayloadConfig{
-				Override:    []config.PayloadRule{{Models: models, Params: map[string]any{"tools.0.description": "configured"}}},
-				OverrideRaw: []config.PayloadRule{{Models: models, Params: map[string]any{"tools.0.input_schema": `{"type":"object","properties":{"configured[x]":{"type":"string"}}}`}}},
-			}}
-			executor := NewClaudeExecutor(cfg)
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-7389"}}
-			request := cliproxyexecutor.Request{Model: "claude-opus-5-5", Payload: []byte(claudeIssue7389ResponsesPayload)}
-			options := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Stream: stream}
-			if stream {
-				result, err := executor.ExecuteStream(ctx, auth, request, options)
-				if err != nil {
-					t.Fatalf("ExecuteStream() error = %v", err)
-				}
-				for chunk := range result.Chunks {
-					if chunk.Err != nil {
-						t.Fatalf("stream chunk error = %v", chunk.Err)
-					}
-				}
-			} else if _, err := executor.Execute(ctx, auth, request, options); err != nil {
-				t.Fatalf("Execute() error = %v", err)
-			}
-			if got := ojson.GetBytes(upstreamBody, "tools.0.input_schema").Raw; got != `{"type":"object","properties":{"configured[x]":{"type":"string"}}}` {
-				t.Fatalf("configured input_schema = %s, want the payload rule value", got)
-			}
-			if got := ojson.GetBytes(upstreamBody, "tools.0.description").String(); got != "configured" {
-				t.Fatalf("configured description = %q, want the payload rule value", got)
-			}
-		})
-	}
 }
 
 // claudeIssue7389Tool returns the upstream declaration whose description

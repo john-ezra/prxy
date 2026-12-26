@@ -1,6 +1,4 @@
 // Package main provides the entry point for the CLI Proxy API server.
-// This server acts as a proxy that provides OpenAI/Gemini/Claude compatible API interfaces
-// for CLI models, allowing CLI models to be used with tools and libraries designed for standard AI APIs.
 package main
 
 import (
@@ -117,22 +115,12 @@ func run() (exitStatus int) {
 	var noBrowser bool
 	var oauthCallbackPort int
 	var loginProxyURL string
-	var antigravityLogin bool
-	var kimiLogin bool
-	var kimiAILogin bool
-	var xaiLogin bool
-	var copilotLogin bool
-	var devinLogin bool
-	var metaLogin bool
-	var googleUltraLogin bool
 	var discoverGateways bool
 	var discoverTimeout int
 	var discoverJSON bool
 	var discoverServiceType string
 	var discoverInclude []string
 	var discoverExclude []string
-	var vertexImport string
-	var vertexImportPrefix string
 	var siwcBind string
 	var configPath string
 	var checkConfig bool
@@ -153,14 +141,6 @@ func run() (exitStatus int) {
 		noBrowser:                   &noBrowser,
 		oauthCallbackPort:           &oauthCallbackPort,
 		loginProxyURL:               &loginProxyURL,
-		antigravityLogin:            &antigravityLogin,
-		kimiLogin:                   &kimiLogin,
-		kimiAILogin:                 &kimiAILogin,
-		xaiLogin:                    &xaiLogin,
-		copilotLogin:                &copilotLogin,
-		devinLogin:                  &devinLogin,
-		metaLogin:                   &metaLogin,
-		googleUltraLogin:            &googleUltraLogin,
 		discoverGateways:            &discoverGateways,
 		discoverTimeout:             &discoverTimeout,
 		discoverJSON:                &discoverJSON,
@@ -169,8 +149,6 @@ func run() (exitStatus int) {
 		discoverExclude:             &discoverExclude,
 		configPath:                  &configPath,
 		checkConfig:                 &checkConfig,
-		vertexImport:                &vertexImport,
-		vertexImportPrefix:          &vertexImportPrefix,
 		siwcBind:                    &siwcBind,
 		password:                    &password,
 		homeJWT:                     &homeJWT,
@@ -657,7 +635,7 @@ func run() (exitStatus int) {
 		ProxyURL:     loginProxyURL,
 	}
 
-	commandMode := vertexImport != "" || siwcBind != "" || antigravityLogin || codexLogin || codexDeviceLogin || claudeLogin || kimiLogin || kimiAILogin || xaiLogin || copilotLogin || devinLogin || metaLogin || googleUltraLogin
+	commandMode := siwcBind != "" || codexLogin || codexDeviceLogin || claudeLogin
 	cloudConfigMissing := isCloudDeploy && !configFileExists
 	homeMode := configLoadedFromHome || (cfg != nil && cfg.Home.Enabled)
 	exampleAPIKeySafeMode := shouldEnableExampleAPIKeySafeMode(cfg, commandMode, tuiMode, standalone, cloudConfigMissing, homeMode)
@@ -709,15 +687,9 @@ func run() (exitStatus int) {
 
 	// Handle different command modes based on the provided flags.
 
-	if vertexImport != "" {
-		// Handle Vertex service account import
-		cmd.DoVertexImport(cfg, vertexImport, vertexImportPrefix)
-	} else if siwcBind != "" {
+	if siwcBind != "" {
 		// Handle Sign in with ChatGPT (SIWC) credential binding
 		cmd.DoSIWCBind(cfg, siwcBind, options)
-	} else if antigravityLogin {
-		// Handle Antigravity login
-		cmd.DoAntigravityLogin(cfg, options)
 	} else if codexLogin {
 		// Handle Codex login
 		cmd.DoCodexLogin(cfg, options)
@@ -727,20 +699,6 @@ func run() (exitStatus int) {
 	} else if claudeLogin {
 		// Handle Claude login
 		cmd.DoClaudeLogin(cfg, options)
-	} else if kimiLogin {
-		cmd.DoKimiLogin(cfg, options)
-	} else if kimiAILogin {
-		cmd.DoKimiAILogin(cfg, options)
-	} else if xaiLogin {
-		cmd.DoXAILogin(cfg, options)
-	} else if copilotLogin {
-		cmd.DoCopilotLogin(cfg, options)
-	} else if devinLogin {
-		cmd.DoDevinLogin(cfg, options)
-	} else if metaLogin {
-		cmd.DoMetaLogin(cfg, options)
-	} else if googleUltraLogin {
-		cmd.DoGoogleUltraLogin(cfg, options)
 	} else {
 		// In cloud deploy mode without config file, just wait for shutdown signals
 		if isCloudDeploy && !configFileExists {
@@ -949,14 +907,6 @@ type serverFlagPointers struct {
 	noBrowser                   *bool
 	oauthCallbackPort           *int
 	loginProxyURL               *string
-	antigravityLogin            *bool
-	kimiLogin                   *bool
-	kimiAILogin                 *bool
-	xaiLogin                    *bool
-	copilotLogin                *bool
-	devinLogin                  *bool
-	metaLogin                   *bool
-	googleUltraLogin            *bool
 	discoverGateways            *bool
 	discoverTimeout             *int
 	discoverJSON                *bool
@@ -965,8 +915,6 @@ type serverFlagPointers struct {
 	discoverExclude             *[]string
 	configPath                  *string
 	checkConfig                 *bool
-	vertexImport                *string
-	vertexImportPrefix          *string
 	siwcBind                    *string
 	password                    *string
 	homeJWT                     *string
@@ -985,14 +933,6 @@ func newDiscardServerFlagPointers() *serverFlagPointers {
 		noBrowser:                   new(bool),
 		oauthCallbackPort:           new(int),
 		loginProxyURL:               new(string),
-		antigravityLogin:            new(bool),
-		kimiLogin:                   new(bool),
-		kimiAILogin:                 new(bool),
-		xaiLogin:                    new(bool),
-		copilotLogin:                new(bool),
-		devinLogin:                  new(bool),
-		metaLogin:                   new(bool),
-		googleUltraLogin:            new(bool),
 		discoverGateways:            new(bool),
 		discoverTimeout:             new(int),
 		discoverJSON:                new(bool),
@@ -1001,8 +941,6 @@ func newDiscardServerFlagPointers() *serverFlagPointers {
 		discoverExclude:             new([]string),
 		configPath:                  new(string),
 		checkConfig:                 new(bool),
-		vertexImport:                new(string),
-		vertexImportPrefix:          new(string),
 		siwcBind:                    new(string),
 		password:                    new(string),
 		homeJWT:                     new(string),
@@ -1021,14 +959,6 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.BoolVar(opts.noBrowser, "no-browser", false, "Don't open browser automatically for OAuth")
 	fs.IntVar(opts.oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port)")
 	fs.StringVar(opts.loginProxyURL, "login-proxy", "", "Proxy URL used for the OAuth login flow and saved as the new credential's proxy_url (http, https, socks5, socks5h)")
-	fs.BoolVar(opts.antigravityLogin, "antigravity-login", false, "Login to Antigravity using OAuth")
-	fs.BoolVar(opts.kimiLogin, "kimi-login", false, "Login to Kimi (.com) using OAuth")
-	fs.BoolVar(opts.kimiAILogin, "kimi-ai-login", false, "Login to Kimi.ai using OAuth")
-	fs.BoolVar(opts.xaiLogin, "xai-login", false, "Login to xAI using OAuth")
-	fs.BoolVar(opts.copilotLogin, "copilot-login", false, "Login to Copilot using device OAuth")
-	fs.BoolVar(opts.devinLogin, "devin-login", false, "Login to Devin using OAuth")
-	fs.BoolVar(opts.metaLogin, "meta-login", false, "Login to Meta using OAuth")
-	fs.BoolVar(opts.googleUltraLogin, "google-ultra-login", false, "Login to Google AI Ultra using OAuth")
 	fs.BoolVar(opts.discoverGateways, "discover", false, "Discover local AI gateways and CPA instances on the LAN")
 	fs.IntVar(opts.discoverTimeout, "discover-timeout", 3, "Timeout in seconds for LAN discovery (default 3s)")
 	fs.BoolVar(opts.discoverJSON, "discover-json", false, "Output discovered gateways in JSON format")
@@ -1037,8 +967,6 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.Func("discover-exclude", "Comma-separated interface names to skip during LAN discovery", appendCSV(opts.discoverExclude))
 	fs.StringVar(opts.configPath, "config", DefaultConfigPath, "Configure File Path")
 	fs.BoolVar(opts.checkConfig, "check-config", false, "Validate the configuration file in read-only mode, emit a JSON report, and exit")
-	fs.StringVar(opts.vertexImport, "vertex-import", "", "Import Vertex service account key JSON file")
-	fs.StringVar(opts.vertexImportPrefix, "vertex-import-prefix", "", "Prefix for Vertex model namespacing (use with -vertex-import)")
 	fs.StringVar(opts.siwcBind, "siwc-bind", "", "Bind Sign in with ChatGPT (SIWC) credentials to a Codex credential file")
 	fs.StringVar(opts.password, "password", "", "")
 	fs.StringVar(opts.homeJWT, "home-jwt", "", "Home control plane JWT for mTLS certificate bootstrap and connection")
@@ -1046,7 +974,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.BoolVar(opts.tuiMode, "tui", false, "Start with terminal management UI")
 	fs.BoolVar(opts.standalone, "standalone", false, "In TUI mode, start an embedded local server")
 	fs.StringVar(opts.managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
-	fs.BoolVar(opts.localModel, "local-model", false, "Use embedded model catalogs unless models.catalog, models.codex-catalog, or models.devin-catalog explicitly overrides the source")
+	fs.BoolVar(opts.localModel, "local-model", false, "Use embedded model catalogs unless models.catalog or models.codex-catalog explicitly overrides the source")
 }
 
 func argvEnablesBoolFlag(args []string, name string) bool {

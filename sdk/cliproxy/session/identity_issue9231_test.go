@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/json"
-	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
@@ -42,27 +41,6 @@ func buildSyntheticMultimodalResponsesPayload(imageCount, imageBytes int, textFi
 	return []byte(b.String())
 }
 
-func buildSyntheticMultimodalGeminiPayload(imageCount, imageBytes int, textFirst bool) []byte {
-	var b strings.Builder
-	b.Grow(imageCount*(imageBytes+80) + 512)
-	b.WriteString(`{"cachedContent":"cachedContents/demo","contents":[`)
-	if textFirst {
-		b.WriteString(`{"role":"user","parts":[{"text":"short first prompt"}]},{"role":"model","parts":[{"text":"short reply"}]},`)
-	}
-	b.WriteString(`{"role":"user","parts":[`)
-	blob := strings.Repeat("B", imageBytes)
-	for i := 0; i < imageCount; i++ {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(`{"inlineData":{"mimeType":"image/jpeg","data":"`)
-		b.WriteString(blob)
-		b.WriteString(`"}}`)
-	}
-	b.WriteString(`]}]}`)
-	return []byte(b.String())
-}
-
 func expectedResponsesImagesFirstID(imageCount, imageBytes int, callerScope string) string {
 	urlValue := "data:image/jpeg;base64," + strings.Repeat("A", imageBytes)
 	parts := make([]canonicalPart, imageCount)
@@ -74,27 +52,6 @@ func expectedResponsesImagesFirstID(imageCount, imageBytes int, callerScope stri
 		Format:      sdktranslator.FormatOpenAIResponse.String(),
 		CallerScope: strings.TrimSpace(callerScope),
 		User:        parts,
-	}
-	encoded, errMarshal := json.Marshal(root)
-	if errMarshal != nil {
-		panic(errMarshal)
-	}
-	sum := sha256.Sum256(encoded)
-	return identityPrefix + hex.EncodeToString(sum[:])
-}
-
-func expectedGeminiImagesFirstID(imageCount, imageBytes int, callerScope string) string {
-	dataValue := strings.Repeat("B", imageBytes)
-	parts := make([]canonicalPart, imageCount)
-	for i := range parts {
-		parts[i] = canonicalPart{Kind: "inline_data", MIME: "image/jpeg", Value: dataValue}
-	}
-	root := referenceCanonicalRoot{
-		Version:     identityVersion,
-		Format:      sdktranslator.FormatGemini.String(),
-		CallerScope: strings.TrimSpace(callerScope),
-		User:        parts,
-		Resource:    "cachedContents/demo",
 	}
 	encoded, errMarshal := json.Marshal(root)
 	if errMarshal != nil {
@@ -122,207 +79,6 @@ func measureMinTotalAllocBytes(fn func()) uint64 {
 	return minAlloc
 }
 
-func TestDeriveIDAndEnrichAvoidRequestSizedAllocations_Issue9231(t *testing.T) {
-	const (
-		imageCount     = 16
-		imageBytes     = 1 << 20 // 1 MiB per image -> 16 MiB total encoded image data
-		maxAllowedHeap = 1 << 20 // Must stay far below the 16 MiB payload size
-	)
-
-	t.Run("images in first user message via Enrich", func(t *testing.T) {
-		payload := buildSyntheticMultimodalResponsesPayload(imageCount, imageBytes, false)
-		wantID := expectedResponsesImagesFirstID(imageCount, imageBytes, "caller-a")
-
-		var gotID string
-		allocBytes := measureMinTotalAllocBytes(func() {
-			req := cliproxyexecutor.Request{
-				Model:   "gpt-5.4",
-				Payload: payload,
-			}
-			opts := cliproxyexecutor.Options{
-				SourceFormat: sdktranslator.FormatOpenAIResponse,
-				Metadata: map[string]any{
-					cliproxyexecutor.CallerScopeMetadataKey: "caller-a",
-				},
-			}
-			_, enrichedOpts := Enrich(req, opts)
-			gotID = DerivedID(enrichedOpts.Metadata)
-		})
-		t.Logf("images-first Enrich/DeriveID alloc=%d bytes for payload=%d bytes", allocBytes, len(payload))
-
-		if gotID != wantID {
-			t.Fatalf("derived ID mismatch: got %q, want %q", gotID, wantID)
-		}
-		if allocBytes > maxAllowedHeap {
-			t.Fatalf("Enrich/DeriveID allocated %d bytes for %d-byte payload (images first); want <= %d bytes", allocBytes, len(payload), maxAllowedHeap)
-		}
-	})
-
-	t.Run("text first and large images in later message via Enrich", func(t *testing.T) {
-		payload := buildSyntheticMultimodalResponsesPayload(imageCount, imageBytes, true)
-		shortOnly := []byte(`{"model":"gpt-5.4","input":[{"role":"user","content":[{"type":"input_text","text":"short first prompt"}]}]}`)
-		wantID := DeriveID(sdktranslator.FormatOpenAIResponse, shortOnly, "caller-a")
-		if wantID == "" {
-			t.Fatal("expected non-empty derived ID for short baseline payload")
-		}
-
-		var gotID string
-		allocBytes := measureMinTotalAllocBytes(func() {
-			req := cliproxyexecutor.Request{
-				Model:   "gpt-5.4",
-				Payload: payload,
-			}
-			opts := cliproxyexecutor.Options{
-				SourceFormat: sdktranslator.FormatOpenAIResponse,
-				Metadata: map[string]any{
-					cliproxyexecutor.CallerScopeMetadataKey: "caller-a",
-				},
-			}
-			_, enrichedOpts := Enrich(req, opts)
-			gotID = DerivedID(enrichedOpts.Metadata)
-		})
-		t.Logf("images-later Enrich/DeriveID alloc=%d bytes for payload=%d bytes", allocBytes, len(payload))
-
-		if gotID != wantID {
-			t.Fatalf("derived ID mismatch: got %q, want %q", gotID, wantID)
-		}
-		if allocBytes > maxAllowedHeap {
-			t.Fatalf("Enrich/DeriveID allocated %d bytes for %d-byte payload (images later); want <= %d bytes", allocBytes, len(payload), maxAllowedHeap)
-		}
-	})
-
-	t.Run("gemini inlineData images in first user turn via DeriveID", func(t *testing.T) {
-		payload := buildSyntheticMultimodalGeminiPayload(imageCount, imageBytes, false)
-		wantID := expectedGeminiImagesFirstID(imageCount, imageBytes, "caller-a")
-
-		var gotID string
-		allocBytes := measureMinTotalAllocBytes(func() {
-			gotID = DeriveID(sdktranslator.FormatGemini, payload, "caller-a")
-		})
-		t.Logf("gemini images-first DeriveID alloc=%d bytes for payload=%d bytes", allocBytes, len(payload))
-
-		if gotID != wantID {
-			t.Fatalf("derived ID mismatch: got %q, want %q", gotID, wantID)
-		}
-		if allocBytes > maxAllowedHeap {
-			t.Fatalf("DeriveID allocated %d bytes for %d-byte Gemini payload; want <= %d bytes", allocBytes, len(payload), maxAllowedHeap)
-		}
-	})
-
-	t.Run("escaped slash media images in first user message via Enrich", func(t *testing.T) {
-		var b strings.Builder
-		b.Grow(imageCount*(imageBytes+64) + 256)
-		b.WriteString(`{"model":"gpt-5.4","input":[{"role":"user","content":[`)
-		blob := strings.Repeat("A", imageBytes)
-		for i := 0; i < imageCount; i++ {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(`{"type":"input_image","image_url":"data:image\/jpeg;base64,`)
-			b.WriteString(blob)
-			b.WriteString(`"}`)
-		}
-		b.WriteString(`]}]}`)
-		payload := []byte(b.String())
-		wantID := expectedResponsesImagesFirstID(imageCount, imageBytes, "caller-a")
-
-		var gotID string
-		allocBytes := measureMinTotalAllocBytes(func() {
-			req := cliproxyexecutor.Request{
-				Model:   "gpt-5.4",
-				Payload: payload,
-			}
-			opts := cliproxyexecutor.Options{
-				SourceFormat: sdktranslator.FormatOpenAIResponse,
-				Metadata: map[string]any{
-					cliproxyexecutor.CallerScopeMetadataKey: "caller-a",
-				},
-			}
-			_, enrichedOpts := Enrich(req, opts)
-			gotID = DerivedID(enrichedOpts.Metadata)
-		})
-		t.Logf("escaped-slash images-first Enrich/DeriveID alloc=%d bytes for payload=%d bytes", allocBytes, len(payload))
-
-		if gotID != wantID {
-			t.Fatalf("derived ID mismatch: got %q, want %q", gotID, wantID)
-		}
-		if allocBytes > maxAllowedHeap {
-			t.Fatalf("Enrich/DeriveID allocated %d bytes for %d-byte escaped-image payload; want <= %d bytes", allocBytes, len(payload), maxAllowedHeap)
-		}
-	})
-
-	t.Run("deeply nested content avoids quadratic rescan", func(t *testing.T) {
-		const (
-			depth      = 256
-			payloadLen = 4 << 20 // 4 MiB leaf payload
-		)
-		buildNested := func(levels int) []byte {
-			var b strings.Builder
-			b.Grow(payloadLen + levels*16 + 128)
-			b.WriteString(`{"input":[{"role":"user","content":`)
-			for i := 0; i < levels; i++ {
-				b.WriteString(`{"content":`)
-			}
-			b.WriteString(`{"type":"input_image","image_url":"data:image/jpeg;base64,`)
-			b.WriteString(strings.Repeat("C", payloadLen))
-			b.WriteString(`"}`)
-			for i := 0; i < levels; i++ {
-				b.WriteByte('}')
-			}
-			b.WriteString(`}]}`)
-			return []byte(b.String())
-		}
-
-		shallow := buildNested(1)
-		deep := buildNested(depth)
-		wantID, shallowScanned := deriveIDWithMetrics(sdktranslator.FormatOpenAIResponse, shallow, "caller-a")
-
-		var (
-			gotDeep     string
-			deepScanned int64
-		)
-		allocBytes := measureMinTotalAllocBytes(func() {
-			gotDeep, deepScanned = deriveIDWithMetrics(sdktranslator.FormatOpenAIResponse, deep, "caller-a")
-		})
-
-		t.Logf("nested 4MiB payload: depth=1 scanned=%d bytes, depth=%d scanned=%d bytes, alloc=%d bytes", shallowScanned, depth, deepScanned, allocBytes)
-		if gotDeep != wantID {
-			t.Fatalf("nested derived ID mismatch: got %q, want %q", gotDeep, wantID)
-		}
-		// Memoized container boundaries must keep scanning strictly linear O(N), not O(depth * N).
-		maxScanned := int64(len(deep)) * 2
-		if deepScanned > maxScanned {
-			t.Fatalf("deeply nested DeriveID rescanned subtree: scanned=%d bytes for %d-byte payload (limit %d)", deepScanned, len(deep), maxScanned)
-		}
-		if allocBytes > maxAllowedHeap {
-			t.Fatalf("deeply nested DeriveID allocated %d bytes for %d-byte payload; want <= %d bytes", allocBytes, len(deep), maxAllowedHeap)
-		}
-
-		var arrBuilder strings.Builder
-		arrBuilder.Grow(payloadLen + depth*2 + 128)
-		arrBuilder.WriteString(`{"input":[{"role":"user","content":`)
-		for i := 0; i < depth; i++ {
-			arrBuilder.WriteByte('[')
-		}
-		arrBuilder.WriteString(`{"type":"input_image","image_url":"data:image/jpeg;base64,`)
-		arrBuilder.WriteString(strings.Repeat("C", payloadLen))
-		arrBuilder.WriteString(`"}`)
-		for i := 0; i < depth; i++ {
-			arrBuilder.WriteByte(']')
-		}
-		arrBuilder.WriteString(`}]}`)
-		deepArr := []byte(arrBuilder.String())
-		gotDeepArr, deepArrScanned := deriveIDWithMetrics(sdktranslator.FormatOpenAIResponse, deepArr, "caller-a")
-		t.Logf("nested array 4MiB payload: depth=%d scanned=%d bytes", depth, deepArrScanned)
-		if gotDeepArr != wantID {
-			t.Fatalf("nested array derived ID mismatch: got %q, want %q", gotDeepArr, wantID)
-		}
-		if deepArrScanned > int64(len(deepArr))*2 {
-			t.Fatalf("deeply nested array DeriveID rescanned subtree: scanned=%d bytes for %d-byte payload", deepArrScanned, len(deepArr))
-		}
-	})
-}
-
 // legacyDeriveID reproduces the previous full-unmarshal + json.Marshal reference
 // implementation to verify byte-identical derived IDs across all formats and edge cases.
 func legacyDeriveID(format sdktranslator.Format, payload []byte, callerScope string) string {
@@ -338,18 +94,7 @@ func legacyDeriveID(format sdktranslator.Format, payload []byte, callerScope str
 		Format:      format.String(),
 		CallerScope: strings.TrimSpace(callerScope),
 	}
-	if sourceFormatEqual(format, sdktranslator.FormatGemini) || sourceFormatEqual(format, sdktranslator.FormatAntigravity) {
-		reqBody := body
-		if req, ok := body["request"].(map[string]any); ok {
-			reqBody = req
-		}
-		root.Resource = legacyStringField(reqBody, "cachedContent", "cached_content")
-	}
 	switch {
-	case sourceFormatEqual(format, sdktranslator.FormatGemini), sourceFormatEqual(format, sdktranslator.FormatAntigravity):
-		root.Instructions, root.User = legacyGeminiRoot(body)
-	case sourceFormatEqual(format, sdktranslator.FormatInteractions):
-		root.Instructions, root.User = legacyInteractionsRoot(body)
 	case sourceFormatEqual(format, sdktranslator.FormatOpenAIResponse), sourceFormatEqual(format, sdktranslator.FormatCodex):
 		root.Instructions, root.User = legacyResponsesRoot(body)
 	case sourceFormatEqual(format, sdktranslator.FormatClaude):
@@ -420,74 +165,6 @@ func legacyResponsesRoot(body map[string]any) ([]string, []canonicalPart) {
 			if len(parts) > 0 {
 				return instructions, parts
 			}
-		}
-	}
-	return instructions, nil
-}
-
-func legacyGeminiRoot(body map[string]any) ([]string, []canonicalPart) {
-	if req, ok := body["request"].(map[string]any); ok {
-		body = req
-	}
-	instructions := make([]string, 0)
-	if value, ok := legacyFirstField(body, "systemInstruction", "system_instruction"); ok {
-		instructions = legacyAppendInstruction(instructions, legacyContentValue(value))
-	}
-	contents, _ := body["contents"].([]any)
-	for _, rawContent := range contents {
-		content, okContent := rawContent.(map[string]any)
-		if !okContent || !legacyIsGeminiUserRole(content) {
-			continue
-		}
-		parts := legacyCanonicalParts(legacyContentValue(content))
-		if len(parts) > 0 {
-			return instructions, parts
-		}
-	}
-	return instructions, nil
-}
-
-func legacyIsGeminiUserRole(content map[string]any) bool {
-	rawRole, exists := content["role"]
-	if !exists || rawRole == nil {
-		return true
-	}
-	role, ok := rawRole.(string)
-	if !ok {
-		return false
-	}
-	trimmed := strings.ToLower(strings.TrimSpace(role))
-	return trimmed == "" || trimmed == "user"
-}
-
-func legacyInteractionsRoot(body map[string]any) ([]string, []canonicalPart) {
-	instructions := make([]string, 0)
-	if value, ok := legacyFirstField(body, "system_instruction", "systemInstruction"); ok {
-		instructions = legacyAppendInstruction(instructions, legacyContentValue(value))
-	}
-	input, ok := body["input"]
-	if !ok {
-		return instructions, nil
-	}
-	if inputString, okString := input.(string); okString {
-		return instructions, legacyCanonicalParts(inputString)
-	}
-	for _, entry := range legacyFlattenInteractionEntries(input) {
-		if text, okString := entry.(string); okString {
-			return instructions, legacyCanonicalParts(text)
-		}
-		step, okStep := entry.(map[string]any)
-		if !okStep {
-			continue
-		}
-		role := normalizedString(step["role"])
-		stepType := normalizedString(step["type"])
-		if role == "system" || role == "developer" || stepType == "system_instruction" || stepType == "developer_instruction" {
-			instructions = legacyAppendInstruction(instructions, legacyContentValue(step))
-			continue
-		}
-		if role == "user" || stepType == "user_input" || ((stepType == "message" || stepType == "") && role == "") {
-			return instructions, legacyCanonicalParts(legacyContentValue(step))
 		}
 	}
 	return instructions, nil
@@ -735,36 +412,6 @@ func TestDeriveIDMatchesLegacyMarshalHashAcrossFormatsAndEdgeCases_Issue9231(t *
 			format:      sdktranslator.FormatClaude,
 			callerScope: "caller-media-shadow",
 			payload:     []byte(`{"messages":[{"role":"user","content":[{"image_url":{"url":123,"data":"should-not-use"}},{"text":"fallback-ok"}]}]}`),
-		},
-		{
-			name:        "gemini nested request cachedContent and fileData aliases",
-			format:      sdktranslator.FormatAntigravity,
-			callerScope: "caller-gem",
-			payload:     []byte(`{"request":{"cachedContent":null,"cached_content":"cachedContents/xyz","systemInstruction":{"parts":[{"text":"sys"}]},"contents":[{"role":"model","parts":[{"text":"ignore"}]},{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/a.png"}},{"file_data":{"mime_type":"image/jpeg","file_uri":"gs://bucket/b.jpg"}}]}]}}`),
-		},
-		{
-			name:        "gemini duplicate request null falls back to outer body",
-			format:      sdktranslator.FormatGemini,
-			callerScope: "caller-gem-dup",
-			payload:     []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"inner"}]}]},"request":null,"contents":[{"role":"user","parts":[{"text":"outer"}]}]}`),
-		},
-		{
-			name:        "interactions nested steps inherited role into fallback json",
-			format:      sdktranslator.FormatInteractions,
-			callerScope: "caller-inter-1",
-			payload:     []byte(`{"system_instruction":{"text":"inst"},"input":[{"role":"system","steps":[{"text":"sub-inst"}]},{"role":"user","steps":[{"role":"   ","foo":"bar","cache_control":"drop"}]}]}`),
-		},
-		{
-			name:        "interactions empty string entry stops immediately",
-			format:      sdktranslator.FormatInteractions,
-			callerScope: "caller-inter-2",
-			payload:     []byte(`{"input":["",{"role":"user","content":"later"}]}`),
-		},
-		{
-			name:        "interactions empty user step stops immediately",
-			format:      sdktranslator.FormatInteractions,
-			callerScope: "caller-inter-3",
-			payload:     []byte(`{"input":[{"role":"user","content":null},{"role":"user","content":"later"}]}`),
 		},
 		{
 			name:        "escaped json object keys",

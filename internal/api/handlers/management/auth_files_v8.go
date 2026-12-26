@@ -11,7 +11,6 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kimi"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
@@ -20,7 +19,6 @@ import (
 const (
 	oauthSessionProxyURLContextKey = "management.oauth.proxy_url"
 	oauthSessionProviderContextKey = "management.oauth.provider"
-	oauthSessionDomainContextKey   = "management.oauth.domain"
 	oauthSessionIsWebUIContextKey  = "management.oauth.is_webui"
 	oauthSessionMetadataContextKey = "management.oauth.metadata"
 	oauthSessionTargetContextKey   = "management.oauth.target"
@@ -60,18 +58,6 @@ func oauthSessionProviderFromContext(c *gin.Context) string {
 	}
 	provider, _ := val.(string)
 	return strings.TrimSpace(provider)
-}
-
-func oauthSessionDomainFromContext(c *gin.Context) string {
-	if c == nil {
-		return ""
-	}
-	val, ok := c.Get(oauthSessionDomainContextKey)
-	if !ok {
-		return ""
-	}
-	domain, _ := val.(string)
-	return strings.TrimSpace(domain)
 }
 
 func oauthSessionExtraMetadataFromContext(c *gin.Context) map[string]any {
@@ -234,26 +220,6 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 				c.Set(oauthSessionProxyURLContextKey, validatedProxy)
 			}
 
-			if rawDomain, exists := bodyMap["domain"]; exists && rawDomain != nil {
-				domainStr, ok := rawDomain.(string)
-				if !ok {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "invalid domain"})
-					return
-				}
-				if trimmed := strings.TrimSpace(domainStr); trimmed != "" {
-					c.Set(oauthSessionDomainContextKey, trimmed)
-				}
-			} else if rawChan, exists := bodyMap["channel"]; exists && rawChan != nil {
-				chanStr, ok := rawChan.(string)
-				if !ok {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "invalid channel"})
-					return
-				}
-				if trimmed := strings.TrimSpace(chanStr); trimmed != "" {
-					c.Set(oauthSessionDomainContextKey, trimmed)
-				}
-			}
-
 			if rawWebUI, exists := bodyMap["is_webui"]; exists && rawWebUI != nil {
 				switch v := rawWebUI.(type) {
 				case bool:
@@ -319,16 +285,6 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 		}
 	}
 
-	reqDomain := firstNonEmpty(strings.TrimSpace(c.Query("domain")), strings.TrimSpace(c.Query("channel")), oauthSessionDomainFromContext(c))
-	if provider != "" {
-		normalizedProvider, okProvider := normalizeOAuthProviderWithDomain(provider, reqDomain)
-		if !okProvider {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid domain"})
-			return
-		}
-		provider = normalizedProvider
-	}
-
 	if targetName != "" || targetAuthIndex != "" {
 		targetAuth, okTarget := h.lookupAuthFile(targetName, targetAuthIndex)
 		if !okTarget || targetAuth == nil {
@@ -366,14 +322,6 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 		}
 		if provider == "" {
 			provider = h.resolveTargetOAuthProvider(effectiveTargetAuth)
-			if reqDomain != "" {
-				normalizedProvider, okProvider := normalizeOAuthProviderWithDomain(provider, reqDomain)
-				if !okProvider {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "provider does not match target credential"})
-					return
-				}
-				provider = normalizedProvider
-			}
 		}
 		if provider != "" && !h.oauthTargetAuthMatches(effectiveTargetAuth, provider) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "provider does not match target credential"})
@@ -407,51 +355,11 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 		h.RequestAnthropicToken(c)
 	case "codex":
 		h.RequestCodexToken(c)
-	case "antigravity":
-		h.requestAntigravityToken(c, true)
-	case "kimi":
-		h.RequestKimiToken(c)
-	case "kimi-ai":
-		h.RequestKimiAIToken(c)
-	case "xai":
-		h.RequestXAIToken(c)
-	case "devin":
-		h.RequestDevinToken(c)
-	case "copilot":
-		h.requestCopilotToken(c)
-	case "meta":
-		h.RequestMetaToken(c)
-	case "google-ultra":
-		h.RequestGoogleUltraToken(c)
 	default:
 		if !h.ServePluginAuthURL(c) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "provider_not_found"})
 		}
 	}
-}
-
-func normalizeOAuthProviderWithDomain(provider, reqDomain string) (string, bool) {
-	provider = strings.TrimSpace(provider)
-	reqDomain = strings.TrimSpace(reqDomain)
-	if reqDomain == "" {
-		return provider, true
-	}
-	if strings.EqualFold(provider, "kimi") {
-		if kimi.IsKimiAIDomain(reqDomain) {
-			return "kimi-ai", true
-		}
-		if kimi.IsKimiComDomain(reqDomain) {
-			return "kimi", true
-		}
-		return "", false
-	}
-	if strings.EqualFold(provider, "kimi-ai") {
-		if kimi.IsKimiAIDomain(reqDomain) {
-			return "kimi-ai", true
-		}
-		return "", false
-	}
-	return provider, true
 }
 
 func (h *Handler) resolveTargetOAuthProvider(targetAuth *coreauth.Auth) string {
@@ -480,15 +388,7 @@ func (h *Handler) resolveTargetOAuthProvider(targetAuth *coreauth.Auth) string {
 		}
 	}
 	rawProvider := strings.TrimSpace(targetAuth.Provider)
-	switch strings.ToLower(rawProvider) {
-	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
-		if kimi.IsKimiAIAuth(targetAuth) {
-			return "kimi-ai"
-		}
-		return "kimi"
-	default:
-		return rawProvider
-	}
+	return rawProvider
 }
 
 func (h *Handler) oauthTargetAuthMatches(targetAuth *coreauth.Auth, requestedProvider string) bool {
@@ -529,18 +429,6 @@ func (h *Handler) oauthTargetProviderMatches(targetProvider, requestedProvider s
 	host := h.pluginHost
 	h.mu.Unlock()
 	return host != nil && host.SameAuthProvider(targetProvider, requestedProvider)
-}
-
-// ImportOAuthV8 dispatches credential import using the provider query parameter.
-func (h *Handler) ImportOAuthV8(c *gin.Context) {
-	switch strings.ToLower(strings.TrimSpace(c.Query("provider"))) {
-	case "":
-		c.JSON(http.StatusBadRequest, gin.H{"error": "provider is required"})
-	case "vertex":
-		h.ImportVertexCredential(c)
-	default:
-		c.JSON(http.StatusNotFound, gin.H{"error": "provider_not_found"})
-	}
 }
 
 // VerifyAuthFileV8 runs an operator-triggered, account-pinned inference verification

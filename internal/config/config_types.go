@@ -118,11 +118,6 @@ type ClaudeConfig struct {
 	// ModelLevelCooling scopes Claude quota cooldowns to the requested model
 	// rather than cooling down the entire credential across all sibling models.
 	ModelLevelCooling bool `yaml:"model-level-cooling" json:"model-level-cooling"`
-	// ToolSearch enables Codex client tool_search on Claude Responses routes:
-	// Anthropic native tool search where the credential supports it, a pre-tool_search
-	// translation elsewhere, and per-credential search advertising in the Codex
-	// catalog. Default false keeps the translation that predates tool_search support.
-	ToolSearch bool `yaml:"tool-search" json:"tool-search"`
 	// ServerSideFallback opts cloaked Claude requests into Anthropic server-side
 	// refusal fallback injection (claude-opus-5-5/5-6 -> claude-opus-4-8 and
 	// claude-fable-5-1 -> claude-opus-5) when the request body does not already
@@ -242,12 +237,6 @@ type CodexHeaderDefaults struct {
 	BetaFeatures string `yaml:"beta-features" json:"beta-features"`
 }
 
-// XAIConfig configures provider-wide xAI request behavior.
-type XAIConfig struct {
-	// InjectXSearch injects xAI's native x_search tool when the request does not declare it.
-	InjectXSearch bool `yaml:"inject-x-search" json:"inject-x-search"`
-}
-
 // SensitivePatternRule defines a Go RE2 regular expression replacement rule.
 type SensitivePatternRule struct {
 	// Pattern is the Go RE2 regular expression to match.
@@ -257,40 +246,11 @@ type SensitivePatternRule struct {
 	Replacement string `yaml:"replacement" json:"replacement"`
 }
 
-// GoogleUltraConfig configures provider-wide Google AI Ultra OAuth credentials and client attribution.
-// Google AI Ultra login and inference remain disabled until client-id, client-secret, and client-version are all set.
-type GoogleUltraConfig struct {
-	// ClientID is the Google OAuth client ID configured by the user for Google AI Ultra sign-in.
-	ClientID string `yaml:"client-id,omitempty" json:"client-id,omitempty"`
-
-	// ClientSecret is the Google OAuth client secret configured by the user for Google AI Ultra sign-in.
-	ClientSecret string `yaml:"client-secret,omitempty" json:"client-secret,omitempty"`
-
-	// ClientVersion is the client attribution version sent in x-goog-api-client and User-Agent headers.
-	ClientVersion string `yaml:"client-version,omitempty" json:"client-version,omitempty"`
-}
-
-// DevinConfig configures provider-wide Devin request behavior.
-type DevinConfig struct {
-	// ModelLevelCooling scopes Devin daily/weekly usage quota cooldowns to the requested model
-	// rather than cooling down the entire credential across all sibling models.
-	ModelLevelCooling bool `yaml:"model-level-cooling,omitempty" json:"model-level-cooling,omitempty"`
-
-	// SensitiveWords is a list of words to obfuscate with zero-width characters in system prompts and messages.
-	SensitiveWords []string `yaml:"sensitive-words,omitempty" json:"sensitive-words,omitempty"`
-
-	// SensitiveWordsReplace maps sensitive words or phrases to literal replacements in system prompts.
-	SensitiveWordsReplace map[string]string `yaml:"sensitive-words-replace,omitempty" json:"sensitive-words-replace,omitempty"`
-
-	// SensitivePatternsReplace defines ordered Go RE2 regex replacement rules for system prompts.
-	SensitivePatternsReplace []SensitivePatternRule `yaml:"sensitive-patterns-replace,omitempty" json:"sensitive-patterns-replace,omitempty"`
-}
-
 // ProxyConnectionPoolConfig configures upstream connection reuse for one api-key
 // credential (group level or per key).
 //
 // Pools are per credential: two API keys never share a connection, and OAuth
-// credentials are not poolable at all (Antigravity keeps its own switch). The
+// credentials are not poolable at all. The
 // transport cache is bounded, so a deployment with very many keys degrades to the
 // historical one-transport-per-request behavior instead of growing without limit.
 type ProxyConnectionPoolConfig struct {
@@ -310,97 +270,6 @@ type ProxyConnectionPoolConfig struct {
 	// MaxIdleConnsPerHost caps idle connections kept per upstream host.
 	// Defaults to 2, matching net/http's DefaultMaxIdleConnsPerHost. Zero or a
 	// negative value disables keep-alives as well.
-	MaxIdleConnsPerHost *int `yaml:"max-idle-conns-per-host,omitempty" json:"max-idle-conns-per-host,omitempty"`
-}
-
-const (
-	// AntigravityAICodeEndpointModeV1Internal routes Antigravity inference to legacy daily-cloudcode-pa (v1internal).
-	AntigravityAICodeEndpointModeV1Internal = "v1internal"
-	// AntigravityAICodeEndpointModeAuto routes Antigravity inference to aicode.googleapis.com (v1alpha)
-	// only when an upstream migration or endpoint flag selects it and the credential can obtain auth/aicode scope.
-	AntigravityAICodeEndpointModeAuto = "auto"
-	// AntigravityAICodeEndpointModeV1Alpha routes Antigravity inference to aicode.googleapis.com (v1alpha),
-	// subject to upstream credential eligibility. Discovery prefers v1alpha and does not fall back on denials.
-	AntigravityAICodeEndpointModeV1Alpha = "v1alpha"
-)
-
-// AntigravityConfig configures provider-wide Antigravity request behavior.
-type AntigravityConfig struct {
-	RefreshMode                 string `yaml:"refresh-mode,omitempty" json:"refresh-mode,omitempty"`
-	RefreshLead                 string `yaml:"refresh-lead,omitempty" json:"refresh-lead,omitempty"`
-	GzipRequestMinBytes         *int   `yaml:"gzip-request-min-bytes,omitempty" json:"gzip-request-min-bytes,omitempty"`
-	PreserveStreamUsageMetadata bool   `yaml:"preserve-stream-usage-metadata,omitempty" json:"preserve-stream-usage-metadata,omitempty"`
-	UserAgentPlatform           string `yaml:"user-agent-platform,omitempty" json:"user-agent-platform,omitempty"`
-	StrictHubEnvelope           bool   `yaml:"strict-hub-envelope,omitempty" json:"strict-hub-envelope,omitempty"`
-
-	// SensitiveWords is a list of words to obfuscate with invisible combining grapheme joiners in system instructions.
-	SensitiveWords []string `yaml:"sensitive-words,omitempty" json:"sensitive-words,omitempty"`
-
-	// SensitiveWordsReplace maps sensitive words or phrases to literal replacements in system instructions.
-	SensitiveWordsReplace map[string]string `yaml:"sensitive-words-replace,omitempty" json:"sensitive-words-replace,omitempty"`
-
-	// SensitivePatternsReplace defines ordered Go RE2 regex replacement rules for system instructions.
-	SensitivePatternsReplace []SensitivePatternRule `yaml:"sensitive-patterns-replace,omitempty" json:"sensitive-patterns-replace,omitempty"`
-
-	// ConnectionPool configures upstream HTTP connection pooling behavior for Antigravity.
-	ConnectionPool AntigravityConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
-
-	// TOSPauseWindow controls the pool-wide protective pause armed after the first
-	// 403 TOS_VIOLATION. Defaults to "0" (disabled), so only the violating
-	// credential is deactivated unless a positive Go duration string (e.g. "6h")
-	// is explicitly configured. Set to "0", "off", "false", "none", or
-	// "disabled" to explicitly disable the pause.
-	TOSPauseWindow string `yaml:"tos-pause-window,omitempty" json:"tos-pause-window,omitempty"`
-
-	// AICodeEndpointMode selects the upstream Antigravity inference protocol.
-	// Supported values: "" / "v1internal" (default), "auto", "v1alpha".
-	// Overridden at runtime by the USE_AICODE=true|false environment variable.
-	AICodeEndpointMode string `yaml:"aicode-endpoint-mode,omitempty" json:"aicode-endpoint-mode,omitempty"`
-
-	// SkipRefreshOnTOSViolation disables periodic background OAuth /token refresh
-	// for Antigravity credentials suspended with 403 TOS_VIOLATION. Defaults to
-	// false to preserve existing self-healing refresh behavior.
-	SkipRefreshOnTOSViolation bool `yaml:"skip-refresh-on-tos-violation,omitempty" json:"skip-refresh-on-tos-violation,omitempty"`
-}
-
-// AntigravityConnectionPoolConfig controls upstream HTTP/1.1 connection pooling behavior for Antigravity.
-type AntigravityConnectionPoolConfig struct {
-	ReuseWithinTurn bool `yaml:"reuse-within-turn,omitempty" json:"reuse-within-turn,omitempty"`
-	ShareWithProbes bool `yaml:"share-with-probes,omitempty" json:"share-with-probes,omitempty"`
-
-	// Enabled controls whether upstream connection pooling is enabled.
-	// Defaults to false (short-lived connection mode). Set to true to enable connection pooling.
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-
-	// IdleConnTimeout specifies how long an idle connection stays in the pool before expiring.
-	// Defaults to "30s". Capped at 210s to prevent exceeding Google Frontend (GFE) 240s cutoff.
-	IdleConnTimeout string `yaml:"idle-conn-timeout,omitempty" json:"idle-conn-timeout,omitempty"`
-
-	// MaxIdleConnsPerHost specifies the maximum number of idle connections to retain per host per credential.
-	// Defaults to 2. Zero or negative values disable idle pooling (short-lived connection mode).
-	MaxIdleConnsPerHost *int `yaml:"max-idle-conns-per-host,omitempty" json:"max-idle-conns-per-host,omitempty"`
-}
-
-// MetaConfig configures provider-wide Meta (Muse Code) request behavior.
-type MetaConfig struct {
-	// ConnectionPool controls upstream HTTP/1.1 connection pooling across all Meta OAuth
-	// and meta-api-key credentials, matching the official Muse Code CLI transport.
-	ConnectionPool MetaConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
-}
-
-// MetaConnectionPoolConfig controls upstream HTTP/1.1 keep-alive connection pooling
-// for Meta credentials, matching official Muse Code CLI (ALPN=[http/1.1], HTTP/1.1).
-type MetaConnectionPoolConfig struct {
-	// Enabled controls whether upstream connection pooling is active for all Meta credentials.
-	// Defaults to false (short-lived HTTP/1.1 connections). Set to true to enable credential-scoped pooling.
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-
-	// IdleConnTimeout specifies how long an idle connection stays in the pool before expiring.
-	// Defaults to "60s" (10s safety margin below Meta edge's observed ~70s idle disconnect).
-	IdleConnTimeout string `yaml:"idle-conn-timeout,omitempty" json:"idle-conn-timeout,omitempty"`
-
-	// MaxIdleConnsPerHost specifies the maximum number of idle connections to retain per host per credential lane.
-	// Defaults to 2. Zero or negative values disable idle pooling (short-lived connection mode).
 	MaxIdleConnsPerHost *int `yaml:"max-idle-conns-per-host,omitempty" json:"max-idle-conns-per-host,omitempty"`
 }
 
@@ -597,8 +466,8 @@ type KVStoreConfig struct {
 	// When empty, it defaults to "<auth-dir>/kv.db".
 	Path string `yaml:"path,omitempty" json:"path,omitempty"`
 
-	// ThoughtSignatureTTL specifies how long cached thought signatures and
-	// Antigravity thought-signature ownership leases remain valid (Go duration
+	// ThoughtSignatureTTL specifies how long cached thought signatures
+	// remain valid (Go duration
 	// string with whole-second precision, minimum "1s", e.g. "24h", "168h", "720h";
 	// defaults to 168h / 7 days).
 	ThoughtSignatureTTL string `yaml:"thought-signature-ttl,omitempty" json:"thought-signature-ttl,omitempty"`
@@ -847,11 +716,6 @@ type QuotaExceeded struct {
 
 	// SwitchPreviewModel indicates whether to automatically switch to a preview model when a quota is exceeded.
 	SwitchPreviewModel bool `yaml:"switch-preview-model" json:"switch-preview-model"`
-
-	// AntigravityCredits enables credits-based last-resort fallback for Claude models.
-	// When all free-tier auths are exhausted (429/503), the conductor retries with
-	// an auth that has available Google One AI credits.
-	AntigravityCredits bool `yaml:"antigravity-credits" json:"antigravity-credits"`
 }
 
 // NormalizeRoutingStrategy normalizes a configured routing strategy alias into
@@ -891,8 +755,8 @@ type RoutingConfig struct {
 	SessionAffinityTTL string `yaml:"session-affinity-ttl,omitempty" json:"session-affinity-ttl,omitempty"`
 
 	// SessionAffinitySubagents controls whether subagents (child sessions with parent references)
-	// inherit and bind to the parent's upstream credential across all providers (Claude, Codex,
-	// Antigravity, Gemini), maximizing prompt and KV cache reuse.
+	// inherit and bind to the parent's upstream credential across all providers
+	// maximizing prompt and KV cache reuse.
 	// When false, subagents are distributed across the credential pool via the fallback selector.
 	// Default: true. Ignored when SessionAffinity is false.
 	SessionAffinitySubagents *bool `yaml:"session-affinity-subagents,omitempty" json:"session-affinity-subagents,omitempty"`
@@ -921,9 +785,6 @@ type RoutingConfig struct {
 // When Fork is true, the alias is added as an additional model in listings while
 // keeping the original model ID available.
 type OAuthModelAlias struct {
-	// OpenAPI overrides Vertex endpoint selection for this model.
-	OpenAPI *bool `yaml:"openapi,omitempty" json:"openapi,omitempty"`
-
 	Name  string `yaml:"name" json:"name"`
 	Alias string `yaml:"alias" json:"alias"`
 	Fork  bool   `yaml:"fork,omitempty" json:"fork,omitempty"`
@@ -936,9 +797,6 @@ type OAuthModelAlias struct {
 
 // OAuthModelSetting defines provider/channel model settings (such as context window overrides) for OAuth credentials.
 type OAuthModelSetting struct {
-	// OpenAPI overrides Vertex endpoint selection for this model.
-	OpenAPI *bool `yaml:"openapi,omitempty" json:"openapi,omitempty"`
-
 	Name  string `yaml:"name" json:"name"`
 	Alias string `yaml:"alias,omitempty" json:"alias,omitempty"`
 
@@ -1019,13 +877,13 @@ type PayloadRule struct {
 
 // PayloadModelRule ties a model name pattern to a specific translator protocol.
 type PayloadModelRule struct {
-	// Name is the model name or wildcard pattern (e.g., "gpt-*", "*-5", "gemini-*-pro").
+	// Name is the model name or wildcard pattern (e.g., "gpt-*", "*-5").
 	Name string `yaml:"name" json:"name"`
-	// Protocol restricts the rule to a specific translator format (e.g., "gemini", "responses").
+	// Protocol restricts the rule to a specific translator format (e.g., "responses").
 	Protocol string `yaml:"protocol" json:"protocol"`
 	// Headers restricts the rule to requests whose headers match all configured wildcard patterns.
 	Headers map[string]string `yaml:"headers" json:"headers"`
-	// FromProtocol restricts the rule to a specific source protocol (e.g., "gemini", "responses").
+	// FromProtocol restricts the rule to a specific source protocol (e.g., "responses").
 	FromProtocol string `yaml:"from-protocol" json:"from-protocol"`
 	// Match requires payload JSON paths to equal the configured values.
 	Match []map[string]any `yaml:"match" json:"match"`
@@ -1132,11 +990,6 @@ type ClaudeKey struct {
 	// RebuildMidSystemMessage moves Claude messages with role "system" into the top-level system field.
 	RebuildMidSystemMessage bool `yaml:"rebuild-mid-system-message,omitempty" json:"rebuild-mid-system-message,omitempty"`
 
-	// NativeToolSearch trusts a custom base URL with Anthropic native tool search
-	// (defer_loading tools and tool_reference results) for Codex tool_search.
-	// Official api.anthropic.com credentials use native tool search without it.
-	NativeToolSearch bool `yaml:"native-tool-search,omitempty" json:"native-tool-search,omitempty"`
-
 	// DisableCooling overrides the global cooling policy for this credential when set.
 	// True disables auth/model cooldowns; false explicitly enables them.
 	DisableCooling *bool `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
@@ -1154,15 +1007,6 @@ type ClaudeKey struct {
 	// FingerprintProfile selects the Claude Code request fingerprint for this
 	// credential on Anthropic Messages. Empty/default keeps the caller request
 	// fingerprint and headers, including first-party api.anthropic.com API keys.
-	// "claude-code-cli" opts official Anthropic API keys, custom gateways, and
-	// delegated providers such as Kimi into the Claude Code OAuth CLI Messages
-	// shape (OAuth betas, CCH signing, stable CLI identity) without treating the
-	// credential as a real OAuth token for refresh/profile/runtime semantics.
-	// CCH is a per-request hash and follows the native gate: it is emitted only on
-	// api.anthropic.com and Vertex, so an opt-in on any other gateway sends the
-	// billing block unsigned and cannot bust that gateway's prompt cache. Kimi
-	// strips the attribution entirely by default and keeps it, unsigned, after an
-	// explicit opt-in. count_tokens keeps the native model/messages/tools shape.
 	// Recognized values are defined by NormalizeClaudeFingerprintProfile.
 	FingerprintProfile string `yaml:"fingerprint-profile,omitempty" json:"fingerprint-profile,omitempty"`
 
@@ -1337,245 +1181,3 @@ func (m CodexModel) GetForceMapping() bool    { return m.ForceMapping }
 func (m CodexModel) GetIsCompat() bool        { return m.IsCompat }
 
 func (m CodexModel) GetThinking() *registry.ThinkingSupport { return m.Thinking }
-
-// XAIKey uses the Codex API key structure for native xAI execution.
-type XAIKey = CodexKey
-
-// XAIModel uses the Codex model mapping structure for xAI models.
-type XAIModel = CodexModel
-
-// MetaKey uses the Codex API key structure for native Meta Muse execution.
-type MetaKey = CodexKey
-
-// MetaModel uses the Codex model mapping structure for Meta Muse models.
-type MetaModel = CodexModel
-
-// GeminiKey represents the configuration for a Gemini API key,
-// including optional overrides for upstream base URL, proxy routing, and headers.
-type GeminiKey struct {
-	// APIKey is the authentication key for accessing Gemini API services.
-	APIKey string `yaml:"api-key" json:"api-key"`
-
-	// AccountID is an optional logical account identifier propagated to usage records, request events, and host.auth metadata.
-	AccountID string `yaml:"account-id,omitempty" json:"account-id,omitempty"`
-
-	// Priority controls selection preference when multiple credentials match.
-	// Higher values are preferred; defaults to 0.
-	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
-
-	// Weight controls proportional selection under weighted-round-robin.
-	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
-	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
-
-	// Prefix optionally namespaces models for this credential (e.g., "teamA/gemini-3-pro-preview").
-	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
-
-	// BaseURL optionally overrides the Gemini API endpoint.
-	BaseURL string `yaml:"base-url,omitempty" json:"base-url,omitempty"`
-
-	// ProxyURL optionally overrides the global proxy for this API key.
-	ProxyURL string `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
-
-	// ConnectionPool configures upstream connection reuse for this credential.
-	// Omitted disables pooling (preserving the fresh-transport-per-request default);
-	// pools stay per credential, so opting in never shares connections with another key.
-	ConnectionPool *ProxyConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
-
-	// Models defines upstream model names and aliases for request routing.
-	Models []GeminiModel `yaml:"models,omitempty" json:"models,omitempty"`
-
-	// Headers optionally adds extra HTTP headers for requests sent with this key.
-	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
-
-	// ExcludedModels lists model IDs that should be excluded for this provider.
-	ExcludedModels []string `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
-
-	// DisableCooling overrides the global cooling policy for this credential when set.
-	// True disables auth/model cooldowns; false explicitly enables them.
-	DisableCooling *bool `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
-
-	// RequestRetry optionally overrides the global request-retry for this credential.
-	// Nil or a negative value means "use the global request-retry". 0 disables additional retry rounds.
-	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
-
-	// RequestScopedErrors configures custom classification rules for upstream errors.
-	RequestScopedErrors []RequestScopedErrorRule `yaml:"request-scoped-errors,omitempty" json:"request-scoped-errors,omitempty"`
-
-	// AllowVertexSignatures preserves Vertex AI bare-Tink thought signatures instead of
-	// replacing them with the bypass sentinel, for custom base-url relays that serve
-	// AI Studio paths backed by Vertex AI. Defaults to false.
-	AllowVertexSignatures bool `yaml:"allow-vertex-signatures,omitempty" json:"allow-vertex-signatures,omitempty"`
-}
-
-func (k GeminiKey) GetAPIKey() string { return k.APIKey }
-
-func (k GeminiKey) GetBaseURL() string { return k.BaseURL }
-
-func (k GeminiKey) GetPrefix() string { return k.Prefix }
-
-func (k GeminiKey) GetProxyURL() string { return k.ProxyURL }
-
-// GeminiModel describes a mapping between an alias and the actual upstream model name.
-type GeminiModel struct {
-	// Name is the upstream model identifier used when issuing requests.
-	Name string `yaml:"name" json:"name"`
-
-	// Alias is the client-facing model name that maps to Name.
-	Alias string `yaml:"alias" json:"alias"`
-
-	// DisplayName is the optional human-readable name shown in model catalogs.
-	DisplayName string `yaml:"display-name,omitempty" json:"display-name,omitempty"`
-
-	// MaxContextLength overrides the context window advertised to Codex clients.
-	MaxContextLength int `yaml:"max-context-length,omitempty" json:"max-context-length,omitempty"`
-
-	// ForceMapping rewrites upstream response model fields back to Alias.
-	ForceMapping bool `yaml:"force-mapping,omitempty" json:"force-mapping,omitempty"`
-
-	// IsCompat preserves thinking blocks with empty signatures for compatible upstreams.
-	// Default false keeps the normal signature validation behavior.
-	IsCompat bool `yaml:"is-compat,omitempty" json:"is-compat,omitempty"`
-
-	// Thinking configures the thinking/reasoning capability for this model.
-	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
-}
-
-func (m GeminiModel) GetName() string { return m.Name }
-
-func (m GeminiModel) GetAlias() string { return m.Alias }
-
-func (m GeminiModel) GetDisplayName() string   { return m.DisplayName }
-func (m GeminiModel) GetMaxContextLength() int { return m.MaxContextLength }
-func (m GeminiModel) GetForceMapping() bool    { return m.ForceMapping }
-func (m GeminiModel) GetIsCompat() bool        { return m.IsCompat }
-
-func (m GeminiModel) GetThinking() *registry.ThinkingSupport { return m.Thinking }
-
-// OpenAICompatibility represents the configuration for OpenAI API compatibility
-// with external providers, allowing model aliases to be routed through OpenAI API format.
-type OpenAICompatibility struct {
-	// Name is the identifier for this OpenAI compatibility configuration.
-	Name string `yaml:"name" json:"name"`
-
-	// AccountID is an optional default logical account identifier propagated to usage records, request events, and host.auth metadata.
-	AccountID string `yaml:"account-id,omitempty" json:"account-id,omitempty"`
-
-	// Priority controls selection preference when multiple providers or credentials match.
-	// Higher values are preferred; defaults to 0.
-	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
-
-	// Disabled prevents this provider from being used for routing.
-	Disabled bool `yaml:"disabled,omitempty" json:"disabled,omitempty"`
-
-	// Prefix optionally namespaces model aliases for this provider (e.g., "teamA/kimi-k2").
-	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
-
-	// BaseURL is the base URL for the external OpenAI-compatible API endpoint.
-	BaseURL string `yaml:"base-url" json:"base-url"`
-
-	// APIKeyEntries defines API keys with optional per-key proxy configuration.
-	APIKeyEntries []OpenAICompatibilityAPIKey `yaml:"api-key-entries,omitempty" json:"api-key-entries,omitempty"`
-
-	// ConnectionPool is the provider-group default for upstream connection reuse.
-	// A per-key connection-pool entry overrides it field by field; omitted disables pooling.
-	ConnectionPool *ProxyConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
-
-	// Models defines the model configurations including aliases for routing.
-	Models []OpenAICompatibilityModel `yaml:"models" json:"models"`
-
-	// Headers optionally adds extra HTTP headers for requests sent to this provider.
-	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
-
-	// SupportPromptCacheKey enables derived prompt_cache_key injection for supported requests.
-	SupportPromptCacheKey bool `yaml:"support-prompt-cache-key,omitempty" json:"support-prompt-cache-key,omitempty"`
-
-	// DisableCooling overrides the global cooling policy for this provider when set.
-	// True disables auth/model cooldowns; false explicitly enables them.
-	DisableCooling *bool `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
-
-	// RequestRetry optionally overrides the global request-retry for this provider.
-	// Nil or a negative value means "use the global request-retry". 0 disables additional retry rounds.
-	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
-
-	// RequestScopedErrors configures custom classification rules for upstream errors.
-	RequestScopedErrors []RequestScopedErrorRule `yaml:"request-scoped-errors,omitempty" json:"request-scoped-errors,omitempty"`
-}
-
-// CompatibilityIdentity returns the fields used to select a provider group.
-func (c OpenAICompatibility) CompatibilityIdentity() (string, string, bool) {
-	return c.Name, c.BaseURL, c.Disabled
-}
-
-// OpenAICompatibilityAPIKey represents an API key configuration with optional proxy setting.
-type OpenAICompatibilityAPIKey struct {
-	// APIKey is the authentication key for accessing the external API services.
-	APIKey string `yaml:"api-key" json:"api-key"`
-
-	// AccountID optionally overrides the provider-level logical account identifier for this key.
-	AccountID string `yaml:"account-id,omitempty" json:"account-id,omitempty"`
-
-	// Weight controls proportional selection under weighted-round-robin.
-	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
-	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
-
-	// ProxyURL overrides the global proxy setting for this API key if provided.
-	ProxyURL string `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
-
-	// ConnectionPool configures upstream connection reuse for this key, overriding
-	// the provider-group default field by field. Pools stay per credential, so
-	// opting in never shares connections with another key.
-	ConnectionPool *ProxyConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
-}
-
-// OpenAICompatibilityModel represents a model configuration for OpenAI compatibility,
-// including the actual model name and its alias for API routing.
-type OpenAICompatibilityModel struct {
-	// Name is the actual model name used by the external provider.
-	Name string `yaml:"name" json:"name"`
-
-	// Alias is the model name alias that clients will use to reference this model.
-	Alias string `yaml:"alias" json:"alias"`
-
-	// DisplayName is the optional human-readable name shown in model catalogs.
-	DisplayName string `yaml:"display-name,omitempty" json:"display-name,omitempty"`
-
-	// MaxContextLength overrides the context window advertised to Codex clients.
-	MaxContextLength int `yaml:"max-context-length,omitempty" json:"max-context-length,omitempty"`
-
-	// ForceMapping rewrites upstream response model fields back to Alias.
-	ForceMapping bool `yaml:"force-mapping,omitempty" json:"force-mapping,omitempty"`
-
-	// Image marks this model as callable through /v1/images/generations and /v1/images/edits.
-	Image bool `yaml:"image,omitempty" json:"image,omitempty"`
-
-	// InputModalities declares chat/responses input capabilities (e.g. text, image) for Codex and other clients.
-	// This is separate from Image, which only enables /v1/images/* endpoints.
-	InputModalities []string `yaml:"input-modalities,omitempty" json:"input-modalities,omitempty"`
-
-	// OutputModalities declares supported output modalities when known (e.g. text, image).
-	OutputModalities []string `yaml:"output-modalities,omitempty" json:"output-modalities,omitempty"`
-
-	// IsCompat preserves Claude thinking blocks for compatible upstreams.
-	// Default false keeps the normal signature validation behavior.
-	IsCompat bool `yaml:"is-compat,omitempty" json:"is-compat,omitempty"`
-
-	// UseMaxCompletionTokens emits max_completion_tokens instead of legacy max_tokens for this model.
-	// Default false preserves max_tokens for older compatible upstreams.
-	UseMaxCompletionTokens bool `yaml:"use-max-completion-tokens,omitempty" json:"use-max-completion-tokens,omitempty"`
-
-	// Thinking configures the thinking/reasoning capability for this model.
-	// If nil, the model defaults to level-based reasoning with levels ["low", "medium", "high"].
-	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
-}
-
-func (m OpenAICompatibilityModel) GetName() string { return m.Name }
-
-func (m OpenAICompatibilityModel) GetAlias() string { return m.Alias }
-
-func (m OpenAICompatibilityModel) GetDisplayName() string          { return m.DisplayName }
-func (m OpenAICompatibilityModel) GetMaxContextLength() int        { return m.MaxContextLength }
-func (m OpenAICompatibilityModel) GetForceMapping() bool           { return m.ForceMapping }
-func (m OpenAICompatibilityModel) GetIsCompat() bool               { return m.IsCompat }
-func (m OpenAICompatibilityModel) GetUseMaxCompletionTokens() bool { return m.UseMaxCompletionTokens }
-
-func (m OpenAICompatibilityModel) GetThinking() *registry.ThinkingSupport { return m.Thinking }

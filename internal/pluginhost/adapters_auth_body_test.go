@@ -133,7 +133,7 @@ func TestAccessAdapterLeavesDecodedBodyNilWhereHandlerDoesNotDecode(t *testing.T
 	}{
 		{"GET responses upgrade", http.MethodGet, "/v1/responses", compressed},
 		{"GET codex responses upgrade", http.MethodGet, "/backend-api/codex/responses", compressed},
-		{"gemini handler reads raw", http.MethodPost, "/v1beta/models/m:generateContent", compressed},
+		{"Codex search reads raw", http.MethodPost, "/v1/alpha/search", compressed},
 		{"plain JSON labeled zstd", http.MethodPost, "/v1/responses", plainJSON},
 	} {
 		seen, calls, _, authErr := authenticateWithBody(context.Background(), t, tc.method, tc.path, tc.body, "zstd", 0)
@@ -162,8 +162,6 @@ func TestAccessAdapterRefusesOversizedDecodes(t *testing.T) {
 		{"body past 64 MiB, limit above 64 MiB", "/v1/responses", zstdCompress(t, make([]byte, 64<<20+1)), 128 << 20, 0},
 		{"body past configured limit", "/v1/responses", zstdCompress(t, make([]byte, 1025)), 1024, 0},
 		{"body at configured limit", "/v1/responses", zstdCompress(t, make([]byte, 1024)), 1024, 1024},
-		{"speech past its 1 MiB cap", "/v1/audio/speech", zstdCompress(t, make([]byte, 1<<20+1)), 0, 0},
-		{"tts at its 1 MiB cap", "/v1/tts", zstdCompress(t, make([]byte, 1<<20)), 0, 1 << 20},
 	} {
 		seen, calls, _, authErr := authenticateWithBody(context.Background(), t, http.MethodPost, tc.path, tc.body, "zstd", tc.maxBody)
 		if tc.wantLen == 0 {

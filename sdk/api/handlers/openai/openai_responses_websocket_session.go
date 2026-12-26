@@ -112,7 +112,7 @@ func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesUpstreamWebsocketPasst
 			return false
 		}
 		authProvider := strings.ToLower(strings.TrimSpace(auth.Provider))
-		if authProvider != "codex" && authProvider != "xai" {
+		if authProvider != "codex" {
 			return false
 		}
 		if provider == "" {
@@ -197,10 +197,6 @@ func (h *OpenAIResponsesAPIHandler) responsesWebsocketAuthMatchesModel(auth *cor
 	providerKey := strings.TrimSpace(strings.ToLower(auth.Provider))
 	if _, ok := providerSet[providerKey]; !ok {
 		return false
-	}
-	if (providerKey == "copilot" || providerKey == "devin") && h.AuthManager != nil && !h.AuthManager.HomeEnabled() {
-		source := h.AuthManager.ResolveExecutionModel(auth, resolvedModelName)
-		return source != "" && responsesWebsocketAuthAvailableForModel(auth, source, now)
 	}
 	exactModel := strings.TrimSpace(resolvedModelName)
 	if exactModel != "" && exactModel != modelKey && registry.GetGlobalRegistry().ClientSupportsModel(auth.ID, exactModel) {

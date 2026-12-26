@@ -21,12 +21,6 @@ func TestConfigSynthesizerCodexDisableImageGeneration(t *testing.T) {
 			{APIKey: "codex-chat", BaseURL: "https://azure.example.invalid/openai/v1", DisableImageGeneration: modePtr(config.DisableImageGenerationChat)},
 			{APIKey: "codex-passthrough", BaseURL: "https://azure.example.invalid/openai/v1", DisableImageGeneration: modePtr(config.DisableImageGenerationPassthrough)},
 		},
-		XAIKey: []config.XAIKey{
-			{APIKey: "xai-key", BaseURL: "https://api.x.ai/v1", DisableImageGeneration: modePtr(config.DisableImageGenerationChat)},
-		},
-		MetaKey: []config.MetaKey{
-			{APIKey: "meta-key", BaseURL: "https://meta.example.invalid/v1", DisableImageGeneration: modePtr(config.DisableImageGenerationChat)},
-		},
 	}
 
 	synth := NewConfigSynthesizer()
@@ -38,8 +32,8 @@ func TestConfigSynthesizerCodexDisableImageGeneration(t *testing.T) {
 	if errSynth != nil {
 		t.Fatalf("Synthesize() error = %v", errSynth)
 	}
-	if len(auths) != 7 {
-		t.Fatalf("len(auths) = %d, want 7", len(auths))
+	if len(auths) != 5 {
+		t.Fatalf("len(auths) = %d, want 5", len(auths))
 	}
 
 	wantByKey := map[string]struct {
@@ -51,8 +45,6 @@ func TestConfigSynthesizerCodexDisableImageGeneration(t *testing.T) {
 		"codex-true":        {present: true, value: "true"},
 		"codex-chat":        {present: true, value: "chat"},
 		"codex-passthrough": {present: true, value: "passthrough"},
-		"xai-key":           {present: false},
-		"meta-key":          {present: false},
 	}
 
 	for _, a := range auths {

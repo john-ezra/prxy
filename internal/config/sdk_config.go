@@ -81,12 +81,7 @@ type SDKConfig struct {
 	// default base model ("gpt-5.4-mini") is used.
 	GPTImage2BaseModel string `yaml:"gpt-image-2-base-model,omitempty" json:"gpt-image-2-base-model,omitempty"`
 
-	// VideoResultAuthCacheTTL controls how long video IDs stay pinned to the credential
-	// that created them. Accepts duration strings like "30m" or "3h".
-	// Empty or invalid values use the default 3h.
-	VideoResultAuthCacheTTL string `yaml:"video-result-auth-cache-ttl,omitempty" json:"video-result-auth-cache-ttl,omitempty"`
-
-	// ForceModelPrefix requires explicit model prefixes (e.g., "teamA/gemini-3-pro-preview")
+	// ForceModelPrefix requires explicit model prefixes
 	// to target prefixed credentials. When false, unprefixed model requests may use prefixed
 	// credentials as well.
 	ForceModelPrefix bool `yaml:"force-model-prefix" json:"force-model-prefix"`
@@ -147,15 +142,7 @@ func (c *SDKConfig) TLSHandshakeTimeout() time.Duration {
 
 // ClientConfig configures client-facing compatibility behavior.
 type ClientConfig struct {
-	Codex  CodexClientConfig  `yaml:"codex" json:"codex"`
-	Claude ClaudeClientConfig `yaml:"claude" json:"claude"`
-}
-
-// ClaudeClientConfig controls client-facing Claude protocol compatibility.
-type ClaudeClientConfig struct {
-	// ShowCodexCommentary mirrors public Codex progress into visible Claude text.
-	// Default false preserves the existing hidden-commentary behavior.
-	ShowCodexCommentary bool `yaml:"show-codex-commentary" json:"show-codex-commentary"`
+	Codex CodexClientConfig `yaml:"codex" json:"codex"`
 }
 
 // CodexClientConfig configures Codex client compatibility and the model catalog.

@@ -74,12 +74,11 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	cfg.TransientErrorCooldownSeconds = 0
 	cfg.CooldownStatusCode = 0
 	cfg.DisableImageGeneration = DisableImageGenerationOff
-	cfg.WebsocketAuth = true
 	cfg.Pprof.Enable = false
 	cfg.Pprof.Addr = DefaultPprofAddr
 	cfg.Discovery.Enabled = false
 	cfg.Discovery.ServiceType = DefaultDiscoveryServiceType
-	cfg.Discovery.Subtypes = []string{"_chat-completions", "_responses", "_messages", "_generate-content", "_interactions"}
+	cfg.Discovery.Subtypes = []string{"_chat-completions", "_responses", "_messages"}
 	cfg.RemoteManagement.PanelGitHubRepository = DefaultPanelGitHubRepository
 	cfg.CredentialInFlight = DefaultCredentialInFlightConfig()
 
@@ -107,12 +106,6 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	if errValidate := cfg.Codex.LiveMediaRelay.Validate(); errValidate != nil {
 		return nil, errValidate
 	}
-	if errAntigravity := cfg.Antigravity.Validate(); errAntigravity != nil {
-		return nil, errAntigravity
-	}
-	if errMeta := cfg.Meta.Validate(); errMeta != nil {
-		return nil, errMeta
-	}
 	cfg.KVStore.ThoughtSignatureTTL = strings.TrimSpace(cfg.KVStore.ThoughtSignatureTTL)
 	cfg.KVStore.SyncMode = strings.ToLower(strings.TrimSpace(cfg.KVStore.SyncMode))
 	cfg.KVStore.SyncInterval = strings.TrimSpace(cfg.KVStore.SyncInterval)
@@ -123,7 +116,7 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 		cfg.Discovery.ServiceType = DefaultDiscoveryServiceType
 	}
 	if len(cfg.Discovery.Subtypes) == 0 {
-		cfg.Discovery.Subtypes = []string{"_chat-completions", "_responses", "_messages", "_generate-content", "_interactions"}
+		cfg.Discovery.Subtypes = []string{"_chat-completions", "_responses", "_messages"}
 	}
 
 	if secret := cfg.RemoteManagement.SecretKey; len(secret) > 72 && !looksLikeBcrypt(secret) {
@@ -172,21 +165,11 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 
 func (cfg *Config) sanitizeStartupConfig() {
 	// Apply the same sanitization pipeline.
-	cfg.SanitizeGeminiKeys()
-	cfg.SanitizeInteractionsKeys()
-	cfg.SanitizeVertexCompatKeys()
 	cfg.SanitizeCodexKeys()
-	cfg.SanitizeXAIKeys()
-	cfg.SanitizeMetaKeys()
 	cfg.SanitizeCodexHeaderDefaults()
 	cfg.SanitizeClientCodex()
 	cfg.SanitizeClaudeHeaderDefaults()
 	cfg.SanitizeClaudeKeys()
-	cfg.SanitizeAntigravity()
-	cfg.SanitizeMeta()
-	cfg.SanitizeDevin()
-	cfg.SanitizeGoogleUltra()
-	cfg.SanitizeOpenAICompatibility()
 	cfg.OAuthExcludedModels = NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels)
 	cfg.SanitizeOAuthModelAlias()
 	cfg.SanitizeOAuthSettings()

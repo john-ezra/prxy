@@ -129,15 +129,6 @@ func parseCodexWebsocketErrorWithCooling(payload []byte, modelLevelCooling bool)
 	}, true
 }
 
-func clearCodexReasoningReplayOnWebsocketError(ctx context.Context, scope codexReasoningReplayScope, payload []byte) error {
-	headers := parseCodexWebsocketErrorHeaders(payload)
-	status := codexWebsocketErrorStatusWithHeaders(payload, headers)
-	if status <= 0 {
-		return nil
-	}
-	return clearCodexReasoningReplayOnInvalidSignature(ctx, scope, status, buildCodexWebsocketErrorPayload(payload, status))
-}
-
 func buildCodexWebsocketErrorPayload(payload []byte, status int) []byte {
 	doc := ojson.NewDocString(`{"type":"error"}`)
 	_ = doc.Set("status", status)

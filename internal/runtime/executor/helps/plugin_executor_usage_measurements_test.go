@@ -159,43 +159,6 @@ func TestStreamUsageBufferPreservesMeasurementsAcrossObservations(t *testing.T) 
 	}
 }
 
-func TestStreamUsageBufferMeasurementsDoNotAlterInteractionsTokenAccounting(t *testing.T) {
-	t.Parallel()
-
-	frame := []byte(`data: {"event_type":"interaction.complete","interaction":{"usage":{"total_input_tokens":10,"total_output_tokens":2,"total_tokens":9}}}` + "\n\n")
-
-	var withoutMeasurements StreamUsageBuffer
-	ObservePluginExecutorStreamUsage("interactions", frame, &withoutMeasurements)
-	wantDetail, wantOK := withoutMeasurements.Detail()
-	if !wantOK {
-		t.Fatal("expected token usage detail without measurements")
-	}
-
-	var withMeasurements StreamUsageBuffer
-	withMeasurements.ObserveMeasurements([]usage.Measurement{
-		{Name: "workbuddy:credits", Value: usage.Float64Ptr(0.01), Unit: "credits"},
-	})
-	ObservePluginExecutorStreamUsage("interactions", frame, &withMeasurements)
-	gotDetail, gotOK := withMeasurements.Detail()
-	if !gotOK {
-		t.Fatal("expected token usage detail with prior measurements")
-	}
-
-	if gotDetail.TotalTokens != wantDetail.TotalTokens || gotDetail.TotalTokens != 9 {
-		t.Fatalf("TotalTokens = %d, want %d (exact same as without measurements)", gotDetail.TotalTokens, wantDetail.TotalTokens)
-	}
-	if gotDetail.TokenBreakdown != wantDetail.TokenBreakdown {
-		t.Fatalf("TokenBreakdown = %+v, want %+v", gotDetail.TokenBreakdown, wantDetail.TokenBreakdown)
-	}
-	pub := withMeasurements.publishDetail()
-	if pub.TotalTokens != wantDetail.TotalTokens || pub.TokenBreakdown != wantDetail.TokenBreakdown {
-		t.Fatalf("publishDetail token accounting altered: got %+v, want %+v", pub, wantDetail)
-	}
-	if got := pub.MeasurementSlice(); len(got) != 1 || got[0].Name != "workbuddy:credits" || *got[0].Value != 0.01 {
-		t.Fatalf("publishDetail measurements = %+v, want workbuddy:credits=0.01", got)
-	}
-}
-
 func TestPluginUsageMeasurementCollectorIsolatesNestedScopes(t *testing.T) {
 	t.Parallel()
 

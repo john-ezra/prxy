@@ -102,17 +102,6 @@ func (myRTProvider) RoundTripperFor(a *coreauth.Auth) http.RoundTripper {
 }
 ```
 
-Programmatic execution is available on the manager:
-
-```go
-// Non‑streaming
-resp, err := core.Execute(ctx, []string{"gemini"}, req, opts)
-
-// Streaming
-chunks, err := core.ExecuteStream(ctx, []string{"gemini"}, req, opts)
-for ch := range chunks { /* ... */ }
-```
-
 Note: Built‑in provider executors are wired automatically when you run the `Service`. If you want to use `Manager` stand‑alone without the HTTP server, you must register your own executors that implement `auth.ProviderExecutor`.
 
 ## Custom Client Sources
@@ -160,4 +149,3 @@ _ = svc.Shutdown(ctx)
 
 - Hot reload: changes to `config.yaml` and `auths/` are picked up automatically.
 - Request logging can be toggled at runtime via the Management API.
-- Gemini Web features (`gemini-web.*`) are honored in the embedded server.

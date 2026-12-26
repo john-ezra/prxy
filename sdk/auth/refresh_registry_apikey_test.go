@@ -28,22 +28,6 @@ func TestRefreshRegistrySkipsAPIKeyCredentials(t *testing.T) {
 		auth *cliproxyauth.Auth
 	}{
 		{
-			name: "kimi explicit apikey",
-			auth: &cliproxyauth.Auth{
-				Provider:   "kimi",
-				Attributes: map[string]string{cliproxyauth.AttributeAuthKind: cliproxyauth.AuthKindAPIKey},
-				Metadata:   map[string]any{"type": "kimi", "auth_kind": "apikey", "refresh_token": "stray"},
-			},
-		},
-		{
-			name: "copilot explicit apikey",
-			auth: &cliproxyauth.Auth{
-				Provider:   "copilot",
-				Attributes: map[string]string{cliproxyauth.AttributeAuthKind: cliproxyauth.AuthKindAPIKey},
-				Metadata:   map[string]any{"type": "copilot", "auth_kind": "apikey", "refresh_token": "ghu_stray"},
-			},
-		},
-		{
 			name: "codex explicit apikey",
 			auth: &cliproxyauth.Auth{
 				Provider:   "codex",
@@ -78,28 +62,5 @@ func TestRefreshRegistrySkipsAPIKeyCredentials(t *testing.T) {
 	}
 	if reason := BuiltInRefreshReason(siwcCodex); reason != "" {
 		t.Fatalf("BuiltInRefreshReason(codex SIWC) = %q, want empty", reason)
-	}
-}
-
-func TestMetaPluginSetupTokenWithStaticAPIKeyDisallowsDCARefresh(t *testing.T) {
-	pluginMeta := &cliproxyauth.Auth{
-		ID:       "meta-plugin-setup.json",
-		FileName: "meta-plugin-setup.json",
-		Provider: "meta",
-		Attributes: map[string]string{
-			cliproxyauth.AttributeAuthKind:      "setup_token",
-			cliproxyauth.AttributeAPIKey:        "sk-static-plugin-meta",
-			cliproxyauth.AttributeSourceBackend: cliproxyauth.AuthSourceFile,
-		},
-		Metadata: map[string]any{
-			"type":      "meta",
-			"dca_token": "dca:legacy-must-not-mint",
-		},
-	}
-	if got := MetaDCAToken(pluginMeta); got != "" {
-		t.Fatalf("MetaDCAToken(plugin setup_token + static api_key) = %q, want empty", got)
-	}
-	if reason := BuiltInRefreshReason(pluginMeta); reason != "api_key_credential" {
-		t.Fatalf("BuiltInRefreshReason(plugin setup_token + static api_key) = %q, want api_key_credential", reason)
 	}
 }

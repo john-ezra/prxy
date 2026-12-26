@@ -188,7 +188,7 @@ api-keys:
 }
 
 func TestCodexDisableImageGenerationRejectedOnOtherV8ProvidersAndInvalidValue(t *testing.T) {
-	for _, provider := range []string{"claude", "gemini", "xai", "meta"} {
+	for _, provider := range []string{"claude"} {
 		t.Run("unsupported_group/"+provider, func(t *testing.T) {
 			raw := `config-version: 8
 api-keys:
@@ -372,13 +372,7 @@ func TestSaveConfigPreserveComments_CodexDisableImageGenerationRoundTrip(t *test
 			provider string
 			value    string
 		}{
-			{name: "xai_chat", provider: "xai", value: "chat"},
-			{name: "xai_null", provider: "xai", value: "null"},
-			{name: "meta_true", provider: "meta", value: "true"},
-			{name: "meta_false", provider: "meta", value: "false"},
 			{name: "claude_chat", provider: "claude", value: "chat"},
-			{name: "openai_compat_chat", provider: "openai-compatibility", value: "chat"},
-			{name: "openai_compat_null", provider: "openai-compatibility", value: "null"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				raw := "config-version: 8\napi-keys:\n  " + tc.provider + ":\n    - name: grp\n      base-url: https://example.invalid/v1\n      keys:\n        - api-key: sk-test\n          disable-image-generation: " + tc.value + "\n"

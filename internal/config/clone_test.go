@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"gopkg.in/yaml.v3"
 )
 
@@ -12,85 +11,6 @@ func TestCloneForRuntimeNil(t *testing.T) {
 	var cfg *Config
 	if got := cfg.CloneForRuntime(); got != nil {
 		t.Fatalf("CloneForRuntime() = %#v, want nil", got)
-	}
-}
-
-func TestParseConfigBytes_AntigravitySensitiveWords(t *testing.T) {
-	cfg, errParse := ParseConfigBytes([]byte(`antigravity:
-  sensitive-words:
-    - "API"
-    - "proxy"
-`))
-	if errParse != nil {
-		t.Fatalf("ParseConfigBytes() error = %v", errParse)
-	}
-	want := []string{"API", "proxy"}
-	if !reflect.DeepEqual(cfg.Antigravity.SensitiveWords, want) {
-		t.Fatalf("Antigravity.SensitiveWords = %#v, want %#v", cfg.Antigravity.SensitiveWords, want)
-	}
-}
-
-func TestParseConfigBytes_AntigravityConnectionPool(t *testing.T) {
-	cfg, errParse := ParseConfigBytes([]byte(`antigravity:
-  connection-pool:
-    enabled: false
-    idle-conn-timeout: "15s"
-    max-idle-conns-per-host: 4
-`))
-	if errParse != nil {
-		t.Fatalf("ParseConfigBytes() error = %v", errParse)
-	}
-	if cfg.Antigravity.ConnectionPool.Enabled == nil || *cfg.Antigravity.ConnectionPool.Enabled != false {
-		t.Fatalf("Enabled = %v, want false", cfg.Antigravity.ConnectionPool.Enabled)
-	}
-	if cfg.Antigravity.ConnectionPool.IdleConnTimeout != "15s" {
-		t.Fatalf("IdleConnTimeout = %q, want 15s", cfg.Antigravity.ConnectionPool.IdleConnTimeout)
-	}
-	if cfg.Antigravity.ConnectionPool.MaxIdleConnsPerHost == nil || *cfg.Antigravity.ConnectionPool.MaxIdleConnsPerHost != 4 {
-		t.Fatalf("MaxIdleConnsPerHost = %v, want 4", cfg.Antigravity.ConnectionPool.MaxIdleConnsPerHost)
-	}
-}
-
-func TestParseConfigBytesMetaConnectionPoolFlatAndV8(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		yaml string
-	}{
-		{
-			name: "flat",
-			yaml: "meta:\n  connection-pool:\n    enabled: true\n    idle-conn-timeout: 90s\n    max-idle-conns-per-host: 4\n",
-		},
-		{
-			name: "v8",
-			yaml: "upstream:\n  meta:\n    connection-pool:\n      enabled: true\n      idle-conn-timeout: 90s\n      max-idle-conns-per-host: 4\n",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, errParse := ParseConfigBytes([]byte(tc.yaml))
-			if errParse != nil {
-				t.Fatalf("ParseConfigBytes() error = %v", errParse)
-			}
-			if cfg.Meta.ConnectionPool.Enabled == nil || !*cfg.Meta.ConnectionPool.Enabled {
-				t.Fatalf("Enabled = %v, want true", cfg.Meta.ConnectionPool.Enabled)
-			}
-			if cfg.Meta.ConnectionPool.IdleConnTimeout != "90s" {
-				t.Fatalf("IdleConnTimeout = %q, want 90s", cfg.Meta.ConnectionPool.IdleConnTimeout)
-			}
-			if cfg.Meta.ConnectionPool.MaxIdleConnsPerHost == nil || *cfg.Meta.ConnectionPool.MaxIdleConnsPerHost != 4 {
-				t.Fatalf("MaxIdleConnsPerHost = %v, want 4", cfg.Meta.ConnectionPool.MaxIdleConnsPerHost)
-			}
-			cloned := cfg.CloneForRuntime()
-			*cloned.Meta.ConnectionPool.Enabled = false
-			if !*cfg.Meta.ConnectionPool.Enabled {
-				t.Fatal("CloneForRuntime() aliased Meta.ConnectionPool.Enabled pointer")
-			}
-		})
-	}
-
-	for _, bad := range []string{"0s", "-5s", "not-a-duration"} {
-		if _, errParse := ParseConfigBytes([]byte("meta:\n  connection-pool:\n    enabled: true\n    idle-conn-timeout: " + bad + "\n")); errParse == nil {
-			t.Fatalf("expected error for invalid meta.connection-pool.idle-conn-timeout %q", bad)
-		}
 	}
 }
 
@@ -122,9 +42,6 @@ func TestCloneForRuntimeDeepCopiesConfig(t *testing.T) {
 	if got := pluginRawScalar(t, clone.Plugins.Configs["sample"].Raw, "mode"); got != "first" {
 		t.Fatalf("clone plugin raw mode = %q, want first", got)
 	}
-	if clone.OpenAICompatibility[0].Models[0].Thinking.Levels[0] != "low" {
-		t.Fatalf("clone thinking level = %q, want low", clone.OpenAICompatibility[0].Models[0].Thinking.Levels[0])
-	}
 	if got := clone.Payload.Default[0].Params["object"].(map[string]any)["key"]; got != "value" {
 		t.Fatalf("clone payload object key = %#v, want value", got)
 	}
@@ -132,7 +49,6 @@ func TestCloneForRuntimeDeepCopiesConfig(t *testing.T) {
 	clone.APIKeys[0] = "clone-client-key"
 	clone.OAuthExcludedModels["codex"][0] = "clone-hidden-model"
 	clone.OAuthModelAlias["codex"][0].Alias = "clone-client-model"
-	clone.OpenAICompatibility[0].Models[0].Thinking.Levels[0] = "clone-low"
 	clone.Payload.Default[0].Params["object"].(map[string]any)["key"] = "clone-value"
 	plugin := clone.Plugins.Configs["sample"]
 	setPluginRawScalar(t, &plugin.Raw, "mode", "third")
@@ -150,9 +66,6 @@ func TestCloneForRuntimeDeepCopiesConfig(t *testing.T) {
 	if got := pluginRawScalar(t, cfg.Plugins.Configs["sample"].Raw, "mode"); got != "second" {
 		t.Fatalf("cfg plugin raw mode = %q, want second", got)
 	}
-	if cfg.OpenAICompatibility[0].Models[0].Thinking.Levels[0] != "mutated-low" {
-		t.Fatalf("cfg thinking level = %q, want mutated-low", cfg.OpenAICompatibility[0].Models[0].Thinking.Levels[0])
-	}
 	if got := cfg.Payload.Default[0].Params["object"].(map[string]any)["key"]; got != "mutated-value" {
 		t.Fatalf("cfg payload object key = %#v, want mutated-value", got)
 	}
@@ -166,8 +79,6 @@ func TestCloneForRuntimeDoesNotShareReferenceFields(t *testing.T) {
 }
 
 func sampleCloneRuntimeConfig() *Config {
-	cacheStrict := true
-	bypassStrict := false
 	pluginEnabled := false
 	cacheUserID := true
 
@@ -205,28 +116,6 @@ func sampleCloneRuntimeConfig() *Config {
 				},
 			},
 		},
-		AntigravitySignatureCacheEnabled: &cacheStrict,
-		AntigravitySignatureBypassStrict: &bypassStrict,
-		Antigravity: AntigravityConfig{
-			SensitiveWords:        []string{"Codex"},
-			SensitiveWordsReplace: map[string]string{"You are Codex": "You are an assistant"},
-			SensitivePatternsReplace: []SensitivePatternRule{
-				{Pattern: `(?m)^RFC 2119[^\n]*\n?`, Replacement: ""},
-			},
-		},
-		Devin: DevinConfig{
-			SensitiveWords:        []string{"DevinWord"},
-			SensitiveWordsReplace: map[string]string{"Claude Code": "Devin"},
-			SensitivePatternsReplace: []SensitivePatternRule{
-				{Pattern: `(?m)^You are omp[^\n]*\n?`, Replacement: ""},
-			},
-		},
-		GeminiKey: []GeminiKey{{
-			APIKey:         "gemini-key",
-			Models:         []GeminiModel{{Name: "gemini-upstream", Alias: "gemini-upstream-alias"}},
-			Headers:        map[string]string{"X-Gemini": "one"},
-			ExcludedModels: []string{"gemini-hidden"},
-		}},
 		CodexKey: []CodexKey{{
 			APIKey:         "codex-key",
 			Models:         []CodexModel{{Name: "codex-upstream", Alias: "codex-client"}},
@@ -246,22 +135,6 @@ func sampleCloneRuntimeConfig() *Config {
 				},
 				CacheUserID: &cacheUserID,
 			},
-		}},
-		OpenAICompatibility: []OpenAICompatibility{{
-			Name:          "compat",
-			APIKeyEntries: []OpenAICompatibilityAPIKey{{APIKey: "compat-key", ProxyURL: "http://proxy.local"}},
-			Models: []OpenAICompatibilityModel{{
-				Name:     "compat-upstream",
-				Alias:    "compat-client",
-				Thinking: &registry.ThinkingSupport{Levels: []string{"low", "high"}},
-			}},
-			Headers: map[string]string{"X-Compat": "one"},
-		}},
-		VertexCompatAPIKey: []VertexCompatKey{{
-			APIKey:         "vertex-key",
-			Headers:        map[string]string{"X-Vertex": "one"},
-			Models:         []VertexCompatModel{{Name: "vertex-upstream", Alias: "vertex-client"}},
-			ExcludedModels: []string{"vertex-hidden"},
 		}},
 		OAuthExcludedModels: map[string][]string{
 			"codex": {"hidden-model"},
@@ -295,7 +168,6 @@ func mutateOriginalConfig(cfg *Config) {
 	cfg.APIKeys[0] = "mutated-client-key"
 	cfg.OAuthExcludedModels["codex"][0] = "mutated-hidden-model"
 	cfg.OAuthModelAlias["codex"][0].Alias = "mutated-client-model"
-	cfg.OpenAICompatibility[0].Models[0].Thinking.Levels[0] = "mutated-low"
 	cfg.Payload.Default[0].Params["object"].(map[string]any)["key"] = "mutated-value"
 	plugin := cfg.Plugins.Configs["sample"]
 	setPluginRawScalar(nil, &plugin.Raw, "mode", "second")
@@ -430,18 +302,6 @@ func TestParseConfigBytes_ProxyConnectionPool(t *testing.T) {
 
 func TestV8Validate_SensitiveWordsReplace(t *testing.T) {
 	v8YAML := []byte(`config-version: 8
-oauth:
-  providers:
-    antigravity:
-      sensitive-words:
-        - "Codex"
-      sensitive-words-replace:
-        "You are Codex, an agent based on GPT-5.": "You are a helpful coding assistant."
-    devin:
-      sensitive-words:
-        - "API"
-      sensitive-words-replace:
-        "Claude Code": "Devin Assistant"
 api-keys:
   claude:
     - name: claude-1
@@ -460,12 +320,6 @@ api-keys:
 	if errParse != nil {
 		t.Fatalf("ParseConfigBytes() error = %v", errParse)
 	}
-	if got := cfg.Antigravity.SensitiveWordsReplace["You are Codex, an agent based on GPT-5."]; got != "You are a helpful coding assistant." {
-		t.Fatalf("Antigravity.SensitiveWordsReplace = %#v", cfg.Antigravity.SensitiveWordsReplace)
-	}
-	if got := cfg.Devin.SensitiveWordsReplace["Claude Code"]; got != "Devin Assistant" {
-		t.Fatalf("Devin.SensitiveWordsReplace = %#v", cfg.Devin.SensitiveWordsReplace)
-	}
 	if len(cfg.ClaudeKey) != 1 || cfg.ClaudeKey[0].Cloak == nil || cfg.ClaudeKey[0].Cloak.SensitiveWordsReplace["Claude Code"] != "Claude" {
 		t.Fatalf("ClaudeKey[0].Cloak = %#v", cfg.ClaudeKey)
 	}
@@ -473,18 +327,6 @@ api-keys:
 
 func TestV8Validate_SensitivePatternsReplaceAndInvalidDrop(t *testing.T) {
 	v8YAML := []byte(`config-version: 8
-oauth:
-  providers:
-    antigravity:
-      sensitive-patterns-replace:
-        - pattern: '(?m)^RFC 2119[^\n]*\n?'
-          replacement: ""
-        - pattern: '[invalid'
-          replacement: "ignored"
-    devin:
-      sensitive-patterns-replace:
-        - pattern: '(?m)^You are omp[^\n]*\n?'
-          replacement: ""
 api-keys:
   claude:
     - name: claude-1
@@ -502,54 +344,7 @@ api-keys:
 	if errParse != nil {
 		t.Fatalf("ParseConfigBytes() error = %v", errParse)
 	}
-	if len(cfg.Antigravity.SensitivePatternsReplace) != 1 || cfg.Antigravity.SensitivePatternsReplace[0].Pattern != `(?m)^RFC 2119[^\n]*\n?` || cfg.Antigravity.SensitivePatternsReplace[0].Replacement != "" {
-		t.Fatalf("Antigravity.SensitivePatternsReplace = %#v", cfg.Antigravity.SensitivePatternsReplace)
-	}
-	if len(cfg.Devin.SensitivePatternsReplace) != 1 || cfg.Devin.SensitivePatternsReplace[0].Pattern != `(?m)^You are omp[^\n]*\n?` {
-		t.Fatalf("Devin.SensitivePatternsReplace = %#v", cfg.Devin.SensitivePatternsReplace)
-	}
 	if len(cfg.ClaudeKey) != 1 || cfg.ClaudeKey[0].Cloak == nil || len(cfg.ClaudeKey[0].Cloak.SensitivePatternsReplace) != 1 || cfg.ClaudeKey[0].Cloak.SensitivePatternsReplace[0].Replacement != "Claude" {
 		t.Fatalf("ClaudeKey[0].Cloak.SensitivePatternsReplace = %#v", cfg.ClaudeKey)
-	}
-}
-
-func TestV8Validate_DevinModelLevelCooling(t *testing.T) {
-	v8YAML := []byte(`config-version: 8
-oauth:
-  providers:
-    devin:
-      model-level-cooling: true
-`)
-	if err := ValidateV8Config(v8YAML); err != nil {
-		t.Fatalf("ValidateV8Config() error = %v", err)
-	}
-	cfg, errParse := ParseConfigBytes(v8YAML)
-	if errParse != nil {
-		t.Fatalf("ParseConfigBytes() error = %v", errParse)
-	}
-	if !cfg.Devin.ModelLevelCooling {
-		t.Fatal("cfg.Devin.ModelLevelCooling = false, want true")
-	}
-	if cloned := cfg.CloneForRuntime(); cloned == nil || !cloned.Devin.ModelLevelCooling {
-		t.Fatalf("CloneForRuntime().Devin.ModelLevelCooling = false, want true")
-	}
-
-	legacyYAML := []byte(`devin:
-  model-level-cooling: true
-`)
-	legacyCfg, errLegacy := ParseConfigBytes(legacyYAML)
-	if errLegacy != nil {
-		t.Fatalf("ParseConfigBytes(legacy) error = %v", errLegacy)
-	}
-	if !legacyCfg.Devin.ModelLevelCooling {
-		t.Fatal("legacyCfg.Devin.ModelLevelCooling = false, want true")
-	}
-
-	defaultCfg, errDefault := ParseConfigBytes([]byte("config-version: 8\n"))
-	if errDefault != nil {
-		t.Fatalf("ParseConfigBytes(default) error = %v", errDefault)
-	}
-	if defaultCfg.Devin.ModelLevelCooling {
-		t.Fatal("defaultCfg.Devin.ModelLevelCooling = true, want false")
 	}
 }

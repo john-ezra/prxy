@@ -826,19 +826,6 @@ func TestRequestScopedErrors_ResolvedFromManagerConfig(t *testing.T) {
 				},
 			},
 		},
-		OpenAICompatibility: []internalconfig.OpenAICompatibility{
-			{
-				Name:    "my-compat",
-				BaseURL: "https://compat.api",
-				RequestScopedErrors: []internalconfig.RequestScopedErrorRule{
-					{
-						Status: 400,
-						Match:  []string{"from_compat_config_rule"},
-						Action: "stop",
-					},
-				},
-			},
-		},
 	}
 	m := NewManager(nil, nil, nil)
 	m.SetConfig(cfg)
@@ -849,30 +836,15 @@ func TestRequestScopedErrors_ResolvedFromManagerConfig(t *testing.T) {
 		Status:     StatusActive,
 		Attributes: map[string]string{AttributeConfigIndex: "0", "priority": "10"},
 	}
-	authCompat := &Auth{
-		ID:       "auth-config-resolve-compat",
-		Provider: "openai-compatible-my-compat",
-		Status:   StatusActive,
-		Attributes: map[string]string{
-			AttributeConfigIndex: "0",
-			"compat_name":        "my-compat",
-			"priority":           "10",
-		},
-	}
 
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(auth1.ID, "claude", []*registry.ModelInfo{{ID: "claude-3"}})
-	reg.RegisterClient(authCompat.ID, "openai-compatible-my-compat", []*registry.ModelInfo{{ID: "compat-model"}})
 	t.Cleanup(func() {
 		reg.UnregisterClient(auth1.ID)
-		reg.UnregisterClient(authCompat.ID)
 	})
 
 	if _, err := m.Register(context.Background(), auth1); err != nil {
 		t.Fatalf("register auth1: %v", err)
-	}
-	if _, err := m.Register(context.Background(), authCompat); err != nil {
-		t.Fatalf("register authCompat: %v", err)
 	}
 
 	execClaude := &mockCustomErrorExecutor{
@@ -881,14 +853,7 @@ func TestRequestScopedErrors_ResolvedFromManagerConfig(t *testing.T) {
 			return cliproxyexecutor.Response{}, customStatusError{code: 400, msg: "from_config_rule occurred"}
 		},
 	}
-	execCompat := &mockCustomErrorExecutor{
-		identifier: "openai-compatible-my-compat",
-		executeFn: func(ctx context.Context, auth *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-			return cliproxyexecutor.Response{}, customStatusError{code: 400, msg: "from_compat_config_rule occurred"}
-		},
-	}
 	m.RegisterExecutor(execClaude)
-	m.RegisterExecutor(execCompat)
 
 	_, errExec1 := m.Execute(context.Background(), []string{"claude"}, cliproxyexecutor.Request{Model: "claude-3"}, cliproxyexecutor.Options{})
 	if errExec1 == nil {
@@ -899,14 +864,6 @@ func TestRequestScopedErrors_ResolvedFromManagerConfig(t *testing.T) {
 		t.Fatal("expected auth1 not to be in cooldown when resolved from manager config")
 	}
 
-	_, errExec2 := m.Execute(context.Background(), []string{"openai-compatible-my-compat"}, cliproxyexecutor.Request{Model: "compat-model"}, cliproxyexecutor.Options{})
-	if errExec2 == nil {
-		t.Fatal("expected error, got nil")
-	}
-	aCompat, _ := m.GetByID("auth-config-resolve-compat")
-	if aCompat.Unavailable || !aCompat.NextRetryAfter.IsZero() {
-		t.Fatal("expected aCompat not to be in cooldown when resolved from manager config")
-	}
 }
 
 func TestRequestScopedErrors_NonMatching_FallsBackToDefault(t *testing.T) {
@@ -1143,63 +1100,6 @@ func TestRequestScopedErrors_TransientCooldownDisabled_ForceCooldownStillApplies
 	}
 }
 
-func TestRequestScopedErrors_OpenAICompat_BareProviderKeyFallback(t *testing.T) {
-	previous := quotaCooldownDisabled.Load()
-	quotaCooldownDisabled.Store(false)
-	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
-
-	cfg := &internalconfig.Config{
-		OpenAICompatibility: []internalconfig.OpenAICompatibility{
-			{
-				Name:    "bare-compat",
-				BaseURL: "https://compat.api",
-				RequestScopedErrors: []internalconfig.RequestScopedErrorRule{
-					{
-						Status: 400,
-						Match:  []string{"from_bare_compat_rule"},
-						Action: "stop",
-					},
-				},
-			},
-		},
-	}
-	m := NewManager(nil, nil, nil)
-	m.SetConfig(cfg)
-
-	authCompat := &Auth{
-		ID:       "auth-bare-compat",
-		Provider: "openai-compatible-bare-compat",
-		Status:   StatusActive,
-	}
-
-	reg := registry.GetGlobalRegistry()
-	reg.RegisterClient(authCompat.ID, "openai-compatible-bare-compat", []*registry.ModelInfo{{ID: "bare-model"}})
-	t.Cleanup(func() {
-		reg.UnregisterClient(authCompat.ID)
-	})
-
-	if _, err := m.Register(context.Background(), authCompat); err != nil {
-		t.Fatalf("register authCompat: %v", err)
-	}
-
-	execCompat := &mockCustomErrorExecutor{
-		identifier: "openai-compatible-bare-compat",
-		executeFn: func(ctx context.Context, auth *Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-			return cliproxyexecutor.Response{}, customStatusError{code: 400, msg: "from_bare_compat_rule"}
-		},
-	}
-	m.RegisterExecutor(execCompat)
-
-	_, errExec := m.Execute(context.Background(), []string{"openai-compatible-bare-compat"}, cliproxyexecutor.Request{Model: "bare-model"}, cliproxyexecutor.Options{})
-	if errExec == nil {
-		t.Fatal("expected error, got nil")
-	}
-	aCompat, _ := m.GetByID("auth-bare-compat")
-	if aCompat.Unavailable || !aCompat.NextRetryAfter.IsZero() {
-		t.Fatal("expected aCompat not to be in cooldown from bare provider fallback")
-	}
-}
-
 type wrappedResponseBodyError struct {
 	status int
 	msg    string
@@ -1336,93 +1236,5 @@ func TestHomeExecutionAttachesRequestScopedErrorConfigToContext(t *testing.T) {
 	}
 	if !observedMatched || observedAction != RequestScopedActionStop {
 		t.Fatalf("executor context did not match request-scoped rule: matched=%v action=%q", observedMatched, observedAction)
-	}
-}
-
-func TestRequestScopedErrors_VertexResolvedFromManagerConfig(t *testing.T) {
-	vertexRules := []internalconfig.RequestScopedErrorRule{
-		{
-			Status: http.StatusBadRequest,
-			Match:  []string{"vertex_api_key_rule"},
-			Action: RequestScopedActionStop,
-		},
-	}
-	compatRules := []internalconfig.RequestScopedErrorRule{
-		{
-			Status: http.StatusBadRequest,
-			Match:  []string{"compat_rule_must_not_leak"},
-			Action: RequestScopedActionContinueAndCooldown,
-		},
-	}
-	oauthRules := []internalconfig.RequestScopedErrorRule{
-		{
-			Status: http.StatusBadRequest,
-			Match:  []string{"vertex_oauth_rule"},
-			Action: RequestScopedActionContinue,
-		},
-	}
-
-	cfg := &internalconfig.Config{
-		OpenAICompatibility: []internalconfig.OpenAICompatibility{
-			{
-				Name:                "my-compat",
-				BaseURL:             "https://compat.api",
-				RequestScopedErrors: compatRules,
-			},
-		},
-		VertexCompatAPIKey: []internalconfig.VertexCompatKey{
-			{
-				APIKey:              "vk-test-0",
-				BaseURL:             "https://vertex.example.com",
-				RequestScopedErrors: vertexRules,
-			},
-			{
-				APIKey:  "vk-test-1-no-rules",
-				BaseURL: "https://vertex.example.com",
-			},
-		},
-		OAuthRequestScopedErrors: map[string][]internalconfig.RequestScopedErrorRule{
-			"vertex": oauthRules,
-		},
-	}
-
-	vertexAPIKeyAuth := &Auth{
-		ID:       "vertex-apikey-0",
-		Provider: "vertex",
-		Label:    "vertex-apikey",
-		Attributes: map[string]string{
-			AttributeSource:      "config:vertex-apikey[0]",
-			"provider_key":       "vertex",
-			AttributeConfigIndex: "0",
-		},
-	}
-	resolved := extractRequestScopedErrorRules(vertexAPIKeyAuth, cfg)
-	if len(resolved) != 1 || len(resolved[0].Match) != 1 || resolved[0].Match[0] != "vertex_api_key_rule" || resolved[0].Action != RequestScopedActionStop {
-		t.Fatalf("vertex API key resolved rules = %#v, want %#v", resolved, vertexRules)
-	}
-
-	// A Vertex API-key entry without rules must not inherit OpenAICompatibility[0] rules
-	// even though synthesizeVertexCompat sets provider_key="vertex" and config_index.
-	vertexNoRulesCfg := &internalconfig.Config{
-		OpenAICompatibility: cfg.OpenAICompatibility,
-		VertexCompatAPIKey: []internalconfig.VertexCompatKey{
-			{APIKey: "vk-no-rules", BaseURL: "https://vertex.example.com"},
-		},
-	}
-	if leaked := extractRequestScopedErrorRules(vertexAPIKeyAuth, vertexNoRulesCfg); len(leaked) != 0 {
-		t.Fatalf("vertex API key without rules unexpectedly inherited %#v", leaked)
-	}
-
-	// Vertex OAuth auth must continue resolving oauth-request-scoped-errors["vertex"].
-	vertexOAuthAuth := &Auth{
-		ID:       "vertex-oauth-0",
-		Provider: "vertex",
-		Attributes: map[string]string{
-			"auth_kind": "oauth",
-		},
-	}
-	resolvedOAuth := extractRequestScopedErrorRules(vertexOAuthAuth, cfg)
-	if len(resolvedOAuth) != 1 || len(resolvedOAuth[0].Match) != 1 || resolvedOAuth[0].Match[0] != "vertex_oauth_rule" {
-		t.Fatalf("vertex OAuth resolved rules = %#v, want %#v", resolvedOAuth, oauthRules)
 	}
 }

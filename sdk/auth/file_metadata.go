@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/MoeForge/moego/json"
-	kimiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kimi"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/diff"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -78,20 +77,7 @@ func OAuthFileProvider(metadata map[string]any) (provider string, pluginRequired
 // OAuthFileIdentity resolves the native provider and display label after the
 // plugin parser has had a chance to claim the original file type.
 func OAuthFileIdentity(provider string, metadata map[string]any) (string, string) {
-	switch provider {
-	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
-		if KimiCredentialDomain(provider, nil, metadata) == KimiAIDomain {
-			provider = "kimi-ai"
-		} else {
-			provider = "kimi"
-		}
-	}
 	label := provider
-	if provider == "copilot" {
-		if username, _ := metadata["username"].(string); username != "" {
-			label = username
-		}
-	}
 	if email, _ := metadata["email"].(string); email != "" {
 		label = email
 	}
@@ -169,12 +155,10 @@ func ApplyOAuthFileMetadata(a *coreauth.Auth, metadata map[string]any, plugin bo
 		if note, _ := metadata["note"].(string); strings.TrimSpace(note) != "" {
 			a.Attributes["note"] = strings.TrimSpace(note)
 		}
-		applyOpenAPIModelsAttribute(a, metadata)
 	}
 	if !plugin || len(aliases) != 0 {
 		coreauth.SetOAuthModelAliasesAttribute(a, aliases)
 	}
-	applyVertexOpenAPISettingsAttribute(a, metadata)
 	coreauth.ApplyCustomHeadersFromMetadata(a)
 	for _, key := range []string{"fingerprint_profile", "fingerprint-profile"} {
 		if profile := strings.ToLower(grantString(metadata, key)); profile != "" {
@@ -189,34 +173,9 @@ func ApplyOAuthFileMetadata(a *coreauth.Auth, metadata map[string]any, plugin bo
 	return nil
 }
 
-// Rebuild dependent fields together. A domain edit can invalidate a derived
-// endpoint, and a token edit can invalidate a derived plan.
 func syncProviderRouting(a *coreauth.Auth, metadata map[string]any, changed map[string]struct{}) {
 	touched := func(key string) bool { _, ok := changed[key]; return changed == nil || ok }
 	switch strings.ToLower(strings.TrimSpace(a.Provider)) {
-	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
-		if !touched("base_url") && !touched("domain") {
-			return
-		}
-		if changed != nil {
-			delete(a.Attributes, "base_url")
-			delete(a.Attributes, "domain")
-		}
-		if bu, ok := metadata["base_url"].(string); ok && strings.TrimSpace(bu) != "" {
-			a.Attributes["base_url"] = strings.TrimSpace(bu)
-		}
-		if dom, ok := metadata["domain"].(string); ok && strings.TrimSpace(dom) != "" {
-			a.Attributes["domain"] = strings.TrimSpace(dom)
-		}
-		resolvedDomain := kimiauth.ResolveKimiDomainFromAuth(a)
-		if a.Attributes["domain"] == "" {
-			a.Attributes["domain"] = resolvedDomain
-		} else {
-			a.Attributes["domain"] = kimiauth.NormalizeKimiDomain(a.Attributes["domain"])
-		}
-		if a.Attributes["base_url"] == "" {
-			a.Attributes["base_url"] = kimiauth.ResolveKimiAPIBaseURL(resolvedDomain)
-		}
 	case "codex":
 		if touched("plan_type") || touched("id_token") {
 			if changed != nil {
@@ -253,21 +212,6 @@ func RestoreOAuthRoutingMetadata(a *coreauth.Auth) {
 	if a.Attributes["model_aliases"] == "" {
 		if aliases := ExtractOAuthModelAliasesFromMetadata(a.Metadata); len(aliases) != 0 {
 			coreauth.SetOAuthModelAliasesAttribute(a, aliases)
-		}
-	}
-	if a.Attributes["openapi_models"] == "" {
-		applyOpenAPIModelsAttribute(a, a.Metadata)
-	}
-	if a.Provider == "vertex" {
-		view := &coreauth.Auth{Provider: a.Provider}
-		applyVertexOpenAPISettingsAttribute(view, a.Metadata)
-		for key, value := range view.Attributes {
-			if _, exists := a.Attributes[key]; !exists {
-				if a.Attributes == nil {
-					a.Attributes = make(map[string]string)
-				}
-				a.Attributes[key] = value
-			}
 		}
 	}
 }
@@ -315,24 +259,12 @@ func SyncOAuthModelAttributes(a *coreauth.Auth, touchedRoots map[string]struct{}
 	}
 	_, aliasesChanged := touchedRoots["model_aliases"]
 	_, modelsChanged := touchedRoots["models"]
-	_, openAPIModelsChanged := touchedRoots["openapi_models"]
 	if aliasesChanged || modelsChanged {
 		aliases := ExtractOAuthModelAliasesFromMetadata(a.Metadata)
 		if len(aliases) == 0 {
 			aliases = coreauth.PluginOAuthModelAliasesFromAttributes(a.Attributes)
 		}
 		coreauth.SetOAuthModelAliasesAttribute(a, aliases)
-		if a.Provider == "vertex" {
-			delete(a.Attributes, "vertex_model_openapi")
-			applyVertexModelOpenAPIAttribute(a, a.Metadata)
-		}
-	}
-	if modelsChanged || openAPIModelsChanged {
-		delete(a.Attributes, "openapi_models")
-		applyOpenAPIModelsAttribute(a, a.Metadata)
-	}
-	if a.Provider == "vertex" {
-		syncVertexSettings(a, a.Metadata, touchedRoots)
 	}
 }
 
@@ -359,134 +291,6 @@ func ExtractOAuthModelAliasesFromMetadata(metadata map[string]any) []config.OAut
 	}
 	cfg.SanitizeOAuthModelAlias()
 	return cfg.OAuthModelAlias["auth"]
-}
-
-func applyVertexOpenAPISettingsAttribute(auth *coreauth.Auth, metadata map[string]any) {
-	if auth == nil || auth.Provider != "vertex" {
-		return
-	}
-	syncVertexSettings(auth, metadata, nil)
-	applyVertexModelOpenAPIAttribute(auth, metadata)
-}
-
-func syncVertexSettings(a *coreauth.Auth, metadata map[string]any, changed map[string]struct{}) {
-	if a.Attributes == nil {
-		a.Attributes = make(map[string]string)
-	}
-	if _, ok := changed["openapi"]; changed == nil || ok {
-		if enabled, valid := coreauth.ParseCredentialBool(metadata["openapi"]); valid {
-			a.Attributes["openapi"] = strconv.FormatBool(enabled)
-		} else if changed != nil {
-			delete(a.Attributes, "openapi")
-		}
-	}
-	if _, ok := changed["openapi_location"]; changed == nil || ok {
-		location := grantString(metadata, "openapi_location")
-		if location == "" {
-			location = grantString(metadata, "openapi-location")
-		}
-		if location != "" {
-			a.Attributes["openapi_location"] = location
-		} else if changed != nil {
-			delete(a.Attributes, "openapi_location")
-		}
-	}
-}
-
-func applyVertexModelOpenAPIAttribute(auth *coreauth.Auth, metadata map[string]any) {
-	var rules []config.OAuthModelAlias
-	seenAlias := make(map[string]struct{})
-	seenNameOnly := make(map[string]struct{})
-	for _, key := range []string{"model_aliases", "model-aliases", "models"} {
-		items, _ := DecodeOAuthModelAliases(metadata[key])
-		for _, rule := range items {
-			rule.Name = strings.TrimSpace(rule.Name)
-			rule.Alias = strings.TrimSpace(rule.Alias)
-			if rule.Name == "" {
-				continue
-			}
-			if rule.Alias != "" && !strings.EqualFold(rule.Name, rule.Alias) {
-				aliasKey := strings.ToLower(rule.Alias)
-				if _, exists := seenAlias[aliasKey]; exists {
-					continue
-				}
-				seenAlias[aliasKey] = struct{}{}
-			} else if rule.OpenAPI != nil {
-				nameKey := strings.ToLower(rule.Name)
-				if _, exists := seenNameOnly[nameKey]; exists {
-					continue
-				}
-				seenNameOnly[nameKey] = struct{}{}
-			} else {
-				continue
-			}
-			if rule.OpenAPI != nil {
-				rules = append(rules, config.OAuthModelAlias{Name: rule.Name, Alias: rule.Alias, OpenAPI: rule.OpenAPI})
-			}
-		}
-	}
-	if len(rules) > 0 {
-		if data, errMarshal := json.Marshal(rules); errMarshal == nil {
-			if auth.Attributes == nil {
-				auth.Attributes = make(map[string]string)
-			}
-			auth.Attributes["vertex_model_openapi"] = string(data)
-		}
-	}
-}
-
-func applyOpenAPIModelsAttribute(auth *coreauth.Auth, metadata map[string]any) {
-	if auth == nil || metadata == nil {
-		return
-	}
-	var names []string
-	seen := make(map[string]struct{})
-	add := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return
-		}
-		key := strings.ToLower(trimmed)
-		if _, exists := seen[key]; exists {
-			return
-		}
-		seen[key] = struct{}{}
-		names = append(names, trimmed)
-	}
-	for _, key := range []string{"openapi_models", "openapi-models", "models"} {
-		raw, ok := metadata[key]
-		if !ok || raw == nil {
-			continue
-		}
-		switch v := raw.(type) {
-		case string:
-			for _, part := range strings.Split(v, ",") {
-				add(part)
-			}
-		case []string:
-			for _, item := range v {
-				add(item)
-			}
-		case []any:
-			for _, item := range v {
-				switch elem := item.(type) {
-				case string:
-					add(elem)
-				case map[string]any:
-					if name, okName := elem["name"].(string); okName {
-						add(name)
-					}
-				}
-			}
-		}
-	}
-	if len(names) == 0 {
-		return
-	}
-	if auth.Attributes == nil {
-		auth.Attributes = make(map[string]string)
-	}
-	auth.Attributes["openapi_models"] = strings.Join(names, ",")
 }
 
 // ExtractExcludedModelsFromMetadata reads per-account excluded models from the OAuth JSON metadata.
@@ -611,4 +415,9 @@ func ReadCredentialFields(a *coreauth.Auth) CredentialFields {
 		fields.UsingAPI = &enabled
 	}
 	return fields
+}
+
+func grantString(meta map[string]any, key string) string {
+	v, _ := meta[key].(string)
+	return strings.TrimSpace(v)
 }

@@ -250,7 +250,6 @@ var flatToV8ConfigPath = map[string]string{
 	"max-retry-interval":                  "routing/retry/max-retry-interval",
 	"max-retry-credentials":               "routing/retry/max-retry-credentials",
 	"force-model-prefix":                  "routing/force-model-prefix",
-	"ws-auth":                             "oauth/providers/aistudio/ws-auth",
 	"routing/strategy":                    "routing/strategy",
 	"quota-exceeded/switch-project":       "quota-exceeded/switch-project",
 	"quota-exceeded/switch-preview-model": "quota-exceeded/switch-preview-model",
@@ -372,7 +371,6 @@ func flattenV8Config(v8 map[string]any) map[string]any {
 	if v := get("routing"); v != nil {
 		flat["routing"] = v
 	}
-	setDef("ws-auth", get("oauth", "providers", "aistudio", "ws-auth"), true)
 	if v := get("access", "api-keys"); v != nil {
 		flat["api-keys"] = v
 	}
@@ -859,26 +857,8 @@ func stringSlice(v any) ([]string, error) {
 // providerV8ConfigKey maps a provider list identifier to its key under the v8
 // api-keys tree.
 var providerV8ConfigKey = map[string]string{
-	"gemini":               "gemini",
-	"interactions":         "interactions",
-	"claude":               "claude",
-	"codex":                "codex",
-	"xai":                  "xai",
-	"meta":                 "meta",
-	"vertex":               "vertex",
-	"openai-compatibility": "openai-compatibility",
-}
-
-// GetGeminiKeys fetches Gemini API keys.
-// API returns {"gemini-api-key": [...]}.
-func (c *Client) GetGeminiKeys() ([]map[string]any, error) {
-	return c.getProviderKeyList("gemini", "/v0/management/gemini-api-key", "gemini-api-key")
-}
-
-// GetInteractionsKeys fetches native Interactions API keys.
-// API returns {"interactions-api-key": [...]}.
-func (c *Client) GetInteractionsKeys() ([]map[string]any, error) {
-	return c.getProviderKeyList("interactions", "/v0/management/interactions-api-key", "interactions-api-key")
+	"claude": "claude",
+	"codex":  "codex",
 }
 
 // GetClaudeKeys fetches Claude API keys.
@@ -891,24 +871,6 @@ func (c *Client) GetClaudeKeys() ([]map[string]any, error) {
 // API returns {"codex-api-key": [...]}.
 func (c *Client) GetCodexKeys() ([]map[string]any, error) {
 	return c.getProviderKeyList("codex", "/v0/management/codex-api-key", "codex-api-key")
-}
-
-// GetXAIKeys fetches xAI API keys.
-// API returns {"xai-api-key": [...]}.
-func (c *Client) GetXAIKeys() ([]map[string]any, error) {
-	return c.getProviderKeyList("xai", "/v0/management/xai-api-key", "xai-api-key")
-}
-
-// GetVertexKeys fetches Vertex API keys.
-// API returns {"vertex-api-key": [...]}.
-func (c *Client) GetVertexKeys() ([]map[string]any, error) {
-	return c.getProviderKeyList("vertex", "/v0/management/vertex-api-key", "vertex-api-key")
-}
-
-// GetOpenAICompat fetches OpenAI compatibility entries.
-// API returns {"openai-compatibility": [...]}.
-func (c *Client) GetOpenAICompat() ([]map[string]any, error) {
-	return c.getProviderKeyList("openai-compatibility", "/v0/management/openai-compatibility", "openai-compatibility")
 }
 
 // getProviderKeyList fetches a provider upstream-key list, preferring the v8
@@ -936,22 +898,11 @@ func (c *Client) getProviderKeyList(provider, v0Path, v0WrapKey string) ([]map[s
 // flattenProviderKeyList converts the v8 api-keys.<provider> value into the
 // flat legacy list the TUI renders. For key-grouped providers the groups each
 // carry a keys array; group-level prefix/base-url/proxy-url are inherited by
-// each key that does not override them. The openai-compatibility provider is a
-// list of upstream entries (name/base-url/prefix/api-key-entries), not a keys
-// list, so its groups are returned unchanged.
+// each key that does not override them.
 func flattenProviderKeyList(provider string, value any) []map[string]any {
 	groups, ok := value.([]any)
 	if !ok || len(groups) == 0 {
 		return nil
-	}
-	if provider == "openai-compatibility" {
-		out := make([]map[string]any, 0, len(groups))
-		for _, g := range groups {
-			if group, ok := g.(map[string]any); ok {
-				out = append(out, group)
-			}
-		}
-		return out
 	}
 	out := make([]map[string]any, 0, len(groups))
 	for _, g := range groups {
@@ -1051,15 +1002,8 @@ func (c *Client) GetDebug() (bool, error) {
 // oauthV8Provider maps a legacy provider auth-url path segment to its v8
 // provider identifier.
 var oauthV8Provider = map[string]string{
-	"anthropic-auth-url":    "claude",
-	"codex-auth-url":        "codex",
-	"antigravity-auth-url":  "antigravity",
-	"kimi-auth-url":         "kimi",
-	"kimi-ai-auth-url":      "kimi-ai",
-	"xai-auth-url":          "xai",
-	"devin-auth-url":        "devin",
-	"meta-auth-url":         "meta",
-	"google-ultra-auth-url": "google-ultra",
+	"anthropic-auth-url": "claude",
+	"codex-auth-url":     "codex",
 }
 
 // StartOAuthFlow begins an OAuth login for the given provider. It prefers the

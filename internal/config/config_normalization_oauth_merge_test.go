@@ -6,13 +6,10 @@ import (
 )
 
 func TestSanitizeOAuthModelAlias_MergesCollidingKeysDeterministically(t *testing.T) {
-	openAPITrue := true
-	openAPIFalse := false
-
 	expected := []OAuthModelAlias{
-		{Name: "model-a", Alias: "alias-a", OpenAPI: &openAPITrue},
+		{Name: "model-a", Alias: "alias-a"},
 		{Name: "model-b", Alias: "shared-alias", Fork: true},
-		{Name: "model-c", Alias: "alias-c", OpenAPI: &openAPIFalse},
+		{Name: "model-c", Alias: "alias-c"},
 		{Name: "model-d", Alias: "alias-d"},
 	}
 
@@ -27,10 +24,10 @@ func TestSanitizeOAuthModelAlias_MergesCollidingKeysDeterministically(t *testing
 				},
 				"Gemini": {
 					{Name: "model-dup-mid", Alias: "Shared-Alias"},
-					{Name: "model-c", Alias: "alias-c", OpenAPI: &openAPIFalse},
+					{Name: "model-c", Alias: "alias-c"},
 				},
 				" gemini ": {
-					{Name: "model-a", Alias: "alias-a", OpenAPI: &openAPITrue},
+					{Name: "model-a", Alias: "alias-a"},
 					{Name: "model-b", Alias: "shared-alias", Fork: true},
 				},
 				"GEMINI": {
@@ -52,31 +49,28 @@ func TestSanitizeOAuthModelAlias_MergesCollidingKeysDeterministically(t *testing
 }
 
 func TestSanitizeOAuthSettings_MergesCollidingKeysDeterministically(t *testing.T) {
-	openAPITrue := true
-	openAPIFalse := false
-
 	// Sorted raw key order: " gemini " < "Gemini" < "gemini".
 	// Combined slice before reverse-dedup:
 	//   [model-a:100, shared:200, model-b:300, shared:400]
 	// Reverse-dedup keeps the last occurrence of "shared" at the end:
 	//   [model-a:100, model-b:300, shared:400]
 	expected := []OAuthModelSetting{
-		{Name: "model-a", MaxContextLength: 100, OpenAPI: &openAPITrue},
+		{Name: "model-a", MaxContextLength: 100},
 		{Name: "model-b", MaxContextLength: 300},
-		{Name: "shared", MaxContextLength: 400, OpenAPI: &openAPIFalse},
+		{Name: "shared", MaxContextLength: 400},
 	}
 
 	for i := 0; i < 20; i++ {
 		cfg := &Config{
 			OAuthSettings: map[string][]OAuthModelSetting{
 				"gemini": {
-					{Name: "shared", MaxContextLength: 400, OpenAPI: &openAPIFalse},
+					{Name: "shared", MaxContextLength: 400},
 				},
 				"Gemini": {
 					{Name: "model-b", MaxContextLength: 300},
 				},
 				" gemini ": {
-					{Name: "model-a", MaxContextLength: 100, OpenAPI: &openAPITrue},
+					{Name: "model-a", MaxContextLength: 100},
 					{Name: "shared", MaxContextLength: 200},
 				},
 				"GEMINI": {

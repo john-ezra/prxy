@@ -26,8 +26,6 @@ func extractResponseModelEvent(payload []byte, provider string) (model string, t
 		return extractCodexResponseModelEvent(payload)
 	case "claude":
 		return extractClaudeResponseModelEvent(data)
-	case "gemini", "gemini-interactions", "google-ultra", "vertex", "aistudio", "antigravity":
-		return extractGeminiResponseModelEvent(data)
 	default:
 		return extractGenericResponseModelEvent(data)
 	}
@@ -119,51 +117,6 @@ func extractClaudeFallbackIterationModel(iterations ojson.Result) string {
 	return strings.Clone(served)
 }
 
-// extractGeminiResponseModelEvent extracts the response model from a Google Gemini / Vertex / AIStudio response.
-func extractGeminiResponseModelEvent(data []byte) (model string, terminal bool) {
-	if !ojson.ValidBytes(data) {
-		return "", false
-	}
-	m := ojson.GetBytesNoCopy(data, "response.modelVersion")
-	if !m.Exists() || m.Type != ojson.String {
-		m = ojson.GetBytesNoCopy(data, "modelVersion")
-	}
-	if !m.Exists() || m.Type != ojson.String {
-		m = ojson.GetBytesNoCopy(data, "interaction.model")
-	}
-	if !m.Exists() || m.Type != ojson.String {
-		m = ojson.GetBytesNoCopy(data, "model")
-	}
-	var served string
-	if m.Type == ojson.String {
-		served = strings.TrimSpace(m.String())
-		if len(served) > maxResponseModelLength {
-			served = ""
-		} else {
-			served = strings.Clone(served)
-		}
-	}
-	cand := ojson.GetBytesNoCopy(data, "candidates.0.finishReason")
-	if !cand.Exists() {
-		cand = ojson.GetBytesNoCopy(data, "response.candidates.0.finishReason")
-	}
-	terminal = cand.Exists() && cand.String() != "" && !IsNonTerminalAntigravityFinishReason(cand.String())
-	if !terminal {
-		objectType := ojson.GetBytesNoCopy(data, "object").String()
-		finishReason := ojson.GetBytesNoCopy(data, "choices.0.finish_reason").String()
-		terminal = objectType == "chat.completion" || finishReason != ""
-	}
-	if !terminal {
-		eventType := ojson.GetBytesNoCopy(data, "event_type").String()
-		if eventType == "" {
-			eventType = ojson.GetBytesNoCopy(data, "type").String()
-		}
-		status := ojson.GetBytesNoCopy(data, "interaction.status").String()
-		terminal = isInteractionsTerminal(eventType, status)
-	}
-	return served, terminal
-}
-
 // extractGenericResponseModelEvent extracts the response model from standard JSON / SSE responses.
 func extractGenericResponseModelEvent(data []byte) (model string, terminal bool) {
 	if !ojson.ValidBytes(data) {
@@ -175,32 +128,6 @@ func extractGenericResponseModelEvent(data []byte) (model string, terminal bool)
 			eventType := ojson.GetBytesNoCopy(data, "type").String()
 			terminal := eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete"
 			return strings.Clone(served), terminal
-		}
-	}
-	if m := ojson.GetBytesNoCopy(data, "interaction.model"); m.Type == ojson.String {
-		served := strings.TrimSpace(m.String())
-		if len(served) <= maxResponseModelLength {
-			eventType := ojson.GetBytesNoCopy(data, "event_type").String()
-			if eventType == "" {
-				eventType = ojson.GetBytesNoCopy(data, "type").String()
-			}
-			status := ojson.GetBytesNoCopy(data, "interaction.status").String()
-			terminal := isInteractionsTerminal(eventType, status)
-			return strings.Clone(served), terminal
-		}
-	}
-	if m := ojson.GetBytesNoCopy(data, "modelVersion"); m.Type == ojson.String {
-		served := strings.TrimSpace(m.String())
-		if len(served) <= maxResponseModelLength {
-			cand := ojson.GetBytesNoCopy(data, "candidates.0.finishReason")
-			return strings.Clone(served), cand.Exists() && cand.String() != ""
-		}
-	}
-	if m := ojson.GetBytesNoCopy(data, "response.modelVersion"); m.Type == ojson.String {
-		served := strings.TrimSpace(m.String())
-		if len(served) <= maxResponseModelLength {
-			cand := ojson.GetBytesNoCopy(data, "response.candidates.0.finishReason")
-			return strings.Clone(served), cand.Exists() && cand.String() != ""
 		}
 	}
 	if m := ojson.GetBytesNoCopy(data, "message.model"); m.Type == ojson.String {
@@ -219,27 +146,11 @@ func extractGenericResponseModelEvent(data []byte) (model string, terminal bool)
 			return strings.Clone(served), terminal
 		}
 	}
-	eventType := ojson.GetBytesNoCopy(data, "event_type").String()
-	if eventType == "" {
-		eventType = ojson.GetBytesNoCopy(data, "type").String()
-	}
-	status := ojson.GetBytesNoCopy(data, "interaction.status").String()
-	if isInteractionsTerminal(eventType, status) || eventType == "message_stop" {
+	eventType := ojson.GetBytesNoCopy(data, "type").String()
+	if eventType == "message_stop" {
 		return "", true
 	}
 	return "", false
-}
-
-func isInteractionsTerminal(eventType, status string) bool {
-	switch eventType {
-	case "interaction.completed", "interaction.done", "interaction.failed", "interaction.cancelled":
-		return true
-	}
-	switch status {
-	case "completed", "incomplete", "cancelled", "failed":
-		return true
-	}
-	return false
 }
 
 // extractCodexResponseModelEvent returns the model a codex upstream reports serving, read

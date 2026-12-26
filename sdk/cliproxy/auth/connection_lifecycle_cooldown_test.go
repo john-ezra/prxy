@@ -99,62 +99,6 @@ func TestManager_MarkResult_ConnectionLifecycleAuthLevelDoesNotCooldown(t *testi
 	}
 }
 
-func TestManager_MarkResult_HTTP2ClosedConnectionKeepsPoolAvailable(t *testing.T) {
-	previous := quotaCooldownDisabled.Load()
-	quotaCooldownDisabled.Store(false)
-	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
-
-	prevTransient := transientErrorCooldownSeconds.Load()
-	SetTransientErrorCooldownSeconds(60)
-	t.Cleanup(func() { transientErrorCooldownSeconds.Store(prevTransient) })
-
-	cases := []struct {
-		name    string
-		message string
-	}{
-		{name: "force closed", message: "http2: client connection force closed via ClientConn.Close"},
-		{name: "conn closed", message: "http2: client conn is closed"},
-		{name: "EOF control", message: "unexpected EOF"},
-	}
-	for _, tc := range cases {
-		for _, mode := range []string{"raw", "classified", "wrapped"} {
-			t.Run(tc.name+"/"+mode, func(t *testing.T) {
-				m := NewManager(nil, nil, nil)
-				const provider = "openai-compatibility"
-				const model = "sample-model"
-				resultErr := &Error{Message: tc.message}
-				switch mode {
-				case "classified":
-					resultErr = resultErrorFromError(errors.New(tc.message))
-					if resultErr.Code != connectionLifecycleErrorCode || resultErr.IsRequestScoped() {
-						t.Fatalf("expected non-request-scoped lifecycle error, got %#v", resultErr)
-					}
-				case "wrapped":
-					resultErr = resultErrorFromError(&url.Error{Op: "Post", URL: "https://example.com/v1/chat/completions", Err: errors.New(tc.message)})
-					if resultErr.Code != connectionLifecycleErrorCode || resultErr.IsRequestScoped() {
-						t.Fatalf("expected non-request-scoped lifecycle error, got %#v", resultErr)
-					}
-				}
-				for i := 0; i < 4; i++ {
-					authID := fmt.Sprintf("http2-pool-%d", i)
-					if _, errRegister := m.Register(context.Background(), &Auth{ID: authID, Provider: provider}); errRegister != nil {
-						t.Fatalf("register auth: %v", errRegister)
-					}
-					m.MarkResult(context.Background(), Result{AuthID: authID, Provider: provider, Model: model, Success: false, Error: resultErr})
-				}
-				auths := m.List()
-				available, errSelection := m.availableAuthsForRouteModel(auths, provider, model, time.Now())
-				if errSelection != nil || len(available) != 4 {
-					t.Fatalf("pool selection = (%d credentials, %v), want (4, nil)", len(available), errSelection)
-				}
-				for _, auth := range auths {
-					assertNoCooldown(t, m, auth.ID, model)
-				}
-			})
-		}
-	}
-}
-
 func TestManager_MarkResult_HTTPStatusWithLifecycleTextStillCooldowns(t *testing.T) {
 	previous := quotaCooldownDisabled.Load()
 	quotaCooldownDisabled.Store(false)

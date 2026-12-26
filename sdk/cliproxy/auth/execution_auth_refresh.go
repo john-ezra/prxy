@@ -10,7 +10,6 @@ import (
 	"time"
 
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	log "github.com/sirupsen/logrus"
@@ -50,36 +49,6 @@ func rejectedAccessTokenFromContext(ctx context.Context) string {
 	token, _ := ctx.Value(rejectedAccessTokenContextKey{}).(string)
 	return strings.TrimSpace(token)
 }
-
-// cachedAntigravityRevokedGrantError re-attaches the trusted TerminalOAuthGrantError
-// sentinel when returning a previously verified revoked-grant failure from auth state.
-type cachedAntigravityRevokedGrantError struct {
-	err error
-}
-
-func (e cachedAntigravityRevokedGrantError) Error() string {
-	if e.err != nil {
-		return e.err.Error()
-	}
-	return string(antigravity.TerminalOAuthGrantError("invalid_grant"))
-}
-
-func (e cachedAntigravityRevokedGrantError) Unwrap() []error {
-	if e.err != nil {
-		return []error{e.err, antigravity.TerminalOAuthGrantError("invalid_grant")}
-	}
-	return []error{antigravity.TerminalOAuthGrantError("invalid_grant")}
-}
-
-func (e cachedAntigravityRevokedGrantError) StatusCode() int {
-	if code := statusCodeFromError(e.err); code > 0 {
-		return code
-	}
-	return http.StatusUnauthorized
-}
-
-func (e cachedAntigravityRevokedGrantError) IsTerminalUnauthorized() bool { return true }
-func (e cachedAntigravityRevokedGrantError) IsCredentialScoped() bool     { return true }
 
 type executionAuthRefreshOptions struct {
 	holdRefreshLock bool
@@ -159,17 +128,11 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 			return nil, errCtx
 		}
 
-		if errOwnership := verifyAntigravityRequestCredential(callCtx, auth.Provider, auth, false); errOwnership != nil {
-			return nil, errOwnership
-		}
 		id := strings.TrimSpace(auth.ID)
 		if opts.ephemeral || id == "" || (m.HomeEnabled() && auth.RegistrationEpoch == 0) {
 			updated, errRefresh := refresh(callCtx, auth)
 			if errRefresh != nil {
 				return nil, errRefresh
-			}
-			if errOwnership := verifyPreparedAntigravityCredential(callCtx, auth.Provider, auth, updated); errOwnership != nil {
-				return nil, errOwnership
 			}
 			if updated != nil && opts.onAuthUpdated != nil {
 				opts.onAuthUpdated(updated.Clone())
@@ -194,8 +157,6 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 		if current != nil {
 			latest = current.Clone()
 		}
-		pendingJob := m.refreshJobs[id]
-		isJobPending := latest != nil && pendingJob != nil && latest.NextRefreshAfter.Equal(pendingJob.pendingUntil)
 		m.mu.RUnlock()
 
 		strictVersion := opts.expectedVersion != nil && *opts.expectedVersion != 0
@@ -209,9 +170,6 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 			updated, errRefresh := refresh(callCtx, auth)
 			if errRefresh != nil {
 				return nil, errRefresh
-			}
-			if errOwnership := verifyPreparedAntigravityCredential(callCtx, auth.Provider, auth, updated); errOwnership != nil {
-				return nil, errOwnership
 			}
 			if updated != nil && opts.onAuthUpdated != nil {
 				opts.onAuthUpdated(updated.Clone())
@@ -235,50 +193,11 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 			return nil, errVerifyCredentialSuperseded
 		}
 
-		if errOwnership := verifyPreparedAntigravityCredential(callCtx, auth.Provider, auth, latest); errOwnership != nil {
-			return nil, errOwnership
-		}
-		forceRefresh := IsForceRefreshContext(callCtx)
-		if !forceRefresh && !m.HomeEnabled() && isAntigravityProvider(latest.Provider) {
-			if authHasUnchangedRejectedRefreshToken(latest) {
-				var baseErr error
-				if latest.RefreshError != nil {
-					baseErr = latest.RefreshError
-				} else if latest.LastError != nil {
-					baseErr = latest.LastError
-				} else {
-					baseErr = &Error{Code: "unauthorized", Message: "refresh token previously rejected; re-authentication required", HTTPStatus: http.StatusUnauthorized}
-				}
-				verifiedRevokedGrant := latest.RefreshError != nil && strings.EqualFold(strings.TrimSpace(latest.RefreshError.Code), antigravityTerminalOAuthGrantCode)
-				resultErr := baseErr
-				if verifiedRevokedGrant {
-					resultErr = cachedAntigravityRevokedGrantError{err: baseErr}
-				}
-				if failedToken := rejectedAccessTokenFromContext(callCtx); failedToken != "" {
-					var credVer uint64
-					if strictVersion {
-						credVer = *opts.expectedVersion
-					}
-					if errRec := m.recordRefreshFailure(callCtx, id, latest.Clone(), failedToken, credVer, false, time.Now(), resultErr); errors.Is(errRec, errVerifyCredentialSuperseded) {
-						return nil, errRec
-					}
-				}
-				if verifiedRevokedGrant {
-					allowAntigravityUnboundFailoverOnRevokedGrant(callCtx)
-				}
-				return nil, resultErr
-			}
-			if rejectedAccessTokenFromContext(callCtx) == "" {
-				if errDeferred := antigravityDeferredRefreshError(latest, isJobPending, time.Now()); errDeferred != nil {
-					return nil, errDeferred
-				}
-			}
-		}
 		base := latest.Clone()
 		updated, errRefresh := refresh(callCtx, base.Clone())
 		if errRefresh != nil {
 			statusCode := statusCodeFromError(errRefresh)
-			terminalOrRevoked := isTerminalRefreshError(base, errRefresh) || isAntigravityRevokedGrantError(errRefresh)
+			terminalOrRevoked := isTerminalRefreshError(base, errRefresh)
 			_, preFlightCtxErr := unwrapPreFlightContextError(errRefresh)
 			callerDeadlineExceeded := errors.Is(errRefresh, context.DeadlineExceeded) &&
 				callCtx != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded)
@@ -302,9 +221,6 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 					return nil, errRec
 				}
 			}
-			if isAntigravityProvider(base.Provider) && isAntigravityRevokedGrantError(errRefresh) {
-				allowAntigravityUnboundFailoverOnRevokedGrant(callCtx)
-			}
 			return nil, errRefresh
 		}
 		if updated == nil {
@@ -315,10 +231,6 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 				return nil, errCtx
 			}
 			return latest, nil
-		}
-
-		if errOwnership := verifyPreparedAntigravityCredential(callCtx, auth.Provider, base, updated); errOwnership != nil {
-			return nil, errOwnership
 		}
 
 		now := time.Now()
@@ -390,9 +302,6 @@ func (m *Manager) withExecutionAuthRefresh(ctx context.Context, opts executionAu
 			if len(projections) > 0 {
 				registry.GetGlobalRegistry().ApplyClientModelProjections(id, regEpoch, saved.Generation, projections)
 			}
-		}
-		if errOwnership := verifyPreparedAntigravityCredential(callCtx, auth.Provider, auth, saved); errOwnership != nil {
-			return nil, errOwnership
 		}
 		if opts.onAuthUpdated != nil {
 			opts.onAuthUpdated(saved.Clone())

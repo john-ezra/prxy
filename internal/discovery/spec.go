@@ -37,30 +37,24 @@ const (
 	legacyKeyNodeRole    = "node_role"
 	legacyKeyOpenAI      = "api_openai"
 	legacyKeyAnthropic   = "api_anthropic"
-	legacyKeyGemini      = "api_gemini"
 )
 
 // protocolRoute maps a protocol token to its standard route below the gateway mount path.
 type protocolRoute struct {
-	version     string // Versioned prefix below path, e.g. /v1 or /v1beta
+	version     string // Versioned prefix below path, e.g. /v1
 	suffix      string // Operation route below the versioned prefix
 	legacyField string // Legacy api_* key that carried the versioned base path
 }
 
 var protocolRoutes = map[string]protocolRoute{
 	"chat-completions": {version: "/v1", suffix: "/chat/completions", legacyField: legacyKeyOpenAI},
-	"completions":      {version: "/v1", suffix: "/completions", legacyField: legacyKeyOpenAI},
 	"responses":        {version: "/v1", suffix: "/responses", legacyField: legacyKeyOpenAI},
 	"responses-ws":     {version: "/v1", suffix: "/responses", legacyField: legacyKeyOpenAI},
 	"realtime":         {version: "/v1", suffix: "/realtime", legacyField: legacyKeyOpenAI},
 	"images":           {version: "/v1", suffix: "/images/generations", legacyField: legacyKeyOpenAI},
-	"videos":           {version: "/v1", suffix: "/videos", legacyField: legacyKeyOpenAI},
-	"audio":            {version: "/v1", suffix: "/audio/speech", legacyField: legacyKeyOpenAI},
 	"search":           {version: "/v1", suffix: "/alpha/search", legacyField: legacyKeyOpenAI},
 	"messages":         {version: "/v1", suffix: "/messages", legacyField: legacyKeyAnthropic},
 	"count-tokens":     {version: "/v1", suffix: "/messages/count_tokens", legacyField: legacyKeyAnthropic},
-	"generate-content": {version: "/v1beta", suffix: "/models/{model}:generateContent", legacyField: legacyKeyGemini},
-	"interactions":     {version: "/v1beta", suffix: "/interactions", legacyField: legacyKeyGemini},
 }
 
 // printableTXTASCII checks bytes without Unicode folding or whitespace normalization.
@@ -90,7 +84,7 @@ func DefaultTXTOptions() TXTOptions {
 	return TXTOptions{
 		Path:         defaultMountPath,
 		Product:      ProductCPA,
-		Protocols:    []string{"chat-completions", "responses", "messages", "generate-content", "interactions"},
+		Protocols:    []string{"chat-completions", "responses", "messages"},
 		TLS:          false,
 		AuthRequired: true,
 		AuthMethods:  []string{"api_key"},
@@ -364,7 +358,7 @@ func applyLegacyTXTMetadata(svc *DiscoveredService, parsed map[string]string) bo
 	svc.AuthMethods = parseTXTList(parsed[legacyKeyAuthMethods])
 	if _, present := parsed[txtKeyProtocols]; !present {
 		// A base path does not imply support for any particular operation.
-		for _, key := range []string{legacyKeyOpenAI, legacyKeyAnthropic, legacyKeyGemini} {
+		for _, key := range []string{legacyKeyOpenAI, legacyKeyAnthropic} {
 			if base := validateMountPath(parsed[key]); base != "" {
 				svc.Endpoints[key] = base
 			}

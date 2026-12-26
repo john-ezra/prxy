@@ -10,7 +10,6 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 type customJSONMarshalerTestValue struct {
@@ -344,26 +343,4 @@ func TestPayloadLargeBase64ZeroCopyAllocations(t *testing.T) {
 			t.Fatalf("ApplyPayloadConfigWithRequestDoc allocated %d B/op on 1.5 MiB base64 payload, want <= 32768 B/op", res.AllocedBytesPerOp())
 		}
 	})
-}
-
-func TestClaudeInputTokenStateReleasesOriginalRequest(t *testing.T) {
-	large := []byte(`{"messages":[{"role":"user","content":"hello"}]}`)
-
-	disabled := NewClaudeInputTokenState(sdktranslator.FormatGemini, sdktranslator.FormatGemini, sdktranslator.FormatGemini, large)
-	if disabled.originalRequest != nil {
-		t.Fatal("disabled ClaudeInputTokenState retained originalRequest")
-	}
-
-	enabled := NewClaudeInputTokenState(sdktranslator.FormatClaude, sdktranslator.FormatGemini, sdktranslator.FormatClaude, large)
-	if enabled.originalRequest == nil {
-		t.Fatal("enabled ClaudeInputTokenState should retain originalRequest until message_start")
-	}
-	msgStart := []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":123}}}\n\n")
-	_ = enabled.FinalizeTranslatedUsage(t.Context(), sdktranslator.FormatClaude, [][]byte{msgStart}, nil)
-	if !enabled.handled {
-		t.Fatal("expected message_start to mark state handled")
-	}
-	if enabled.originalRequest != nil {
-		t.Fatal("handled ClaudeInputTokenState still retained originalRequest")
-	}
 }

@@ -786,9 +786,6 @@ func (a *executorAdapter) prepareExecutorCall(ctx context.Context, req coreexecu
 	if inputRequested != "" && inputRequested != inputFormat {
 		if local {
 			doc := ojson.NewDoc(req.Payload)
-			if inner := doc.Get("request"); inputRequested == sdktranslator.FormatGemini && inner.IsObject() && !doc.Get("contents").Exists() {
-				doc = ojson.NewDocString(inner.Raw)
-			}
 			setLocalExecutorBodyModel(doc, baseModel)
 			req.Payload = doc.Bytes()
 		}
@@ -821,12 +818,7 @@ func (a *executorAdapter) prepareExecutorCall(ctx context.Context, req coreexecu
 	} else if (hasPluginThinkingTarget || a.homeAuthProvider != "") && nativeReq.Model != "" && doc.Get("model").Exists() {
 		_ = helps.SetStringIfDifferentDoc(doc, "model", nativeReq.Model)
 	}
-	innerRequest := doc.Get("request")
-	wrappedGemini := inputFormat == sdktranslator.FormatGemini && innerRequest.IsObject() && !doc.Get("contents").Exists()
 	thinkingDoc := doc
-	if local && wrappedGemini {
-		thinkingDoc = ojson.NewDocString(innerRequest.Raw)
-	}
 	if thinkingDoc.Len() > 0 {
 		if errThinking := helps.ApplyRequestThinkingWithModelInfoDoc(
 			thinkingDoc,
@@ -839,11 +831,6 @@ func (a *executorAdapter) prepareExecutorCall(ctx context.Context, req coreexecu
 			updatesChanged,
 		); errThinking != nil {
 			return preparedExecutorCall{}, errThinking
-		}
-	}
-	if thinkingDoc != doc {
-		if errSet := doc.SetRaw("request", thinkingDoc.String()); errSet != nil {
-			return preparedExecutorCall{}, errSet
 		}
 	}
 	// User payload rules are the last host-side mutation before the plugin sees
@@ -859,9 +846,6 @@ func (a *executorAdapter) prepareExecutorCall(ctx context.Context, req coreexecu
 				finalizeOpts.Metadata = mergeExecutorMetadata(req.Metadata, opts.Metadata)
 			}
 			root := ""
-			if inputFormat == sdktranslator.FormatAntigravity || wrappedGemini {
-				root = "request"
-			}
 			finalize := helps.NewPayloadFinalizer(cfg, a.provider, baseModel, inputFormat.String(), root, originalTranslated, req, finalizeOpts)
 			helps.FinalizePayloadDoc(helps.WithPayloadFinalizer(context.Background(), finalize), doc)
 		}
@@ -1835,12 +1819,6 @@ func pluginExecutorTokenCount(format sdktranslator.Format, payload []byte) (int6
 	}
 	// response.usage.input_tokens is the native Codex count shape.
 	paths := []string{"usage.prompt_tokens", "input_tokens", "response.usage.input_tokens", "totalTokens", "total_tokens"}
-	switch format {
-	case sdktranslator.FormatGemini:
-		paths = []string{"totalTokens", "usageMetadata.promptTokenCount", "input_tokens", "total_tokens"}
-	case sdktranslator.FormatInteractions:
-		paths = []string{"totalTokens", "usageMetadata.promptTokenCount", "total_input_tokens", "usage.total_input_tokens", "input_tokens", "usage.input_tokens", "total_tokens", "usage.total_tokens"}
-	}
 	for _, path := range paths {
 		value := ojson.GetBytesNoCopy(payload, path)
 		if value.Exists() && value.Type == ojson.Number {

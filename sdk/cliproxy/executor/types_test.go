@@ -16,11 +16,3 @@ func TestResponseFormatOrSourceUsesExplicitResponseFormat(t *testing.T) {
 		t.Fatalf("ResponseFormatOrSource() = %q, want %q", got, sdktranslator.FormatClaude)
 	}
 }
-
-func TestResponseFormatOrSourceFallsBackToSourceFormat(t *testing.T) {
-	opts := Options{SourceFormat: sdktranslator.FormatGemini}
-
-	if got := ResponseFormatOrSource(opts); got != sdktranslator.FormatGemini {
-		t.Fatalf("ResponseFormatOrSource() = %q, want %q", got, sdktranslator.FormatGemini)
-	}
-}

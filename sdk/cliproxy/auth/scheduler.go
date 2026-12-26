@@ -536,7 +536,7 @@ func (s *authScheduler) pickSingleWithStrategy(ctx context.Context, provider, mo
 
 func providerPrefersWebsocketTransport(providerKey string) bool {
 	switch strings.ToLower(strings.TrimSpace(providerKey)) {
-	case "codex", "xai":
+	case "codex":
 		return true
 	default:
 		return false
@@ -841,7 +841,7 @@ func (m *modelScheduler) hasImageGenerationDisabledCandidateLocked(eligibility a
 		if pinnedAuthID != "" && entry.auth.ID != pinnedAuthID {
 			continue
 		}
-		if eligibility.disallowsForImageGeneration(entry.auth) && entry.auth.allowsModelProtocol(model, eligibility.decisions) {
+		if eligibility.disallowsForImageGeneration(entry.auth) {
 			return true
 		}
 	}

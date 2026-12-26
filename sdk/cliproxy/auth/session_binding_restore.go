@@ -88,40 +88,6 @@ func ExplicitSessionReleaseKeys(sessionID string, extraSessionIDs ...string) []s
 	return keys
 }
 
-func verifiedAliasSessionKeys(canonicalID string, aliasIDs []string) []string {
-	if canonicalID == "" || len(aliasIDs) == 0 {
-		return nil
-	}
-	canonicalKey := ExplicitSessionKey(canonicalID)
-	seen := make(map[string]struct{}, len(aliasIDs))
-	if canonicalKey != "" {
-		seen[canonicalKey] = struct{}{}
-	}
-	keys := make([]string, 0, len(aliasIDs))
-	for _, aliasID := range aliasIDs {
-		if aliasID == "" || aliasID == canonicalID {
-			continue
-		}
-		if !cliproxysession.IsVerifiedAntigravityFNVAlias(canonicalID, aliasID) &&
-			!cliproxysession.IsVerifiedAntigravityFNVAlias(aliasID, canonicalID) {
-			continue
-		}
-		key := ExplicitSessionKey(aliasID)
-		if key == "" {
-			continue
-		}
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		keys = append(keys, key)
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	return keys
-}
-
 func writeFramedHashField(hasher interface{ Write([]byte) (int, error) }, value string) {
 	var lenBuf [8]byte
 	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(value)))

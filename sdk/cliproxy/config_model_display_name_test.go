@@ -24,38 +24,11 @@ func TestBuildConfigModelsDisplayName(t *testing.T) {
 			},
 		},
 		{
-			name: "gemini",
-			want: "Gemini Catalog Name",
-			got: func() *ModelInfo {
-				return buildGeminiConfigModels(&config.GeminiKey{Models: []config.GeminiModel{{
-					Name: "gemini-upstream", Alias: "gemini-catalog", DisplayName: "Gemini Catalog Name",
-				}}})[0]
-			},
-		},
-		{
-			name: "vertex",
-			want: "Vertex Catalog Name",
-			got: func() *ModelInfo {
-				return buildVertexCompatConfigModels(&config.VertexCompatKey{Models: []config.VertexCompatModel{{
-					Name: "vertex-upstream", Alias: "vertex-catalog", DisplayName: "Vertex Catalog Name",
-				}}})[0]
-			},
-		},
-		{
 			name: "codex",
 			want: "Codex Catalog Name",
 			got: func() *ModelInfo {
 				return buildCodexConfigModels(&config.CodexKey{Models: []config.CodexModel{{
 					Name: "gpt-5.5", Alias: "gpt-5.5", DisplayName: "Codex Catalog Name",
-				}}})[0]
-			},
-		},
-		{
-			name: "xai",
-			want: "xAI Catalog Name",
-			got: func() *ModelInfo {
-				return buildXAIConfigModels(&config.XAIKey{Models: []config.XAIModel{{
-					Name: "grok-4.5", Alias: "grok-latest", DisplayName: "xAI Catalog Name",
 				}}})[0]
 			},
 		},
@@ -101,7 +74,6 @@ func TestBuildCodexConfigModelsSelectsDefaultsOrConfiguredModels(t *testing.T) {
 
 func TestBuildCodexConfigModelsInheritsStaticThinking(t *testing.T) {
 	for _, tt := range []struct{ id, channel string }{
-		{"mai-code-2-flash", "copilot"},
 		{"claude-sonnet-5", "claude"},
 	} {
 		t.Run(tt.id, func(t *testing.T) {

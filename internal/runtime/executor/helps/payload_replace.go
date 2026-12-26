@@ -42,7 +42,7 @@ func compilePayloadReplaceRegex(pattern string) (*regexp.Regexp, error) {
 func replacePayloadTextDoc(doc *ojson.Doc, protocol, root string, rule *config.PayloadReplaceRule, ruleIndex int, noteWrite func(string)) bool {
 	pathTarget := len(rule.Target.Paths) > 0
 	var arrayPath, systemPath string
-	var gemini, responses bool
+	var responses bool
 	if !pathTarget {
 		switch rule.Target.Role {
 		case "system", "developer", "user":
@@ -56,17 +56,10 @@ func replacePayloadTextDoc(doc *ojson.Doc, protocol, root string, rule *config.P
 		case "claude":
 			arrayPath = buildPayloadPath(root, "messages")
 			systemPath = buildPayloadPath(root, "system")
-		case "codex", "responses", "response", "openai-response", "openai-responses", "meta":
+		case "codex", "responses", "response", "openai-response", "openai-responses":
 			arrayPath = buildPayloadPath(root, "input")
 			systemPath = buildPayloadPath(root, "instructions")
 			responses = true
-		case "gemini", "antigravity":
-			arrayPath = buildPayloadPath(root, "contents")
-			systemPath = buildPayloadPath(root, "systemInstruction")
-			if !doc.Get(systemPath).Exists() {
-				systemPath = buildPayloadPath(root, "system_instruction")
-			}
-			gemini = true
 		default:
 			return false
 		}
@@ -143,19 +136,13 @@ func replacePayloadTextDoc(doc *ojson.Doc, protocol, root string, rule *config.P
 		// Build paths only after all replacements produce an actual text change.
 		path := basePath
 		if messageIndex >= 0 {
-			if gemini {
-				path = basePath + "." + strconv.Itoa(messageIndex) + ".parts." + strconv.Itoa(blockIndex) + ".text"
-			} else if blockIndex >= 0 {
+			if blockIndex >= 0 {
 				path = basePath + "." + strconv.Itoa(messageIndex) + ".content." + strconv.Itoa(blockIndex) + ".text"
 			} else {
 				path = basePath + "." + strconv.Itoa(messageIndex) + ".content"
 			}
 		} else if blockIndex >= 0 {
-			if gemini {
-				path = basePath + ".parts." + strconv.Itoa(blockIndex) + ".text"
-			} else {
-				path = basePath + "." + strconv.Itoa(blockIndex) + ".text"
-			}
+			path = basePath + "." + strconv.Itoa(blockIndex) + ".text"
 		}
 		changes = append(changes, textChange{path: path, value: updated})
 	}
@@ -171,18 +158,6 @@ func replacePayloadTextDoc(doc *ojson.Doc, protocol, root string, rule *config.P
 				typ := block.Get("type").String()
 				if typ == "text" || (responses && typ == "input_text") {
 					collectChange(text.String(), basePath, messageIndex, int(blockIndex.Int()))
-				}
-				return true
-			})
-		}
-	}
-	collectParts := func(parts ojson.Result, basePath string, messageIndex int) {
-		if parts.IsArray() {
-			parts.ForEach(func(partIndex, part ojson.Result) bool {
-				text := part.Get("text")
-				if part.IsObject() && text.Type == ojson.String && !part.Get("thought").Bool() &&
-					!part.Get("functionCall").Exists() && !part.Get("functionResponse").Exists() {
-					collectChange(text.String(), basePath, messageIndex, int(partIndex.Int()))
 				}
 				return true
 			})
@@ -224,11 +199,7 @@ func replacePayloadTextDoc(doc *ojson.Doc, protocol, root string, rule *config.P
 			if system := doc.Get(systemPath); system.Exists() {
 				position++
 				if rule.Target.All || selected[position] {
-					if gemini {
-						collectParts(system.Get("parts"), systemPath, -1)
-					} else {
-						collectContent(system, systemPath, -1)
-					}
+					collectContent(system, systemPath, -1)
 				}
 			}
 		}
@@ -253,11 +224,7 @@ func replacePayloadTextDoc(doc *ojson.Doc, protocol, root string, rule *config.P
 					return keepScanning
 				}
 				messageIndex := int(index.Int())
-				if gemini {
-					collectParts(message.Get("parts"), arrayPath, messageIndex)
-				} else {
-					collectContent(message.Get("content"), arrayPath, messageIndex)
-				}
+				collectContent(message.Get("content"), arrayPath, messageIndex)
 				return keepScanning
 			})
 		}

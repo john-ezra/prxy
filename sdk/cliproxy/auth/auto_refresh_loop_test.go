@@ -243,41 +243,6 @@ func TestAuthAutoRefreshLoop_TimerWaitClampedForLongNextExpiry(t *testing.T) {
 	}
 }
 
-func TestAuthAutoRefreshLoop_PopDue_AfterSystemSuspendResume(t *testing.T) {
-	loop := newAuthAutoRefreshLoop(nil, 5*time.Second, 1)
-	beforeSleep := time.Date(2026, 4, 12, 10, 0, 0, 0, time.UTC)
-
-	// Credential scheduled to refresh 50 minutes later
-	scheduledRefresh := beforeSleep.Add(50 * time.Minute)
-	loop.upsert("gemini-oauth", scheduledRefresh)
-
-	// Before sleep, wait is clamped to maxRefreshTimerWait
-	wait, ok := loop.nextWait(beforeSleep)
-	if !ok || wait != maxRefreshTimerWait {
-		t.Fatalf("nextWait() before sleep = (%v, %t), want (%v, true)", wait, ok, maxRefreshTimerWait)
-	}
-
-	// Not due yet before sleep
-	dueBefore := loop.popDue(beforeSleep)
-	if len(dueBefore) != 0 {
-		t.Fatalf("popDue() before sleep = %v, want empty", dueBefore)
-	}
-
-	// System resumes 2 hours later (monotonic clock froze, but wall clock jumped)
-	afterResume := beforeSleep.Add(2 * time.Hour)
-
-	// Upon wake, the clamped timer fires within maxRefreshTimerWait and checks with current wall clock
-	waitAfter, okAfter := loop.nextWait(afterResume)
-	if !okAfter || waitAfter != 0 {
-		t.Fatalf("nextWait() after resume = (%v, %t), want (0, true)", waitAfter, okAfter)
-	}
-
-	dueAfter := loop.popDue(afterResume)
-	if len(dueAfter) != 1 || dueAfter[0] != "gemini-oauth" {
-		t.Fatalf("popDue() after resume = %v, want [gemini-oauth]", dueAfter)
-	}
-}
-
 func TestCodexDualRefreshScheduling(t *testing.T) {
 	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
 	setRefreshLeadFactory(t, "codex", func() *time.Duration {

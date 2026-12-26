@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -10,7 +9,6 @@ import (
 
 	homekv "github.com/router-for-me/CLIProxyAPI/v8/internal/home"
 	internalsignature "github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
-	log "github.com/sirupsen/logrus"
 )
 
 const testModelName = "claude-sonnet-4-5"
@@ -216,61 +214,6 @@ func TestClearSignatureCacheHomeDoesNotPrefixDelete(t *testing.T) {
 	}
 }
 
-func TestGetCachedSignatureRequiredGeminiEmptyThinkingSentinel(t *testing.T) {
-	client := newFakeSignatureKVClient()
-	client.getErr = errors.New("get should not be called")
-	useFakeSignatureKVClient(t, client, true, nil)
-
-	got, errGet := GetCachedSignatureRequired(context.Background(), "gemini-3-pro-preview", "")
-	if errGet != nil {
-		t.Fatalf("GetCachedSignatureRequired() error = %v", errGet)
-	}
-	if got != "skip_thought_signature_validator" {
-		t.Fatalf("GetCachedSignatureRequired() = %q, want Gemini sentinel", got)
-	}
-	if client.getCount != 0 {
-		t.Fatalf("KVGet count = %d, want 0", client.getCount)
-	}
-}
-
-func TestGetCachedSignatureRequiredGeminiEmptyBoundScopeSentinel(t *testing.T) {
-	client := newFakeSignatureKVClient()
-	client.getErr = errors.New("get should not be called")
-	useFakeSignatureKVClient(t, client, true, nil)
-
-	for _, tc := range []struct {
-		name string
-		ctx  context.Context
-		text string
-	}{
-		{name: "required scope with thinking", ctx: RequireSignatureCacheScope(context.Background()), text: "reasoning"},
-		{name: "required scope without thinking", ctx: RequireSignatureCacheScope(context.Background())},
-		{name: "explicit empty scope with thinking", ctx: WithSignatureCacheScope(context.Background(), ""), text: "reasoning"},
-		{name: "explicit empty scope without thinking", ctx: WithSignatureCacheScope(context.Background(), "")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, errGet := GetCachedSignatureRequired(tc.ctx, "gemini-2.5-pro", tc.text)
-			if errGet != nil {
-				t.Fatalf("GetCachedSignatureRequired() error = %v", errGet)
-			}
-			if got != "skip_thought_signature_validator" {
-				t.Fatalf("GetCachedSignatureRequired() = %q, want Gemini sentinel", got)
-			}
-		})
-	}
-
-	got, errGet := GetCachedSignatureRequired(RequireSignatureCacheScope(context.Background()), testModelName, "reasoning")
-	if errGet != nil {
-		t.Fatalf("non-Gemini GetCachedSignatureRequired() error = %v", errGet)
-	}
-	if got != "" {
-		t.Fatalf("non-Gemini GetCachedSignatureRequired() = %q, want cache miss", got)
-	}
-	if client.getCount != 0 {
-		t.Fatalf("KVGet count = %d, want 0", client.getCount)
-	}
-}
-
 func TestSignatureCacheScopesEntries(t *testing.T) {
 	ClearSignatureCache("")
 	text := "same thinking"
@@ -298,25 +241,6 @@ func TestSignatureCacheHomeKeysIncludeScope(t *testing.T) {
 	keyB := signatureKVKeyScoped(testModelName, "account-b\x00project-b", text)
 	if keyA == keyB || keyA == signatureKVKey(testModelName, text) {
 		t.Fatalf("signature scopes did not isolate Home keys: A=%q B=%q legacy=%q", keyA, keyB, signatureKVKey(testModelName, text))
-	}
-}
-
-func TestCacheSignature_DifferentModelGroups(t *testing.T) {
-	ClearSignatureCache("")
-
-	text := "Same text across models"
-	sig1 := "signature1_1234567890123456789012345678901234567890123456"
-	sig2 := "signature2_1234567890123456789012345678901234567890123456"
-
-	geminiModel := "gemini-3-pro-preview"
-	CacheSignature(testModelName, text, sig1)
-	CacheSignature(geminiModel, text, sig2)
-
-	if GetCachedSignature(testModelName, text) != sig1 {
-		t.Error("Claude signature mismatch")
-	}
-	if GetCachedSignature(geminiModel, text) != sig2 {
-		t.Error("Gemini signature mismatch")
 	}
 }
 
@@ -404,7 +328,6 @@ func TestHasValidSignature(t *testing.T) {
 		{"49 chars - invalid", testModelName, "1234567890123456789012345678901234567890123456789", false},
 		{"empty string", testModelName, "", false},
 		{"short signature", testModelName, "abc", false},
-		{"gemini sentinel", "gemini-3-pro-preview", "skip_thought_signature_validator", true},
 	}
 
 	for _, tt := range tests {
@@ -424,7 +347,6 @@ func TestSignatureCacheModelGroupIsCaseInsensitive(t *testing.T) {
 	}{
 		{model: "GPT-5.1-Codex", group: "gpt"},
 		{model: "Claude-Sonnet-4-5", group: "claude"},
-		{model: "Gemini-2.5-Pro", group: "gemini"},
 	} {
 		t.Run(tc.group, func(t *testing.T) {
 			if got := GetModelGroup(tc.model); got != tc.group {
@@ -434,16 +356,6 @@ func TestSignatureCacheModelGroupIsCaseInsensitive(t *testing.T) {
 				t.Fatalf("signature keys differ by model case for %q", tc.model)
 			}
 		})
-	}
-
-	const signature = "signature12345678901234567890123456789012345678901234567890"
-	ClearSignatureCache("")
-	CacheSignature("gemini-2.5-pro", "thinking", signature)
-	if got := GetCachedSignature("Gemini-2.5-Pro", "thinking"); got != signature {
-		t.Fatalf("GetCachedSignature() = %q, want %q", got, signature)
-	}
-	if !HasValidSignature("Gemini-2.5-Pro", "skip_thought_signature_validator") {
-		t.Fatal("Gemini sentinel is invalid for mixed-case model")
 	}
 }
 
@@ -517,93 +429,6 @@ func TestCacheSignature_ExpirationLogic(t *testing.T) {
 	_ = time.Now() // Acknowledge we're not testing time passage
 }
 
-func TestSignatureModeSetters_LogAtInfoLevel(t *testing.T) {
-	logger := log.StandardLogger()
-	previousOutput := logger.Out
-	previousLevel := logger.Level
-	previousCache := SignatureCacheEnabled()
-	previousStrict := SignatureBypassStrictMode()
-	SetSignatureCacheEnabled(true)
-	SetSignatureBypassStrictMode(false)
-	buffer := &bytes.Buffer{}
-	log.SetOutput(buffer)
-	log.SetLevel(log.InfoLevel)
-	t.Cleanup(func() {
-		log.SetOutput(previousOutput)
-		log.SetLevel(previousLevel)
-		SetSignatureCacheEnabled(previousCache)
-		SetSignatureBypassStrictMode(previousStrict)
-	})
-
-	SetSignatureCacheEnabled(false)
-	SetSignatureBypassStrictMode(true)
-	SetSignatureBypassStrictMode(false)
-
-	output := buffer.String()
-	if !strings.Contains(output, "antigravity signature cache DISABLED") {
-		t.Fatalf("expected info output for disabling signature cache, got: %q", output)
-	}
-	if strings.Contains(output, "strict mode (protobuf tree)") {
-		t.Fatalf("expected strict bypass mode log to stay below info level, got: %q", output)
-	}
-	if strings.Contains(output, "basic mode (R/E + 0x12)") {
-		t.Fatalf("expected basic bypass mode log to stay below info level, got: %q", output)
-	}
-}
-
-func TestSignatureModeSetters_DoNotRepeatSameStateLogs(t *testing.T) {
-	logger := log.StandardLogger()
-	previousOutput := logger.Out
-	previousLevel := logger.Level
-	previousCache := SignatureCacheEnabled()
-	previousStrict := SignatureBypassStrictMode()
-	SetSignatureCacheEnabled(false)
-	SetSignatureBypassStrictMode(true)
-	buffer := &bytes.Buffer{}
-	log.SetOutput(buffer)
-	log.SetLevel(log.InfoLevel)
-	t.Cleanup(func() {
-		log.SetOutput(previousOutput)
-		log.SetLevel(previousLevel)
-		SetSignatureCacheEnabled(previousCache)
-		SetSignatureBypassStrictMode(previousStrict)
-	})
-
-	SetSignatureCacheEnabled(false)
-	SetSignatureBypassStrictMode(true)
-
-	if buffer.Len() != 0 {
-		t.Fatalf("expected repeated setter calls with unchanged state to stay silent, got: %q", buffer.String())
-	}
-}
-
-func TestSignatureBypassStrictMode_LogsAtDebugLevel(t *testing.T) {
-	logger := log.StandardLogger()
-	previousOutput := logger.Out
-	previousLevel := logger.Level
-	previousStrict := SignatureBypassStrictMode()
-	SetSignatureBypassStrictMode(false)
-	buffer := &bytes.Buffer{}
-	log.SetOutput(buffer)
-	log.SetLevel(log.DebugLevel)
-	t.Cleanup(func() {
-		log.SetOutput(previousOutput)
-		log.SetLevel(previousLevel)
-		SetSignatureBypassStrictMode(previousStrict)
-	})
-
-	SetSignatureBypassStrictMode(true)
-	SetSignatureBypassStrictMode(false)
-
-	output := buffer.String()
-	if !strings.Contains(output, "strict mode (protobuf tree)") {
-		t.Fatalf("expected debug output for strict bypass mode, got: %q", output)
-	}
-	if !strings.Contains(output, "basic mode (R/E + 0x12)") {
-		t.Fatalf("expected debug output for basic bypass mode, got: %q", output)
-	}
-}
-
 func TestGetModelGroup_AnthropicAliases(t *testing.T) {
 	for _, model := range []string{
 		"claude-sonnet-5-5",
@@ -623,7 +448,6 @@ func TestGetModelGroup_AnthropicAliases(t *testing.T) {
 		model string
 		want  string
 	}{
-		{model: "gemini-4-carbon-high", want: "gemini"},
 		{model: "gpt-5", want: "gpt"},
 		{model: "my-opus-model", want: "my-opus-model"},
 		{model: "fable", want: "fable"},
@@ -650,11 +474,6 @@ func TestGetModelGroup_NamespacedParityWithSignatureProvider(t *testing.T) {
 		{model: "provider:opus-4-6", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		{model: "gpt-router:opus-4-6", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		{model: "gpt-router:opus-4-6:thinking", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
-		{model: "provider/gemini-3-flash:high", wantGroup: "gemini", wantProvider: internalsignature.SignatureProviderGemini},
-		{model: "claude-router/gemini-3-flash:high", wantGroup: "gemini", wantProvider: internalsignature.SignatureProviderGemini},
-		{model: "gpt-router/gemini-2.5-pro", wantGroup: "gemini", wantProvider: internalsignature.SignatureProviderGemini},
-		{model: "openai-proxy/gemini-3-pro-preview", wantGroup: "gemini", wantProvider: internalsignature.SignatureProviderGemini},
-		{model: "claude-router/gemini-2.5-flash", wantGroup: "gemini", wantProvider: internalsignature.SignatureProviderGemini},
 		{model: "gemini-router/opus-4-6", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		{model: "gemini-router/fable-5-1", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		{model: "gemini-router/codex-mini", wantGroup: "gpt", wantProvider: internalsignature.SignatureProviderGPT},
@@ -670,7 +489,6 @@ func TestGetModelGroup_NamespacedParityWithSignatureProvider(t *testing.T) {
 		{model: "publishers/anthropic/models/custom", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		{model: "gpt-router/anthropic/custom-model", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		{model: "gpt-router/custom-model", wantGroup: "gpt", wantProvider: internalsignature.SignatureProviderGPT},
-		{model: "gemini-router/custom-model", wantGroup: "gemini", wantProvider: internalsignature.SignatureProviderGemini},
 		{model: "claude-sonnet-4-6:thinking", wantGroup: "claude", wantProvider: internalsignature.SignatureProviderClaude},
 		// Unrecognized models fall through cleanly without cross-family false positives.
 		{model: "router/my-opus-model", wantGroup: "router/my-opus-model", wantProvider: internalsignature.SignatureProviderUnknown},

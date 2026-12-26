@@ -105,7 +105,7 @@ func populateOpenAIResponsesStreamErrorChunkDoc(doc *ojson.Doc, errorPath string
 	}
 
 	code := openAIResponsesStreamErrorCode(status)
-	if status == http.StatusForbidden && (clienterror.IsDevinContentPolicyText(errText) || clienterror.IsCloudflareSignatureBlockText(errText)) {
+	if status == http.StatusForbidden && clienterror.IsCloudflareSignatureBlockText(errText) {
 		code = "unauthorized_client"
 	}
 	if strings.TrimSpace(code) == "" {

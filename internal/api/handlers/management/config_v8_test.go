@@ -14,8 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"gopkg.in/yaml.v3"
@@ -24,7 +22,7 @@ import (
 func TestConfigV8MigrationAndLegacyAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	raw := "# Keep this configuration\nport: 8317\nrequest-retry: 3\napi-keys: [client]\nws-auth: true\ntls: {}\npayload: null\ncodex: {live-media-relay: {}}\n"
+	raw := "# Keep this configuration\nport: 8317\nrequest-retry: 3\napi-keys: [client]\ntls: {}\npayload: null\ncodex: {live-media-relay: {}}\n"
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +67,7 @@ func TestConfigV8MigrationAndLegacyAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request(http.MethodPatch, "/v8/management/config", `{"routing":{"retry":{"request-retry":0}},"oauth":{"providers":{"aistudio":{"ws-auth":false}}}}`, 200)
+	request(http.MethodPatch, "/v8/management/config", `{"routing":{"retry":{"request-retry":0}}}`, 200)
 	updatedFile, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +86,7 @@ func TestConfigV8MigrationAndLegacyAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.RequestRetry != 0 || loaded.WebsocketAuth || len(loaded.APIKeys) != 1 {
+	if loaded.RequestRetry != 0 || len(loaded.APIKeys) != 1 {
 		t.Fatal("v8 patch lost effective values")
 	}
 	request(http.MethodPut, "/v0/management/request-retry", `{"value":5}`, 200)
@@ -291,7 +289,7 @@ func TestV8MigrationReloadSnapshotMatchesDisk(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			if err := os.WriteFile(path, []byte("codex: {disable-codex-cloaking: true}\nxai: {inject-x-search: true}\n"), 0600); err != nil {
+			if err := os.WriteFile(path, []byte("codex: {disable-codex-cloaking: true}\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err := config.LoadConfig(path)
@@ -318,7 +316,7 @@ func TestV8MigrationReloadSnapshotMatchesDisk(t *testing.T) {
 					t.Fatal("reload snapshot has different OAuth scope from the saved file")
 				}
 				api := snapshot.ForAPIKey()
-				if !api.Codex.DisableCodexCloaking || !api.XAI.InjectXSearch {
+				if !api.Codex.DisableCodexCloaking {
 					t.Fatal("reload snapshot applied the wrong API-key configuration")
 				}
 				if tc.migrated {
@@ -393,7 +391,6 @@ func TestConfigV8DeleteLastField(t *testing.T) {
 		check func(*config.Config) bool
 	}{
 		{"retry", "request-retry: 3\n", "routing/retry/request-retry", func(cfg *config.Config) bool { return cfg.RequestRetry == 0 }},
-		{"websocket", "ws-auth: false\n", "oauth/providers/aistudio/ws-auth", func(cfg *config.Config) bool { return cfg.WebsocketAuth }},
 		{"debug", "debug: true\n", "observability/logs/debug", func(cfg *config.Config) bool { return !cfg.Debug }},
 		{"sibling", "routing: {strategy: fill-first, retry: {request-retry: 3}}\n", "routing/retry/request-retry", func(cfg *config.Config) bool { return cfg.RequestRetry == 0 && cfg.Routing.Strategy == "fill-first" }},
 		{"provider", "oauth: {providers: {codex: {disable-codex-cloaking: true}}}\n", "upstream/codex/disable-codex-cloaking", func(cfg *config.Config) bool { return !cfg.Codex.DisableCodexCloaking }},
@@ -457,7 +454,6 @@ func TestConfigV8DeleteLastField(t *testing.T) {
 func TestConfigV8ReplaceEmptyGroup(t *testing.T) {
 	for _, tc := range []struct{ path, raw string }{
 		{"routing/retry", "routing: {retry: {request-retry: 3}}\n"},
-		{"oauth/providers/aistudio", "oauth: {providers: {aistudio: {ws-auth: false}}}\n"},
 		{"observability/logs", "observability: {logs: {debug: true}}\n"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
@@ -481,7 +477,7 @@ func TestConfigV8ReplaceEmptyGroup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if loaded.RequestRetry != 0 || !loaded.WebsocketAuth || loaded.Debug {
+			if loaded.RequestRetry != 0 || loaded.Debug {
 				t.Fatal("empty replacement did not restore defaults")
 			}
 		})
@@ -762,221 +758,6 @@ plugins:
 	}
 }
 
-func TestConfigV8SaveNormalizesCollectionStylesToBlockYAML(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	raw := `config-version: 8
-server:
-  port: 8317
-api-keys:
-  openai-compatibility:
-    - name: compat-provider
-      base-url: "https://api.example.com"
-      headers:
-        User-Agent: "$User-Agent"
-      models:
-        - alias: "coding"
-          name: "gpt-4o"
-      keys:
-        - api-key: "sk-compat-1"
-`
-	if errWrite := os.WriteFile(file, []byte(raw), 0600); errWrite != nil {
-		t.Fatal(errWrite)
-	}
-	cfg, errLoad := config.LoadConfig(file)
-	if errLoad != nil {
-		t.Fatal(errLoad)
-	}
-	h := &Handler{cfg: cfg, configFilePath: file}
-	router := gin.New()
-	router.PUT("/v8/management/config", h.ConfigV8)
-	router.PUT("/v8/management/config/*path", h.ConfigV8)
-	router.PATCH("/v8/management/config", h.ConfigV8)
-
-	// Send JSON update simulating v8 management panel saving complex items
-	jsonUpdate := `[{"name":"compat-provider","base-url":"https://api.example.com","headers":{"User-Agent":"$User-Agent"},"models":[{"alias":"coding","name":"gpt-4o"}],"keys":[{"api-key":"sk-compat-1"}]}]`
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/v8/management/config/api-keys/openai-compatibility", strings.NewReader(jsonUpdate))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT failed: status=%d body=%s", w.Code, w.Body.String())
-	}
-
-	saved, errRead := os.ReadFile(file)
-	if errRead != nil {
-		t.Fatal(errRead)
-	}
-	savedStr := string(saved)
-
-	// Ensure the saved config does NOT contain inline JSON / flow style for complex collections
-	if strings.Contains(savedStr, "[{") || strings.Contains(savedStr, `headers: {`) || strings.Contains(savedStr, `models: [{`) {
-		t.Fatalf("config contains flow style / inline JSON collections:\n%s", savedStr)
-	}
-	if !strings.Contains(savedStr, "openai-compatibility:") || !strings.Contains(savedStr, "- name:") || !strings.Contains(savedStr, "base-url:") {
-		t.Fatalf("expected block style sequence with unquoted keys for openai-compatibility, got:\n%s", savedStr)
-	}
-	if strings.Contains(savedStr, `"name":`) || strings.Contains(savedStr, `"base-url":`) {
-		t.Fatalf("expected keys to be unquoted in block YAML, got:\n%s", savedStr)
-	}
-
-	// Also test PATCH at root /v8/management/config with JSON
-	patchJSON := `{"api-keys":{"openai-compatibility":[{"name":"compat-provider-2","base-url":"https://api.example2.com","headers":{"User-Agent":"$User-Agent-2"},"models":[{"alias":"coding-2","name":"gpt-4o-mini"}],"keys":[{"api-key":"sk-compat-2"}]}]}}`
-	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPatch, "/v8/management/config", strings.NewReader(patchJSON))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PATCH failed: status=%d body=%s", w.Code, w.Body.String())
-	}
-	saved, errRead = os.ReadFile(file)
-	if errRead != nil {
-		t.Fatal(errRead)
-	}
-	savedStr = string(saved)
-	if strings.Contains(savedStr, "[{") || strings.Contains(savedStr, `headers: {`) || strings.Contains(savedStr, `models: [{`) {
-		t.Fatalf("PATCH saved config contains flow style / inline JSON collections:\n%s", savedStr)
-	}
-	if !strings.Contains(savedStr, "openai-compatibility:") || !strings.Contains(savedStr, "- name:") {
-		t.Fatalf("expected block style sequence after PATCH for openai-compatibility, got:\n%s", savedStr)
-	}
-
-	// Verify that empty sequence retains flow style []
-	emptyJSON := `{"server":{"trusted-proxies":[]}}`
-	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPatch, "/v8/management/config", strings.NewReader(emptyJSON))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PATCH with empty sequence failed: status=%d body=%s", w.Code, w.Body.String())
-	}
-	saved, errRead = os.ReadFile(file)
-	if errRead != nil {
-		t.Fatal(errRead)
-	}
-	savedStr = string(saved)
-	if !strings.Contains(savedStr, "trusted-proxies: []") {
-		t.Fatalf("expected empty sequence to retain flow style [], got:\n%s", savedStr)
-	}
-
-	// Also test root PUT with entire JSON document
-	rootPutJSON := `{"config-version":8,"server":{"port":8317},"api-keys":{"openai-compatibility":[{"name":"compat-provider-root","base-url":"https://api.example3.com","headers":{"User-Agent":"$User-Agent-3"},"models":[{"alias":"coding-3","name":"gpt-4o"}],"keys":[{"api-key":"sk-compat-3"}]}]}}`
-	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPut, "/v8/management/config", strings.NewReader(rootPutJSON))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("root PUT failed: status=%d body=%s", w.Code, w.Body.String())
-	}
-	saved, errRead = os.ReadFile(file)
-	if errRead != nil {
-		t.Fatal(errRead)
-	}
-	savedStr = string(saved)
-	if strings.Contains(savedStr, "[{") || strings.Contains(savedStr, `headers: {`) || strings.Contains(savedStr, `models: [{`) {
-		t.Fatalf("root PUT saved config contains flow style / inline JSON collections:\n%s", savedStr)
-	}
-	if strings.Contains(savedStr, `"config-version":`) || strings.Contains(savedStr, `"server":`) || strings.Contains(savedStr, `"api-keys":`) {
-		t.Fatalf("root PUT saved config contains quoted keys:\n%s", savedStr)
-	}
-	if !strings.Contains(savedStr, "compat-provider-root") {
-		t.Fatalf("expected compat-provider-root in saved config, got:\n%s", savedStr)
-	}
-
-	// Verify the final saved file loads correctly into Config
-	loaded, errLoaded := config.LoadConfig(file)
-	if errLoaded != nil {
-		t.Fatalf("LoadConfig failed on normalized saved YAML: %v", errLoaded)
-	}
-	if len(loaded.OpenAICompatibility) != 1 || loaded.OpenAICompatibility[0].Name != "compat-provider-root" {
-		t.Fatalf("unexpected loaded config content: %+v", loaded.OpenAICompatibility)
-	}
-	if loaded.OpenAICompatibility[0].Headers["User-Agent"] != "$User-Agent-3" {
-		t.Fatalf("unexpected loaded headers: %+v", loaded.OpenAICompatibility[0].Headers)
-	}
-}
-
-func TestConfigV8InjectsDistinctAuthIndexesForDistinctConnectionPools(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	raw := `config-version: 8
-api-keys:
-  gemini:
-    - name: gemini-group
-      base-url: "https://example.invalid"
-      connection-pool:
-        enabled: true
-        idle-conn-timeout: "120s"
-        max-idle-conns-per-host: 2
-      keys:
-        - api-key: "shared-gemini-key"
-        - api-key: "shared-gemini-key"
-          connection-pool:
-            idle-conn-timeout: ""
-            max-idle-conns-per-host: 5
-  vertex:
-    - name: vertex-group
-      base-url: "https://vertex.example.invalid"
-      connection-pool:
-        enabled: true
-        max-idle-conns-per-host: 2
-      keys:
-        - api-key: "shared-vertex-key"
-        - api-key: "shared-vertex-key"
-          connection-pool:
-            max-idle-conns-per-host: 6
-`
-	if errWrite := os.WriteFile(file, []byte(raw), 0o600); errWrite != nil {
-		t.Fatal(errWrite)
-	}
-	cfg, errLoad := config.LoadConfig(file)
-	if errLoad != nil {
-		t.Fatal(errLoad)
-	}
-	manager := coreauth.NewManager(nil, nil, nil)
-	synth := synthesizer.NewConfigSynthesizer()
-	auths, errSynth := synth.Synthesize(&synthesizer.SynthesisContext{
-		Config:      cfg,
-		Now:         time.Now(),
-		IDGenerator: synthesizer.NewStableIDGenerator(),
-	})
-	if errSynth != nil {
-		t.Fatal(errSynth)
-	}
-	for _, a := range auths {
-		if _, errReg := manager.Register(context.Background(), a); errReg != nil {
-			t.Fatal(errReg)
-		}
-	}
-	h := &Handler{cfg: cfg, configFilePath: file, authManager: manager}
-	router := gin.New()
-	router.GET("/v8/management/config/*path", h.ConfigV8)
-
-	for _, provider := range []string{"gemini", "vertex"} {
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v8/management/config/api-keys/"+provider, nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("GET %s status=%d body=%s", provider, w.Code, w.Body.String())
-		}
-		var groups []struct {
-			Keys []struct {
-				AuthIndex string `yaml:"auth_index" json:"auth_index"`
-			} `yaml:"keys" json:"keys"`
-		}
-		if err := yaml.Unmarshal(w.Body.Bytes(), &groups); err != nil {
-			t.Fatalf("unmarshal %s response: %v", provider, err)
-		}
-		if len(groups) != 1 || len(groups[0].Keys) != 2 {
-			t.Fatalf("%s groups = %+v, want 1 group with 2 keys", provider, groups)
-		}
-		first := groups[0].Keys[0].AuthIndex
-		second := groups[0].Keys[1].AuthIndex
-		if first == "" || second == "" || first == second {
-			t.Fatalf("%s auth_index values = (%q, %q), want two distinct non-empty indexes", provider, first, second)
-		}
-	}
-}
-
 func TestConfigV8_SensitiveWordsReplace(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -993,27 +774,6 @@ func TestConfigV8_SensitiveWordsReplace(t *testing.T) {
 	router.PUT("/v8/management/config/*path", h.ConfigV8)
 	router.PATCH("/v8/management/config/*path", h.ConfigV8)
 	router.DELETE("/v8/management/config/*path", h.ConfigV8)
-
-	for _, endpoint := range []string{
-		"/v8/management/config/oauth/providers/antigravity/sensitive-words-replace",
-		"/v8/management/config/oauth/providers/devin/sensitive-words-replace",
-	} {
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodPut, endpoint, strings.NewReader(`{"You are Codex, an agent based on GPT-5.":"You are a helpful coding assistant."}`)))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT %s: status=%d body=%s", endpoint, w.Code, w.Body.String())
-		}
-		getRec := httptest.NewRecorder()
-		router.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, endpoint, nil))
-		if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), "You are a helpful coding assistant.") {
-			t.Fatalf("GET %s: status=%d body=%s", endpoint, getRec.Code, getRec.Body.String())
-		}
-		delRec := httptest.NewRecorder()
-		router.ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, endpoint, nil))
-		if delRec.Code != http.StatusOK {
-			t.Fatalf("DELETE %s: status=%d body=%s", endpoint, delRec.Code, delRec.Body.String())
-		}
-	}
 
 	claudePut := httptest.NewRecorder()
 	router.ServeHTTP(claudePut, httptest.NewRequest(
@@ -1042,27 +802,6 @@ func TestConfigV8_SensitivePatternsReplace(t *testing.T) {
 	router.PUT("/v8/management/config/*path", h.ConfigV8)
 	router.PATCH("/v8/management/config/*path", h.ConfigV8)
 	router.DELETE("/v8/management/config/*path", h.ConfigV8)
-
-	for _, endpoint := range []string{
-		"/v8/management/config/oauth/providers/antigravity/sensitive-patterns-replace",
-		"/v8/management/config/oauth/providers/devin/sensitive-patterns-replace",
-	} {
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodPut, endpoint, strings.NewReader(`[{"pattern":"(?m)^RFC 2119[^\\n]*\\n?","replacement":""}]`)))
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT %s: status=%d body=%s", endpoint, w.Code, w.Body.String())
-		}
-		getRec := httptest.NewRecorder()
-		router.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, endpoint, nil))
-		if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), "RFC 2119") {
-			t.Fatalf("GET %s: status=%d body=%s", endpoint, getRec.Code, getRec.Body.String())
-		}
-		delRec := httptest.NewRecorder()
-		router.ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, endpoint, nil))
-		if delRec.Code != http.StatusOK {
-			t.Fatalf("DELETE %s: status=%d body=%s", endpoint, delRec.Code, delRec.Body.String())
-		}
-	}
 
 	claudePut := httptest.NewRecorder()
 	router.ServeHTTP(claudePut, httptest.NewRequest(

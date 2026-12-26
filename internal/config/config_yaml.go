@@ -79,16 +79,11 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 		removeRemovedIntegrationKeys(original.Content[0])
 		removeLegacyGenerativeLanguageKeys(original.Content[0])
 	}
-	removeLegacyOpenAICompatAPIKeys(original.Content[0])
 
 	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "oauth-excluded-models")
 	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "oauth-model-alias")
 	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "oauth-request-scoped-errors")
 	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "oauth-settings")
-	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "antigravity", "sensitive-words-replace")
-	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "antigravity", "sensitive-patterns-replace")
-	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "devin", "sensitive-words-replace")
-	pruneMappingToGeneratedKeys(original.Content[0], generated.Content[0], "devin", "sensitive-patterns-replace")
 	replacePluginConfigsSubtree(original.Content[0], generated.Content[0])
 	if persistCfg != nil && persistCfg.Claude.OAuthIncludeCreateAPIKey == nil {
 		deleteYAMLPath(original.Content[0], "claude.oauth-include-create-api-key")
@@ -104,15 +99,6 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 	if persistCfg != nil {
 		if len(NormalizeCodexExtraUserAgents(persistCfg.Client.Codex.ExtraUserAgents)) == 0 {
 			deleteYAMLPath(original.Content[0], "client.codex.extra-user-agents")
-		}
-		if strings.TrimSpace(persistCfg.GoogleUltra.ClientID) == "" {
-			deleteYAMLPath(original.Content[0], "google-ultra.client-id")
-		}
-		if strings.TrimSpace(persistCfg.GoogleUltra.ClientSecret) == "" {
-			deleteYAMLPath(original.Content[0], "google-ultra.client-secret")
-		}
-		if strings.TrimSpace(persistCfg.GoogleUltra.ClientVersion) == "" {
-			deleteYAMLPath(original.Content[0], "google-ultra.client-version")
 		}
 	}
 
@@ -459,19 +445,6 @@ func isPreservedPointerBoolPath(path []string) bool {
 	switch path[len(path)-1] {
 	case "cache-user-id", "disable-cooling", "oauth-include-create-api-key":
 		return true
-	case "openapi":
-		switch len(path) {
-		case 2:
-			return path[0] == "vertex-api-key"
-		case 3:
-			return (path[0] == "vertex-api-key" && path[1] == "models") ||
-				path[0] == "oauth-model-alias" ||
-				path[0] == "oauth-settings"
-		default:
-			return false
-		}
-	case "interactions":
-		return len(path) == 2 && path[0] == "vertex-api-key"
 	case "disable-codex-cloaking":
 		// Only codex-api-key[].disable-codex-cloaking is pointer-backed (*bool);
 		// global codex.disable-codex-cloaking is a plain bool whose false is the default.
@@ -524,7 +497,7 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 	}
 
 	// Pointer-backed booleans (such as cache-user-id, disable-cooling,
-	// oauth-include-create-api-key, openapi, interactions, and
+	// oauth-include-create-api-key, and
 	// codex-api-key[].disable-codex-cloaking): explicit values are meaningful
 	// and must be preserved.
 	if isPreservedPointerBoolPath(path) && node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
@@ -1004,13 +977,13 @@ func shouldPruneNestedMappingKeys(path []string) bool {
 	}
 	parent := path[len(path)-2]
 	last := path[len(path)-1]
-	if last == "sensitive-words-replace" && (parent == "antigravity" || parent == "devin" || parent == "cloak") {
+	if last == "sensitive-words-replace" && parent == "cloak" {
 		return true
 	}
 	switch parent {
 	case "claude-api-key":
 		return last == "cloak" || last == "headers"
-	case "codex-api-key", "gemini-api-key", "interactions-api-key", "xai-api-key", "meta-api-key", "vertex-api-key", "openai-compatibility":
+	case "codex-api-key":
 		return last == "headers"
 	default:
 		return false
@@ -1053,25 +1026,6 @@ func NormalizeCollectionNodeStyles(node *yaml.Node) {
 		}
 	default:
 		// Scalars keep their existing style to preserve quoting
-	}
-}
-
-func removeLegacyOpenAICompatAPIKeys(root *yaml.Node) {
-	if root == nil || root.Kind != yaml.MappingNode {
-		return
-	}
-	idx := findMapKeyIndex(root, "openai-compatibility")
-	if idx < 0 || idx+1 >= len(root.Content) {
-		return
-	}
-	seq := root.Content[idx+1]
-	if seq == nil || seq.Kind != yaml.SequenceNode {
-		return
-	}
-	for i := range seq.Content {
-		if seq.Content[i] != nil && seq.Content[i].Kind == yaml.MappingNode {
-			removeMapKey(seq.Content[i], "api-keys")
-		}
 	}
 }
 

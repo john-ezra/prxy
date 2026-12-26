@@ -139,15 +139,6 @@ func TestExtractSessionInfoAllClients(t *testing.T) {
 		t.Errorf("Codex fork with Session-Id header and body thread_id mismatch: %+v", info)
 	}
 
-	// 5. Antigravity X-Http-Session-Id
-	agyHeaders := http.Header{
-		"X-Http-Session-Id": []string{"agy-sess-888"},
-	}
-	info, ok = ExtractSessionInfo(agyHeaders, nil, nil)
-	if !ok || info.ClientType != "agy" || info.SessionID != "agy:agy-sess-888" {
-		t.Errorf("Antigravity mismatch: %+v", info)
-	}
-
 	// 6. Payload with metadata.agent_id and parent_session_id
 	payload := []byte(`{
 		"session_id": "payload-child-10",
@@ -261,66 +252,6 @@ func TestExtractSessionInfoClaudeNestedParent(t *testing.T) {
 	}
 	if info2.ParentSessionID != "claude:parent-session-789" {
 		t.Fatalf("expected parent claude:parent-session-789, got %q", info2.ParentSessionID)
-	}
-}
-
-func TestExtractSessionInfoGeminiAndAntigravityHierarchy(t *testing.T) {
-	t.Parallel()
-
-	// Gemini cachedContent with parent_session_id
-	geminiPayload := []byte(`{"cachedContent":"cache-child-1","parent_session_id":"cache-parent-1"}`)
-	info, ok := ExtractSessionInfo(nil, geminiPayload, nil)
-	if !ok {
-		t.Fatal("ExtractSessionInfo failed on Gemini cachedContent")
-	}
-	if info.SessionID != "geminicache:cache-child-1" {
-		t.Fatalf("expected session geminicache:cache-child-1, got %q", info.SessionID)
-	}
-	if info.ParentSessionID != "geminicache:cache-parent-1" {
-		t.Fatalf("expected parent geminicache:cache-parent-1, got %q", info.ParentSessionID)
-	}
-	if info.AgentName != "subagent" {
-		t.Fatalf("expected subagent, got %q", info.AgentName)
-	}
-
-	// Antigravity headers with parent
-	headers := http.Header{}
-	headers.Set("X-Http-Session-Id", "agy-child-2")
-	headers.Set("X-Parent-Session-ID", "agy-parent-2")
-	info2, ok := ExtractSessionInfo(headers, nil, nil)
-	if !ok {
-		t.Fatal("ExtractSessionInfo failed on Antigravity headers")
-	}
-	if info2.SessionID != "agy:agy-child-2" {
-		t.Fatalf("expected session agy:agy-child-2, got %q", info2.SessionID)
-	}
-	if info2.ParentSessionID != "agy:agy-parent-2" {
-		t.Fatalf("expected parent agy:agy-parent-2, got %q", info2.ParentSessionID)
-	}
-	if info2.AgentName != "subagent" {
-		t.Fatalf("expected subagent, got %q", info2.AgentName)
-	}
-}
-
-func TestExtractSessionInfoNestedAntigravityRequest(t *testing.T) {
-	t.Parallel()
-
-	payload := []byte(`{
-		"project_id": "proj-123",
-		"request": {
-			"parentSessionId": "parent-sess-456",
-			"sessionId": "child-sess-789"
-		}
-	}`)
-	info, ok := ExtractSessionInfo(nil, payload, nil)
-	if !ok {
-		t.Fatal("ExtractSessionInfo failed on nested Antigravity payload")
-	}
-	if info.SessionID != "session:child-sess-789" {
-		t.Fatalf("SessionID = %q, want session:child-sess-789", info.SessionID)
-	}
-	if info.ParentSessionID != "session:parent-sess-456" {
-		t.Fatalf("ParentSessionID = %q, want session:parent-sess-456", info.ParentSessionID)
 	}
 }
 
@@ -798,18 +729,6 @@ func TestExtractSessionInfoHeaderSessionsIsolateSubagentIDs(t *testing.T) {
 		wantIsSubagent bool
 	}{
 		{
-			name: "antigravity X-Http-Session-Id with X-Agent-Id",
-			headers: http.Header{
-				"X-Http-Session-Id": []string{"cascade-root-1"},
-				"X-Agent-Id":        []string{"swarm-worker-1"},
-			},
-			wantClientType: "agy",
-			wantSessionID:  "agy:cascade-root-1:agent:swarm-worker-1",
-			wantParentID:   "agy:cascade-root-1",
-			wantAgentName:  "swarm-worker-1",
-			wantIsSubagent: true,
-		},
-		{
 			name: "generic X-Session-Id with metadata.agent_id",
 			headers: http.Header{
 				"X-Session-Id": []string{"sess-root-2"},
@@ -905,70 +824,6 @@ func TestExtractSessionInfoHeaderSessionsIsolateSubagentIDs(t *testing.T) {
 			wantAgentName:  "req-worker-8",
 			wantIsSubagent: true,
 		},
-		{
-			name: "main agent id does not split root session",
-			headers: http.Header{
-				"X-Http-Session-Id": []string{"cascade-root-main"},
-				"X-Agent-Id":        []string{"main"},
-			},
-			wantClientType: "agy",
-			wantSessionID:  "agy:cascade-root-main",
-			wantParentID:   "",
-			wantAgentName:  "main",
-			wantIsSubagent: false,
-		},
-		{
-			name: "distinct parent session header already splits session",
-			headers: http.Header{
-				"X-Http-Session-Id":   []string{"agy-child-9"},
-				"X-Parent-Session-ID": []string{"agy-root-9"},
-				"X-Agent-Id":          []string{"worker-9"},
-			},
-			wantClientType: "agy",
-			wantSessionID:  "agy:agy-child-9",
-			wantParentID:   "agy:agy-root-9",
-			wantAgentName:  "worker-9",
-			wantIsSubagent: true,
-		},
-		{
-			name: "self-referential parent session header still splits by agent id",
-			headers: http.Header{
-				"X-Http-Session-Id":   []string{"agy-root-10"},
-				"X-Parent-Session-ID": []string{"agy-root-10"},
-				"X-Agent-Id":          []string{"worker-10"},
-			},
-			wantClientType: "agy",
-			wantSessionID:  "agy:agy-root-10:agent:worker-10",
-			wantParentID:   "agy:agy-root-10",
-			wantAgentName:  "worker-10",
-			wantIsSubagent: true,
-		},
-		{
-			name: "nested parent_agent_id scopes parent under root session",
-			headers: http.Header{
-				"X-Http-Session-Id": []string{"agy-root-11"},
-				"X-Agent-Id":        []string{"leaf-11"},
-			},
-			payload:        []byte(`{"metadata":{"parent_agent_id":"lead-11"}}`),
-			wantClientType: "agy",
-			wantSessionID:  "agy:agy-root-11:agent:leaf-11",
-			wantParentID:   "agy:agy-root-11:agent:lead-11",
-			wantAgentName:  "leaf-11",
-			wantIsSubagent: true,
-		},
-		{
-			name: "self-referential parent_agent_id falls back to root session parent",
-			headers: http.Header{
-				"X-Http-Session-Id": []string{"agy-root-12"},
-				"X-Agent-Id":        []string{"worker-12"},
-			},
-			payload:        []byte(`{"metadata":{"parent_agent_id":"worker-12"}}`),
-			wantClientType: "agy",
-			wantSessionID:  "agy:agy-root-12:agent:worker-12",
-			wantParentID:   "agy:agy-root-12",
-			wantAgentName:  "worker-12",
-			wantIsSubagent: true,
-		},
 	}
 
 	for _, tc := range tests {
@@ -1000,35 +855,6 @@ func TestExtractSessionInfoHeaderSessionsIsolateSubagentIDs(t *testing.T) {
 func TestExtractSessionInfoHeaderMainAgentDoesNotShadowMetadataSubagent(t *testing.T) {
 	t.Parallel()
 
-	// Two workers sharing X-Agent-Id: main with distinct metadata.subagent_id must isolate.
-	headers := http.Header{
-		"X-Http-Session-Id": []string{"cascade-root-1"},
-		"X-Agent-Id":        []string{"main"},
-	}
-	worker1, ok1 := ExtractSessionInfo(headers, []byte(`{"metadata":{"subagent_id":"worker-1"}}`), nil)
-	if !ok1 {
-		t.Fatal("worker 1 ExtractSessionInfo() returned ok=false")
-	}
-	worker2, ok2 := ExtractSessionInfo(headers, []byte(`{"metadata":{"subagent_id":"worker-2"}}`), nil)
-	if !ok2 {
-		t.Fatal("worker 2 ExtractSessionInfo() returned ok=false")
-	}
-	if worker1.SessionID != "agy:cascade-root-1:agent:worker-1" || worker1.ParentSessionID != "agy:cascade-root-1" || worker1.AgentName != "worker-1" || !worker1.IsSubagent {
-		t.Fatalf("worker 1 mismatch: %+v", worker1)
-	}
-	if worker2.SessionID != "agy:cascade-root-1:agent:worker-2" || worker2.ParentSessionID != "agy:cascade-root-1" || worker2.AgentName != "worker-2" || !worker2.IsSubagent {
-		t.Fatalf("worker 2 mismatch: %+v", worker2)
-	}
-	if worker1.SessionID == worker2.SessionID {
-		t.Fatalf("workers collapsed onto same SessionID %q", worker1.SessionID)
-	}
-
-	// X-Agent-Id: main must also not shadow nested request.metadata.subagent_id.
-	nested, okNested := ExtractSessionInfo(headers, []byte(`{"request":{"metadata":{"subagent_id":"nested-worker-3"}}}`), nil)
-	if !okNested || nested.SessionID != "agy:cascade-root-1:agent:nested-worker-3" || nested.ParentSessionID != "agy:cascade-root-1" || nested.AgentName != "nested-worker-3" || !nested.IsSubagent {
-		t.Fatalf("nested subagent mismatch: %+v", nested)
-	}
-
 	// Top-level metadata.agent_id takes the same priority over X-Agent-Id as body session_id branch.
 	prioHeaders := http.Header{
 		"X-Session-ID": []string{"sess-prio"},
@@ -1049,81 +875,10 @@ func TestExtractSessionInfoHeaderMainAgentDoesNotShadowMetadataSubagent(t *testi
 		t.Fatalf("metadata.agent_id=main fallback mismatch: %+v", mainMetaInfo)
 	}
 
-	// metadata.parent_agent_id: main must not leak into ParentSessionID as a sibling session.
-	parentMainInfo, okParentMain := ExtractSessionInfo(
-		http.Header{"X-Http-Session-Id": []string{"agy-root-pm"}, "X-Agent-Id": []string{"worker-pm"}},
-		[]byte(`{"metadata":{"parent_agent_id":"main"}}`),
-		nil,
-	)
-	if !okParentMain || parentMainInfo.SessionID != "agy:agy-root-pm:agent:worker-pm" || parentMainInfo.ParentSessionID != "agy:agy-root-pm" {
-		t.Fatalf("parent_agent_id=main mismatch: %+v", parentMainInfo)
-	}
 }
 
 func TestExtractSessionInfoHeaderSessionReservedAgentDelimiterNoCollision(t *testing.T) {
 	t.Parallel()
-
-	// Raw root session containing ":agent:" must not collide with root "r" + subagent "w".
-	rootLiteral, okRoot := ExtractSessionInfo(http.Header{"X-Http-Session-Id": []string{"r:agent:w"}}, nil, nil)
-	if !okRoot {
-		t.Fatal("root literal ExtractSessionInfo() returned ok=false")
-	}
-	subNormal, okSub := ExtractSessionInfo(http.Header{
-		"X-Http-Session-Id": []string{"r"},
-		"X-Agent-Id":        []string{"w"},
-	}, nil, nil)
-	if !okSub {
-		t.Fatal("normal subagent ExtractSessionInfo() returned ok=false")
-	}
-	if subNormal.SessionID != "agy:r:agent:w" || subNormal.ParentSessionID != "agy:r" || !subNormal.IsSubagent {
-		t.Fatalf("normal subagent format changed: %+v", subNormal)
-	}
-	if rootLiteral.SessionID == subNormal.SessionID {
-		t.Fatalf("collision between raw root session %q and subagent (%q, %q): both produced %q", "r:agent:w", "r", "w", rootLiteral.SessionID)
-	}
-	if rootLiteral.IsSubagent || strings.Contains(rootLiteral.SessionID, ":agent:") {
-		t.Fatalf("raw root session must remain non-subagent without reserved delimiter: %+v", rootLiteral)
-	}
-
-	// Additional delimiter / escape boundary cases must all be pairwise distinct.
-	cases := []struct {
-		name    string
-		headers http.Header
-	}{
-		{name: "root r:agent:w", headers: http.Header{"X-Http-Session-Id": []string{"r:agent:w"}}},
-		{name: "root r:agent~;w", headers: http.Header{"X-Http-Session-Id": []string{"r:agent~;w"}}},
-		{name: "root :agent:agent:", headers: http.Header{"X-Http-Session-Id": []string{":agent:agent:"}}},
-		{name: "sub (r, w)", headers: http.Header{"X-Http-Session-Id": []string{"r"}, "X-Agent-Id": []string{"w"}}},
-		{name: "sub (r:agent:a, b)", headers: http.Header{"X-Http-Session-Id": []string{"r:agent:a"}, "X-Agent-Id": []string{"b"}}},
-		{name: "sub (r, a:agent:b)", headers: http.Header{"X-Http-Session-Id": []string{"r"}, "X-Agent-Id": []string{"a:agent:b"}}},
-	}
-	seen := make(map[string]string, len(cases))
-	for _, tc := range cases {
-		info, ok := ExtractSessionInfo(tc.headers, nil, nil)
-		if !ok {
-			t.Fatalf("%s: ExtractSessionInfo() returned ok=false", tc.name)
-		}
-		if prev, dup := seen[info.SessionID]; dup {
-			t.Fatalf("SessionID collision %q between %q and %q", info.SessionID, prev, tc.name)
-		}
-		seen[info.SessionID] = tc.name
-	}
-
-	// Child subagent and explicit parent header under raw root "r:agent:w" must link to rootLiteral.SessionID.
-	subUnderLiteral, okSubLit := ExtractSessionInfo(http.Header{
-		"X-Http-Session-Id": []string{"r:agent:w"},
-		"X-Agent-Id":        []string{"child"},
-	}, nil, nil)
-	if !okSubLit || subUnderLiteral.ParentSessionID != rootLiteral.SessionID || !subUnderLiteral.IsSubagent {
-		t.Fatalf("subagent under escaped root did not link to root %q: %+v", rootLiteral.SessionID, subUnderLiteral)
-	}
-	childWithParentHeader, okChildHdr := ExtractSessionInfo(http.Header{
-		"X-Http-Session-Id":   []string{"child-sess"},
-		"X-Parent-Session-ID": []string{"r:agent:w"},
-	}, nil, nil)
-	if !okChildHdr || childWithParentHeader.ParentSessionID != rootLiteral.SessionID {
-		t.Fatalf("explicit parent header did not link to root %q: %+v", rootLiteral.SessionID, childWithParentHeader)
-	}
 
 	// Shared header/body namespaces (thread:, task:, conv:, session:) must encode consistently
 	// so body root IDs containing ":agent:" never collide with header/body subagent IDs.

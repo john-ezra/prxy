@@ -29,9 +29,7 @@ func TestUsageObservesProviderHTTPRequests(t *testing.T) {
 		model, payload, path string
 		stream               bool
 	}{
-		{NewOpenAICompatExecutor("compat", cfg), sdktranslator.FormatOpenAI, "gpt-4o", `{"messages":[{"role":"user","content":"hi"}]}`, "/chat/completions", false},
 		{NewClaudeExecutor(cfg), sdktranslator.FormatClaude, "claude-sonnet-4", `{"max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`, "/v1/messages", false},
-		{NewGeminiExecutor(cfg), sdktranslator.FormatGemini, "gemini-2.5-pro", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, "/v1beta/models/gemini-2.5-pro:streamGenerateContent", true},
 	} {
 		t.Run(tc.executor.Identifier(), func(t *testing.T) {
 			ctx, capture := captureUpstreamUsage(t)

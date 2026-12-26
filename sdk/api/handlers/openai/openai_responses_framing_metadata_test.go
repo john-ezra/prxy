@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/json"
-	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 )
 
@@ -298,24 +297,5 @@ func TestResponsesSSEFramerKeepsEmptyCommentInMultilineData(t *testing.T) {
 	got := output.String()
 	if strings.Contains(got, "response.metadata") || strings.Contains(got, "private") || !strings.Contains(got, "response.completed") {
 		t.Fatalf("metadata with empty comment leaked: %q", got)
-	}
-}
-
-func TestSSEFrameAccumulatorKeepsEmptyCommentInMultilineData(t *testing.T) {
-	acc := &sseFrameAccumulator{}
-	var frames [][]byte
-	for _, chunk := range []string{
-		`data: {"type"`,
-		":",
-		`data: :"response.completed","response":{"output":[]}}` + "\n\n",
-	} {
-		frames = append(frames, acc.AddChunk([]byte(chunk))...)
-	}
-	if len(frames) != 1 {
-		t.Fatalf("frames = %q, want one", frames)
-	}
-	payload, ok := responsesSSEDataPayload(frames[0])
-	if !ok || !json.Valid(payload) || ojson.GetBytesNoCopy(payload, "type").String() != "response.completed" {
-		t.Fatalf("empty comment corrupted image data: %q", frames[0])
 	}
 }

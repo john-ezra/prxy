@@ -17,7 +17,7 @@ import (
 )
 
 func TestCodexNativeStreamFidelity(t *testing.T) {
-	for _, source := range []sdktranslator.Format{sdktranslator.FormatCodex, sdktranslator.FormatOpenAIResponse, sdktranslator.FormatClaude, sdktranslator.FormatOpenAI} {
+	for _, source := range []sdktranslator.Format{sdktranslator.FormatCodex, sdktranslator.FormatOpenAIResponse, sdktranslator.FormatOpenAI} {
 		t.Run(source.String(), func(t *testing.T) { testCodexNativeStreamFidelity(t, source) })
 	}
 }

@@ -86,29 +86,3 @@ func extractOpenAIGoogleThinkingFallbackConfigFromGetter(get func(string) ojson.
 	level, budget := extractOpenAIGoogleThinkingFallbackFields(get)
 	return geminiThinkingConfigFromValues(level, budget)
 }
-
-// ApplyOpenAIGoogleThinkingConfigDoc applies thinking_level/thinkingLevel or
-// thinking_budget/thinkingBudget from OpenAI Chat compatibility fields
-// (generationConfig/generation_config before extra_body.google.thinking_config)
-// onto doc at thinkingPath.
-func ApplyOpenAIGoogleThinkingConfigDoc(doc *ojson.Doc, rawJSON []byte, thinkingPath string) bool {
-	if doc == nil || len(rawJSON) == 0 || !ojson.ValidBytes(rawJSON) || thinkingPath == "" {
-		return false
-	}
-	level, budget := extractOpenAIGoogleThinkingFallbackFields(func(path string) ojson.Result {
-		return ojson.GetBytesNoCopy(rawJSON, path)
-	})
-	if level.Exists() {
-		if level.Str == "auto" {
-			_ = doc.Set(thinkingPath+".thinkingBudget", -1)
-		} else {
-			_ = doc.Set(thinkingPath+".thinkingLevel", level.Str)
-		}
-		return true
-	}
-	if budget.Exists() {
-		_ = doc.Set(thinkingPath+".thinkingBudget", budget.Int())
-		return true
-	}
-	return false
-}

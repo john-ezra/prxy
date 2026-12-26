@@ -11,11 +11,8 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
-	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	log "github.com/sirupsen/logrus"
 )
 
 type kimiThinkingReplayScope struct {
@@ -30,96 +27,6 @@ func (s kimiThinkingReplayScope) valid() bool {
 	return strings.TrimSpace(s.modelFamily) != "" && strings.TrimSpace(s.sessionKey) != ""
 }
 
-func kimiThinkingReplayModelFamily(model string) string {
-	baseModel := thinking.ParseSuffix(strings.TrimSpace(model)).ModelName
-	normalized := normalizeKimiUpstreamModel(baseModel)
-	switch normalized {
-	case "k3", "k3-256k":
-		return "k3"
-	case "k3.1-pro", "k3.1-pro-highspeed":
-		return "k3.1-pro"
-	default:
-		return normalized
-	}
-}
-
-func kimiThinkingReplayScopeFromRequest(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) kimiThinkingReplayScope {
-	sessionKey := codexReasoningReplaySessionKey(ctx, sdktranslator.FormatClaude, req, opts, req.Payload)
-	sessionKey = xaiReasoningReplayIsolateSessionKey(ctx, sessionKey)
-	return kimiThinkingReplayScope{
-		modelFamily: kimiThinkingReplayModelFamily(req.Model),
-		sessionKey:  sessionKey,
-	}
-}
-
-func prepareKimiThinkingReplayRequest(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Request, kimiThinkingReplayScope) {
-	scope := kimiThinkingReplayScopeFromRequest(ctx, req, opts)
-	if !scope.valid() {
-		return req, scope
-	}
-	content, snapshot, found, errGet := internalcache.GetKimiThinkingReplayWithSnapshotRequired(ctx, scope.modelFamily, scope.sessionKey)
-	scope.snapshot = snapshot
-	scope.cacheReady = errGet == nil
-	if errGet != nil {
-		log.Warnf("kimi thinking replay cache read failed: %v", errGet)
-		return req, scope
-	}
-	if !found {
-		return req, scope
-	}
-	updated, restored := restoreKimiThinkingReplayContent(req.Payload, content)
-	if restored {
-		req.Payload = updated
-		scope.replayApplied = true
-	}
-	return req, scope
-}
-
-func prepareKimiThinkingReplayRequestDoc(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) kimiThinkingReplayScope {
-	scope := kimiThinkingReplayScopeFromRequest(ctx, req, opts)
-	if !scope.valid() || doc == nil {
-		return scope
-	}
-	content, snapshot, found, errGet := internalcache.GetKimiThinkingReplayWithSnapshotRequired(ctx, scope.modelFamily, scope.sessionKey)
-	scope.snapshot = snapshot
-	scope.cacheReady = errGet == nil
-	if errGet != nil {
-		log.Warnf("kimi thinking replay cache read failed: %v", errGet)
-		return scope
-	}
-	if !found {
-		return scope
-	}
-	if restoreKimiThinkingReplayContentDoc(doc, content) {
-		scope.replayApplied = true
-	}
-	return scope
-}
-
-func cacheKimiThinkingReplayResponse(ctx context.Context, scope kimiThinkingReplayScope, response []byte) {
-	if !scope.valid() || !scope.cacheReady {
-		return
-	}
-	content := ojson.GetBytesNoCopy(response, "content")
-	if !content.IsArray() {
-		return
-	}
-	cacheKimiThinkingReplayContent(ctx, scope, []byte(content.Raw))
-}
-
-func cacheKimiThinkingReplayContent(ctx context.Context, scope kimiThinkingReplayScope, content []byte) {
-	if !scope.valid() || !scope.cacheReady {
-		return
-	}
-	if kimiThinkingReplayContentIsReplayable(content) {
-		if _, errReplace := internalcache.ReplaceKimiThinkingReplayIfUnchanged(ctx, scope.modelFamily, scope.sessionKey, scope.snapshot, content); errReplace != nil {
-			log.Warnf("kimi thinking replay cache replace failed: %v", errReplace)
-		}
-		return
-	}
-	clearKimiThinkingReplayContent(ctx, scope)
-}
-
 func shouldClearKimiThinkingReplayAfterError(err error) bool {
 	if err == nil {
 		return false
@@ -130,15 +37,6 @@ func shouldClearKimiThinkingReplayAfterError(err error) bool {
 	}
 	statusCode := upstreamStatus.StatusCode()
 	return statusCode == 400 || statusCode == 422
-}
-
-func clearKimiThinkingReplayContent(ctx context.Context, scope kimiThinkingReplayScope) {
-	if !scope.valid() || !scope.cacheReady {
-		return
-	}
-	if _, errDelete := internalcache.DeleteKimiThinkingReplayIfUnchanged(ctx, scope.modelFamily, scope.sessionKey, scope.snapshot); errDelete != nil {
-		log.Warnf("kimi thinking replay cache delete failed: %v", errDelete)
-	}
 }
 
 func kimiThinkingReplayContentIsReplayable(content []byte) bool {
@@ -161,14 +59,6 @@ func kimiThinkingReplayContentIsReplayable(content []byte) bool {
 		}
 	}
 	return hasSignedThinking && hasToolUse
-}
-
-func restoreKimiThinkingReplayContent(body, cachedContent []byte) ([]byte, bool) {
-	doc := ojson.NewDoc(body)
-	if !restoreKimiThinkingReplayContentDoc(doc, cachedContent) {
-		return body, false
-	}
-	return doc.Bytes(), true
 }
 
 func restoreKimiThinkingReplayContentDoc(doc *ojson.Doc, cachedContent []byte) bool {
@@ -311,8 +201,4 @@ func wrapThinkingReplayStream(ctx context.Context, result *cliproxyexecutor.Stre
 		}
 	}()
 	return &cliproxyexecutor.StreamResult{Headers: result.Headers.Clone(), Chunks: out}
-}
-
-func wrapKimiThinkingReplayStream(ctx context.Context, result *cliproxyexecutor.StreamResult, scope kimiThinkingReplayScope) *cliproxyexecutor.StreamResult {
-	return wrapThinkingReplayStream(ctx, result, scope, cacheKimiThinkingReplayContent, clearKimiThinkingReplayContent)
 }

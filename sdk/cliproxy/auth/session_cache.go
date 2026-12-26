@@ -6,8 +6,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
 
 const (
@@ -572,10 +570,6 @@ func isBindingAffinityOnlyAlias(binding *sessionBinding, sessionID string) bool 
 	if binding == nil || sessionID == "" || binding.sessionID == "" || binding.sessionID == sessionID {
 		return false
 	}
-	if cliproxysession.IsVerifiedAntigravityFNVAlias(binding.sessionID, sessionID) ||
-		cliproxysession.IsVerifiedAntigravityFNVAlias(sessionID, binding.sessionID) {
-		return false
-	}
 	_, ok := binding.affinityOnlyAliases[sessionID]
 	return ok
 }
@@ -935,20 +929,11 @@ func compactBindingAffinityOnlyAliases(sessionID string, aliasSessionIDs []strin
 }
 
 func isIdentityEquivalentAliasCandidate(canonicalSessionID string, candidate sessionAliasCandidate) bool {
-	if candidate.sessionID == "" {
-		return false
-	}
-	if candidate.verifiedSameSession {
-		return true
-	}
-	return cliproxysession.IsVerifiedAntigravityFNVAlias(canonicalSessionID, candidate.sessionID) ||
-		cliproxysession.IsVerifiedAntigravityFNVAlias(candidate.sessionID, canonicalSessionID)
+	return candidate.sessionID != "" && candidate.verifiedSameSession
 }
 
 // sessionBindingOwnsIdentity reports whether b owns sid as its canonical session
-// identity or as an identity-equivalent alias (including verified FNV-1a64
-// cascade/sessionId aliases and non-affinity-only aliases). Affinity-only aliases
-// (e.g., an explicit header session carrying a shared body cascade_id) return false.
+// identity or as an identity-equivalent alias.
 func sessionBindingOwnsIdentity(b *sessionBinding, sid string) bool {
 	if b == nil || sid == "" {
 		return false
@@ -965,10 +950,6 @@ func sessionBindingOwnsIdentity(b *sessionBinding, sid string) bool {
 	}
 	if !hasAlias {
 		return false
-	}
-	if cliproxysession.IsVerifiedAntigravityFNVAlias(b.sessionID, sid) ||
-		cliproxysession.IsVerifiedAntigravityFNVAlias(sid, b.sessionID) {
-		return true
 	}
 	_, affinityOnly := b.affinityOnlyAliases[sid]
 	return !affinityOnly
@@ -1050,8 +1031,7 @@ func (c *SessionCache) detachForeignPrimaryKeyLocked(primaryKey, canonicalSessio
 		c.removeAliasGroupLocked(entry)
 		return
 	}
-	if entry.binding.sessionID == "" || sessionBindingOwnsIdentity(&entry.binding, canonicalSessionID) ||
-		cliproxysession.IsVerifiedAntigravityFNVAlias(canonicalSessionID, entry.binding.sessionID) {
+	if entry.binding.sessionID == "" || sessionBindingOwnsIdentity(&entry.binding, canonicalSessionID) {
 		return
 	}
 	c.removeAliasGroupLocked(entry)
@@ -1639,7 +1619,6 @@ func (c *SessionCache) setAliasesLocked(authID string, binding sessionBinding, r
 	binding = pruneBindingAliasesToKeys(aliases, binding)
 	currentModel := sessionAffinityCacheKeyModel(aliases[0])
 	currentProtected := currentModel != "" && c.protectModel != nil && c.protectModel(currentModel)
-	var stalePeers []sessionEntry
 	if binding.provider != "" {
 		visited := make(map[string]struct{}, 1+len(binding.aliasSessionIDs))
 		queue := make([]string, 0, 1+len(binding.aliasSessionIDs))
@@ -1672,9 +1651,6 @@ func (c *SessionCache) setAliasesLocked(authID string, binding sessionBinding, r
 					if peer.crossAccount || (peer.authID != "" && peer.authID != authID) {
 						crossAccount = true
 					}
-					if recordSelection && binding.provider == "antigravity" && peer.authID != authID {
-						stalePeers = append(stalePeers, peer)
-					}
 				}
 				for _, peerSID := range bindingIdentitySessionIDs(peer.binding) {
 					enqueue(peerSID)
@@ -1689,23 +1665,6 @@ func (c *SessionCache) setAliasesLocked(authID string, binding sessionBinding, r
 		}
 		for _, sid := range binding.primaryKeySessionIDs {
 			c.releasedHistory.delete(sessionHistoryKey(binding.provider, sid, binding.callerScope))
-		}
-	}
-	// Preserve verified alias reachability without refreshing sibling TTLs or
-	// letting their old credential become eligible again.
-	for _, peer := range stalePeers {
-		key := peer.aliases[0]
-		current, ok := c.groups[key]
-		if !ok || current.binding.sequence != peer.binding.sequence || current.authID == authID {
-			continue
-		}
-		current.authID = authID
-		current.crossAccount = true
-		c.groups[key] = current
-		for _, alias := range current.aliases {
-			if entry, exists := c.entries[alias]; exists && sameSessionEntryGroup(entry, peer) {
-				c.entries[alias] = current
-			}
 		}
 	}
 	if crossAccount {
@@ -2157,40 +2116,6 @@ func (c *SessionCache) latestSessionBindingWithProviderLocked(sessionID string, 
 		aliasIDs = append([]string(nil), latest.binding.aliasSessionIDs...)
 	}
 	return canonical, aliasIDs, latest.authID, latest.binding.provider, crossAccount, true
-}
-
-// latestParentAffinityAuth observes the newest live auth ID for parentSessionID
-// across the requested real providers, checking identity-owned sessionGroups
-// first and falling back to affinityAliasGroups (e.g., an explicit-header parent
-// carrying a body cascade_id). It returns ONLY the parent auth ID without
-// refreshing TTL, altering eviction order, or exposing/propagating crossAccount.
-func (c *SessionCache) latestParentAffinityAuth(parentSessionID string, providers map[string]struct{}, callerScopes ...string) string {
-	if c == nil || parentSessionID == "" || len(providers) == 0 {
-		return ""
-	}
-	if authID := c.latestSessionAuth(parentSessionID, providers, callerScopes...); authID != "" {
-		return authID
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	now := c.now()
-	var latest sessionEntry
-	for key := range c.affinityAliasGroups[parentSessionID] {
-		entry, okEntry := c.groups[key]
-		if !okEntry {
-			continue
-		}
-		if _, ok := providers[entry.binding.provider]; !ok || entry.binding.callerScope != sessionBindingCallerScope(callerScopes) || !now.Before(entry.expiresAt) {
-			continue
-		}
-		if _, okAlias := entry.binding.affinityOnlyAliases[parentSessionID]; !okAlias {
-			continue
-		}
-		if entry.binding.sequence > latest.binding.sequence {
-			latest = entry
-		}
-	}
-	return latest.authID
 }
 
 // Touch refreshes the expiration for a session binding if it currently matches expectedAuthID.

@@ -108,12 +108,11 @@ func RestoreCodexCommentaryMarkersDoc(doc *ojson.Doc) int {
 }
 
 type SignatureSanitizeReport struct {
-	TargetProvider     SignatureProvider
-	Preserved          int
-	DroppedBlocks      int
-	DroppedSignatures  int
-	ReplacedSignatures int
-	Decisions          []SignatureCompatibilityDecision
+	TargetProvider    SignatureProvider
+	Preserved         int
+	DroppedBlocks     int
+	DroppedSignatures int
+	Decisions         []SignatureCompatibilityDecision
 }
 
 // SanitizeClaudeMessagesSignaturesForModel removes or preserves Claude
@@ -195,8 +194,6 @@ func SanitizeClaudeMessagesSignaturesForTarget(payload []byte, opts ClaudeMessag
 					switch decision.Action {
 					case SignatureActionPreserve:
 						report.Preserved++
-					case SignatureActionReplaceWithGeminiBypass:
-						report.ReplacedSignatures++
 					default:
 						report.DroppedSignatures++
 					}
@@ -248,16 +245,6 @@ func SanitizeClaudeMessagesSignaturesForTarget(payload []byte, opts ClaudeMessag
 					_ = doc.Set(partPath+".signature", decision.NormalizedSignature)
 					modified = true
 				}
-			case SignatureActionReplaceWithGeminiBypass:
-				report.ReplacedSignatures++
-				partPath := fmt.Sprintf("messages.%d.content.%d", i, j)
-				_ = doc.Set(partPath+".signature", decision.ReplacementSignature)
-				modified = true
-			case SignatureActionDropSignature:
-				report.DroppedSignatures++
-				partPath := fmt.Sprintf("messages.%d.content.%d", i, j)
-				_ = doc.Delete(partPath + ".signature")
-				modified = true
 			default:
 				report.DroppedBlocks++
 				droppedParts = append(droppedParts, j)
@@ -483,10 +470,6 @@ func sanitizeClaudeToolUseSignatureDoc(doc *ojson.Doc, part ojson.Result, target
 				if doc.Set(sigPath, decision.NormalizedSignature) == nil {
 					changed = true
 				}
-			}
-		case SignatureActionReplaceWithGeminiBypass:
-			if doc.Set(sigPath, decision.ReplacementSignature) == nil {
-				changed = true
 			}
 		default:
 			if doc.Delete(sigPath) == nil {

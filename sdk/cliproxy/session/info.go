@@ -4,9 +4,7 @@ package session
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"hash/fnv"
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -19,7 +17,7 @@ import (
 type SessionInfo struct {
 	SessionID       string         `json:"session_id"`
 	ParentSessionID string         `json:"parent_session_id,omitempty"`
-	RootSessionID   string         `json:"root_session_id,omitempty"` // Native cascade identity; not an affinity alias.
+	RootSessionID   string         `json:"root_session_id,omitempty"`
 	AliasSessionIDs []string       `json:"alias_session_ids,omitempty"`
 	AgentName       string         `json:"agent_name,omitempty"`
 	ClientType      string         `json:"client_type,omitempty"`
@@ -140,83 +138,15 @@ func (object sessionObject) Get(path string) ojson.Result {
 	return value
 }
 
-func isKeepaliveLabelsObject(labels ojson.Result) bool {
-	if !labels.IsObject() {
-		return false
-	}
-	var (
-		keepaliveVal, reqIDVal ojson.Result
-		gotKeepalive, gotReqID bool
-	)
-	labels.ForEach(func(k, v ojson.Result) bool {
-		switch k.Str {
-		case "prompt_cache_keep_alive":
-			if !gotKeepalive {
-				keepaliveVal = v
-				gotKeepalive = true
-			}
-		case "request_id":
-			if !gotReqID {
-				reqIDVal = v
-				gotReqID = true
-			}
-		}
-		return !(gotKeepalive && gotReqID)
-	})
-	if gotKeepalive && strings.EqualFold(strings.TrimSpace(keepaliveVal.String()), "true") {
-		return true
-	}
-	return gotReqID && strings.Contains(reqIDVal.String(), "-keepalive-")
-}
-
-// IsAntigravityPromptCacheKeepalivePayload reports whether raw JSON represents a
-// 270-second Antigravity prompt-cache keepalive ping (nested v1internal or flat
-// aicode) using strict level-by-level first-wins key lookup matching outbound
-// payload deduplication.
-func IsAntigravityPromptCacheKeepalivePayload(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	root := util.ParseGJSONBytesNoCopy(raw)
-	if !root.IsObject() {
-		return false
-	}
-	var (
-		reqObj, topLabels ojson.Result
-		gotReq, gotLabels bool
-	)
-	root.ForEach(func(k, v ojson.Result) bool {
-		switch k.Str {
-		case "request":
-			if !gotReq {
-				reqObj = v
-				gotReq = true
-			}
-		case "labels":
-			if !gotLabels {
-				topLabels = v
-				gotLabels = true
-			}
-		}
-		return !(gotReq && gotLabels)
-	})
-	if gotReq && isKeepaliveLabelsObject(getFirstWinsObjectField(reqObj, "labels")) {
-		return true
-	}
-	return gotLabels && isKeepaliveLabelsObject(topLabels)
-}
-
 // ExtractSessionInfo extracts session hierarchy and client identification from request attributes.
 // Priority matches selector.go:
 //  1. X-Claude-Code-Session-Id
 //  2. Claude Code metadata.user_id session
 //  3. Session-Id / Session_id (Codex and compatible clients)
-//  4. X-Http-Session-Id / official Antigravity CLI systemInstruction triplet (Antigravity CLI)
 //  5. X-Session-ID / X-Session-Affinity / X-Slot-Session-Id
 //  6. X-Conversation-Id / X-Thread-Id / X-Client-Request-Id
-//  7. Gemini cachedContent
 //  8. OpenAI thread_id
-//  9. labels.cascade_id / session_id / sessionId
+//  9. session_id / sessionId
 //  10. prompt_cache_key (pck:), conversation.id (conv:), metadata.user_id (user:)
 //  11. conversation_id / chat_id
 //  12. execution_session_id metadata
@@ -231,111 +161,10 @@ func ExtractSessionInfo(headers http.Header, payload []byte, metadata map[string
 			reqRoot = newSessionObject(req)
 		}
 	}
-	cascadeID := sessionLabel(root, reqRoot, "cascade_id")
-	rootCascadeID := sessionLabel(root, reqRoot, "root_cascade_id")
-	info, ok := extractSessionInfo(headers, payload, metadata, root, reqRoot, hasNestedReq, cascadeID, rootCascadeID)
-	if !ok {
-		return info, false
-	}
-	if rootCascadeID != "" {
-		info.RootSessionID = strings.Clone(BoundSessionIdentity("session:" + encodeSessionSegment(rootCascadeID)))
-	}
-	if cascadeID != "" {
-		addAlias := func(alias string) {
-			alias = strings.Clone(BoundSessionIdentity(alias))
-			if alias == "" || alias == info.SessionID || alias == info.ParentSessionID {
-				return
-			}
-			for _, existing := range info.AliasSessionIDs {
-				if existing == alias {
-					return
-				}
-			}
-			info.AliasSessionIDs = append(info.AliasSessionIDs, alias)
-		}
-		addCandidateAlias := func(raw string) {
-			if raw == "" {
-				return
-			}
-			encoded := encodeSessionSegment(raw)
-			addAlias("session:" + encoded)
-			if prefix, _, hasPrefix := strings.Cut(info.SessionID, ":"); hasPrefix && prefix != "" && prefix != "session" {
-				addAlias(prefix + ":" + encoded)
-			}
-		}
-		expectedCascadePrimary := "session:" + encodeSessionSegment(cascadeID)
-		if info.SessionID == expectedCascadePrimary {
-			// Emit a reverse sessionId alias ONLY when labels.cascade_id is the
-			// primary body session AND sessionId matches the verified FNV-1a64
-			// hash of cascade_id (native Antigravity dual-ID requests), preventing
-			// unrelated cascades or tenants with generic body sessionIds from
-			// colliding in session-affinity maps.
-			expectedHash := hashAntigravityCascadeSessionID(cascadeID)
-			expectedSanitizedHash := expectedHash
-			if strings.Contains(cascadeID, ":") {
-				expectedSanitizedHash = hashAntigravityCascadeSessionID(strings.ReplaceAll(cascadeID, ":", "-"))
-			}
-			for _, path := range []string{"session_id", "sessionId", "sessionID"} {
-				sid := normalizedSessionCandidate(root.Get(path).String())
-				if sid == "" && hasNestedReq {
-					sid = normalizedSessionCandidate(reqRoot.Get(path).String())
-				}
-				if sid != "" {
-					if sid == expectedHash || sid == expectedSanitizedHash {
-						addAlias("session:" + encodeSessionSegment(sid))
-					}
-					break
-				}
-			}
-		} else {
-			// When a higher-priority header/session overrides the body, keep
-			// cascade_id indexed for subagent parent matching and NEVER emit an
-			// unverified global alias for generic body sessionId.
-			addCandidateAlias(cascadeID)
-		}
-	}
-	return info, true
+	return extractSessionInfo(headers, payload, metadata, root, reqRoot, hasNestedReq)
 }
 
-func hashAntigravityCascadeSessionID(cascadeID string) string {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(cascadeID))
-	return strconv.FormatInt(int64(h.Sum64()), 10)
-}
-
-// IsVerifiedAntigravityFNVAlias reports whether candidateSessionID is the
-// verified FNV-1a64 reverse session alias ("session:<fnv1a64(cascade)>") of a
-// body cascade session ("session:<cascade>"). Explicit header overrides (e.g.
-// "header:...", "agy:...", "claude:...") always return false so account
-// affinity hits via shared body aliases never overwrite canonical identity.
-func IsVerifiedAntigravityFNVAlias(canonicalSessionID, candidateSessionID string) bool {
-	cascade, okCanon := strings.CutPrefix(strings.TrimSpace(canonicalSessionID), "session:")
-	candidate, okCand := strings.CutPrefix(strings.TrimSpace(candidateSessionID), "session:")
-	if !okCanon || !okCand || cascade == "" || candidate == "" || cascade == candidate {
-		return false
-	}
-	if strings.Contains(cascade, ":agent:") || strings.Contains(candidate, ":agent:") {
-		return false
-	}
-	rawCascade := decodeSessionSegment(cascade)
-	if candidate == hashAntigravityCascadeSessionID(rawCascade) {
-		return true
-	}
-	if strings.Contains(rawCascade, ":") && candidate == hashAntigravityCascadeSessionID(strings.ReplaceAll(rawCascade, ":", "-")) {
-		return true
-	}
-	return false
-}
-
-func sessionLabel(root, reqRoot sessionObject, name string) string {
-	path := "labels." + name
-	if value := normalizedSessionCandidate(root.Get(path).String()); value != "" {
-		return value
-	}
-	return normalizedSessionCandidate(reqRoot.Get(path).String())
-}
-
-func extractSessionInfo(headers http.Header, payload []byte, metadata map[string]any, root, reqRoot sessionObject, hasNestedReq bool, cascadeID, rootCascadeID string) (SessionInfo, bool) {
+func extractSessionInfo(headers http.Header, payload []byte, metadata map[string]any, root, reqRoot sessionObject, hasNestedReq bool) (SessionInfo, bool) {
 	var info SessionInfo
 	if metadata != nil {
 		if scope, ok := metadata[cliproxyexecutor.CallerScopeMetadataKey].(string); ok {
@@ -397,14 +226,6 @@ func extractSessionInfo(headers http.Header, payload []byte, metadata map[string
 			if hasNestedReq {
 				if val := normalizedSessionCandidate(reqRoot.Get(p).String()); val != "" {
 					parentCandidate = val
-					break
-				}
-			}
-		}
-		if parentCandidate == "" {
-			for _, value := range []string{sessionLabel(root, reqRoot, "parent_cascade_id"), rootCascadeID} {
-				if value != "" && value != cascadeID {
-					parentCandidate = value
 					break
 				}
 			}
@@ -690,27 +511,6 @@ func extractSessionInfo(headers http.Header, payload []byte, metadata map[string
 		return finalizeSessionInfo(info)
 	}
 
-	// 4. Antigravity CLI (agy) Headers & systemInstruction triplet (outranks generic headers
-	// when no native labels.cascade_id is present, matching Claude Code body extraction).
-	if sid := sessionHeaderValue(headers, "X-Http-Session-Id"); sid != "" {
-		parentSID := firstSessionHeaderValue(headers, "X-Parent-Session-ID", "X-Parent-ID")
-		return applyHeaderSessionInfo(info, "agy", "agy:", sid, parentSID, parentCandidate, "main", headers, root, reqRoot, hasNestedReq)
-	}
-	if cascadeID == "" && root.Exists() && !hasBodySessionID(root, reqRoot, hasNestedReq) {
-		if sid := antigravitySystemInstructionSessionIDFromObjects(root, reqRoot, hasNestedReq); sid != "" {
-			parentSID := firstSessionHeaderValue(headers, "X-Parent-Session-ID", "X-Parent-ID")
-			res, okRes := applyHeaderSessionInfo(info, "agy", "agy:", sid, parentSID, parentCandidate, "main", headers, root, reqRoot, hasNestedReq)
-			if okRes && parentSID == "" && res.ParentSessionID != "" && res.IsSubagent &&
-				extractSubagentID(headers, root, reqRoot, hasNestedReq) == "" &&
-				isBodyForkCandidate(root, reqRoot, hasNestedReq) {
-				res.IsFork = true
-				res.IsSubagent = false
-				res.AgentName = "main"
-			}
-			return res, okRes
-		}
-	}
-
 	// 5. OpenCode / Pi Slot / Task / Generic Headers
 	if sid := sessionHeaderValue(headers, "X-Session-ID"); sid != "" {
 		parentSID := firstSessionHeaderValue(headers, "X-Parent-Session-ID", "X-Parent-ID")
@@ -743,24 +543,6 @@ func extractSessionInfo(headers http.Header, payload []byte, metadata map[string
 
 	// 6. Payload inspection
 	if len(payload) > 0 && root.Exists() {
-		// Gemini context caching
-		for _, cachePath := range []string{"cachedContent", "cached_content"} {
-			cacheID := normalizedSessionCandidate(root.Get(cachePath).String())
-			if cacheID == "" && hasNestedReq {
-				cacheID = normalizedSessionCandidate(reqRoot.Get(cachePath).String())
-			}
-			if cacheID != "" {
-				info.ClientType = "gemini"
-				info.SessionID = "geminicache:" + cacheID
-				if parentCandidate != "" && parentCandidate != cacheID {
-					info.ParentSessionID = "geminicache:" + parentCandidate
-					info.AgentName = "subagent"
-				} else {
-					info.AgentName = "main"
-				}
-				return finalizeSessionInfo(info)
-			}
-		}
 
 		// OpenAI thread in payload
 		for _, threadPath := range []string{"thread_id", "threadId", "metadata.thread_id"} {
@@ -792,7 +574,6 @@ func extractSessionInfo(headers http.Header, payload []byte, metadata map[string
 		agentID := extractSubagentID(headers, root, reqRoot, hasNestedReq)
 
 		for _, path := range []string{
-			"labels.cascade_id",
 			"session_id", "sessionId", "sessionID",
 			"child_session_id", "childSessionId",
 			"metadata.session_id", "metadata.sessionId", "metadata.sessionID",

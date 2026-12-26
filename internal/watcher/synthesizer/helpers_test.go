@@ -27,12 +27,6 @@ func TestStableIDGenerator_Next(t *testing.T) {
 		wantPrefix string
 	}{
 		{
-			name:       "basic gemini apikey",
-			kind:       "gemini:apikey",
-			parts:      []string{"test-key", ""},
-			wantPrefix: "gemini:apikey:",
-		},
-		{
 			name:       "claude with base url",
 			kind:       "claude:apikey",
 			parts:      []string{"sk-ant-xxx", "https://api.anthropic.com"},
@@ -64,35 +58,6 @@ func TestStableIDGenerator_Next(t *testing.T) {
 	}
 }
 
-func TestStableIDGenerator_Stability(t *testing.T) {
-	gen1 := NewStableIDGenerator()
-	gen2 := NewStableIDGenerator()
-
-	id1, _ := gen1.Next("gemini:apikey", "test-key", "https://api.example.com")
-	id2, _ := gen2.Next("gemini:apikey", "test-key", "https://api.example.com")
-
-	if id1 != id2 {
-		t.Errorf("same inputs should produce same ID: got %q and %q", id1, id2)
-	}
-}
-
-func TestStableIDGenerator_CollisionHandling(t *testing.T) {
-	gen := NewStableIDGenerator()
-
-	id1, short1 := gen.Next("gemini:apikey", "same-key")
-	id2, short2 := gen.Next("gemini:apikey", "same-key")
-
-	if id1 == id2 {
-		t.Error("collision should be handled with suffix")
-	}
-	if short1 == short2 {
-		t.Error("short ids should differ")
-	}
-	if !strings.Contains(short2, "-1") {
-		t.Errorf("second short id should contain -1 suffix, got %q", short2)
-	}
-}
-
 func TestStableIDGenerator_NilReceiver(t *testing.T) {
 	var gen *StableIDGenerator = nil
 	id, short := gen.Next("test:kind", "part")
@@ -115,17 +80,6 @@ func TestApplyAuthExcludedModelsMeta(t *testing.T) {
 		wantKind string
 	}{
 		{
-			name: "apikey with excluded models",
-			auth: &coreauth.Auth{
-				Provider:   "gemini",
-				Attributes: make(map[string]string),
-			},
-			perKey:   []string{"model-a", "model-b"},
-			authKind: "apikey",
-			wantHash: true,
-			wantKind: "apikey",
-		},
-		{
 			name: "oauth without credential rules",
 			auth: &coreauth.Auth{
 				Provider:   "claude",
@@ -139,28 +93,6 @@ func TestApplyAuthExcludedModelsMeta(t *testing.T) {
 		{
 			name: "nil auth",
 			auth: nil,
-		},
-		{
-			name: "nil attributes initialized",
-			auth: &coreauth.Auth{
-				Provider:   "gemini",
-				Attributes: nil,
-			},
-			perKey:   []string{"model-x"},
-			authKind: "apikey",
-			wantHash: true,
-			wantKind: "apikey",
-		},
-		{
-			name: "apikey with duplicate excluded models",
-			auth: &coreauth.Auth{
-				Provider:   "gemini",
-				Attributes: make(map[string]string),
-			},
-			perKey:   []string{"model-a", "MODEL-A", "model-b", "model-a"},
-			authKind: "apikey",
-			wantHash: true,
-			wantKind: "apikey",
 		},
 	}
 

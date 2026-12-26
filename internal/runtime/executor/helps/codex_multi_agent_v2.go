@@ -8,13 +8,8 @@ import (
 	multiagentv2 "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/optimize-multi-agent-v2"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
-	claudegemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/gemini"
 	openaichatclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/chat-completions"
 	responsesclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/responses"
-	codexclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/codex/claude"
-	geminiclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/gemini/claude"
-	interactionsclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/interactions/claude"
-	openaiclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/openai/claude"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -59,7 +54,6 @@ func TranslateRequestWithCodexMultiAgentV2(ctx context.Context, headers http.Hea
 // TranslateRequestWithCodexMultiAgentV2ForExecutor applies Codex client
 // compatibility while respecting the actual target executor identity.
 func TranslateRequestWithCodexMultiAgentV2ForExecutor(ctx context.Context, headers http.Header, cfg *config.Config, targetExecutor string, from, to sdktranslator.Format, model string, payload []byte, stream bool) []byte {
-	payload = StripDisabledResponsesImageGenerationPayload(cfg, PayloadRequestPathFromContext(ctx), from, to, payload)
 	extraUAs := codexExtraUserAgents(cfg)
 	if IsCodexUserAgent(headers, extraUAs...) && !shouldSkipCodexToolIntegerNormalization(targetExecutor, to.String(), model) {
 		payload = NormalizeCodexToolIntegerTypes(payload, headers, extraUAs...)
@@ -70,7 +64,6 @@ func TranslateRequestWithCodexMultiAgentV2ForExecutor(ctx context.Context, heade
 // TranslateRequestEnvelopeWithCodexMultiAgentV2 normalizes official Codex
 // multi-agent input while preserving the complete request envelope.
 func TranslateRequestEnvelopeWithCodexMultiAgentV2(ctx context.Context, headers http.Header, cfg *config.Config, from, to sdktranslator.Format, req sdktranslator.RequestEnvelope) sdktranslator.RequestEnvelope {
-	req.Body = StripDisabledResponsesImageGenerationPayload(cfg, PayloadRequestPathFromContext(ctx), from, to, req.Body)
 	return multiagentv2.TranslateRequestEnvelopeWithCodexMultiAgentV2(ctx, headers, cfg, from, to, req)
 }
 
@@ -174,7 +167,6 @@ func TranslateRequestWithAPIKeyModelCompatibilityAndUpdateIntentForExecutor(ctx 
 // translates a request into an in-place *ojson.Doc when supported, avoiding
 // intermediate full-body serialization.
 func TranslateRequestDocWithAPIKeyModelCompatibilityAndUpdateIntentForExecutor(ctx context.Context, headers http.Header, cfg *config.Config, targetExecutor string, from, to sdktranslator.Format, model string, payload []byte, stream, isCompat bool) (*ojson.Doc, []ojson.Result, bool, error) {
-	payload = StripDisabledResponsesImageGenerationPayload(cfg, PayloadRequestPathFromContext(ctx), from, to, payload)
 	if !isCompat || (to == sdktranslator.FormatCodex && from != sdktranslator.FormatClaude) {
 		translated := sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: payload}
 		extraUAs := codexExtraUserAgents(cfg)
@@ -189,7 +181,6 @@ func TranslateRequestDocWithAPIKeyModelCompatibilityAndUpdateIntentForExecutor(c
 }
 
 func translateRequestWithAPIKeyModelCompatibilityAndUpdateIntentForExecutor(ctx context.Context, headers http.Header, cfg *config.Config, targetExecutor string, from, to sdktranslator.Format, model string, payload []byte, stream, isCompat, skipCodexIntNorm bool) ([]byte, bool, error) {
-	payload = StripDisabledResponsesImageGenerationPayload(cfg, PayloadRequestPathFromContext(ctx), from, to, payload)
 	if !isCompat || (to == sdktranslator.FormatCodex && from != sdktranslator.FormatClaude) {
 		translated := sdktranslator.RequestEnvelope{Format: from, Model: model, Stream: stream, Body: payload}
 		extraUAs := codexExtraUserAgents(cfg)
@@ -222,7 +213,6 @@ func TranslateRequestReturningError(ctx context.Context, headers http.Header, cf
 }
 
 func translateRequestWithAPIKeyModelCompatibilityForExecutor(ctx context.Context, headers http.Header, cfg *config.Config, targetExecutor string, from, to sdktranslator.Format, model string, payload []byte, stream, isCompat bool) ([]byte, error) {
-	payload = StripDisabledResponsesImageGenerationPayload(cfg, PayloadRequestPathFromContext(ctx), from, to, payload)
 	extraUAs := codexExtraUserAgents(cfg)
 	needsIntNorm := IsCodexUserAgent(headers, extraUAs...) && !shouldSkipCodexToolIntegerNormalization(targetExecutor, to.String(), model)
 	if !isCompat {
@@ -257,20 +247,10 @@ func translateRequestWithAPIKeyModelCompatibilityForExecutor(ctx context.Context
 	var translated []byte
 	var convertErr error
 	switch {
-	case from == sdktranslator.FormatClaude && to == sdktranslator.FormatCodex:
-		translated, convertErr = codexclaude.ConvertClaudeRequestToCodexWithCompatContext(ctx, model, payload, stream)
-	case from == sdktranslator.FormatClaude && to == sdktranslator.FormatGemini:
-		translated, convertErr = geminiclaude.ConvertClaudeRequestToGeminiWithCompat(model, payload, stream)
-	case from == sdktranslator.FormatClaude && to == sdktranslator.FormatInteractions:
-		translated, convertErr = interactionsclaude.ConvertClaudeRequestToInteractionsWithCompat(model, payload, stream)
-	case from == sdktranslator.FormatClaude && to == sdktranslator.FormatOpenAI:
-		translated, convertErr = openaiclaude.ConvertClaudeRequestToOpenAIWithCompat(model, payload, stream)
 	case from == sdktranslator.FormatOpenAI && to == sdktranslator.FormatClaude:
 		translated, convertErr = openaichatclaude.ConvertOpenAIRequestToClaudeWithCompatContext(ctx, model, payload, stream)
 	case from == sdktranslator.FormatOpenAIResponse && to == sdktranslator.FormatClaude:
 		translated, convertErr = responsesclaude.ConvertOpenAIResponsesRequestToClaudeWithCompatContext(ctx, model, payload, stream)
-	case from == sdktranslator.FormatGemini && to == sdktranslator.FormatClaude:
-		translated, convertErr = claudegemini.ConvertGeminiRequestToClaudeWithCompat(model, payload, stream)
 	default:
 		return translateRequestWithCodexMultiAgentV2Checked(ctx, headers, cfg, from, to, model, payload, stream)
 	}

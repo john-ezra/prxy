@@ -1130,22 +1130,11 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			}
 			restoreMultiAgent := !eventPrepared.multiAgentV2Conflict && (eventPrepared.optimizeMultiAgentV2 || sess.isMultiAgentV2Optimized(conn))
 			payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgent)
-			// Parse and invalidate replay for every rejected request, using the
-			// metadata that belongs to this event. Only the first rejection can
-			// enter conductor bootstrap retry; later failures stay on this socket.
-			var terminalErr, replayErr error
+			var terminalErr error
 			if wsErr, ok := parseCodexWebsocketErrorWithCooling(payload, e.modelLevelCooling()); ok {
 				terminalErr = wsErr
-				replayErr = clearCodexReasoningReplayOnWebsocketError(ctx, eventPrepared.replayScope, payload)
-			} else if streamErr, body, ok := codexTerminalFailureErrWithCooling(payload, e.modelLevelCooling()); ok {
+			} else if streamErr, _, ok := codexTerminalFailureErrWithCooling(payload, e.modelLevelCooling()); ok {
 				terminalErr = streamErr
-				replayErr = clearCodexReasoningReplayOnInvalidSignature(ctx, eventPrepared.replayScope, streamErr.StatusCode(), body)
-			}
-			if replayErr != nil {
-				helps.RecordAPIWebsocketError(ctx, e.cfg, "replay_clear_error", replayErr)
-				eventReporter.PublishFailure(ctx, replayErr)
-				send(cliproxyexecutor.StreamChunk{Err: replayErr})
-				return
 			}
 			if terminalErr != nil {
 				var status interface{ StatusCode() int }
@@ -1194,7 +1183,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					payload = patchCodexCompletedOutput(payload, outputItems, outputFallback)
 				}
 				if eventType != "response.incomplete" {
-					cacheCodexReasoningReplayFromCompleted(current.replayScope, payload)
+					current.persistent.RememberToolCall(payload)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(payload, outputItems, outputFallback); ok {
 					reporter.Publish(ctx, detail)

@@ -14,9 +14,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
-	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
@@ -508,153 +506,39 @@ func isTargetedOAuthSave(ctx context.Context) bool {
 	return targeted
 }
 
-type antigravityLoginIdentityFetcherKey struct{}
-
-type antigravityLoginIdentityFetcher func(context.Context, string) (string, string, error)
-
-func withAntigravityLoginIdentityFetcher(ctx context.Context, fetcher antigravityLoginIdentityFetcher) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if fetcher == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, antigravityLoginIdentityFetcherKey{}, fetcher)
-}
-
-func antigravityLoginIdentityFetcherFromContext(ctx context.Context) antigravityLoginIdentityFetcher {
-	if ctx == nil {
-		return nil
-	}
-	fetcher, _ := ctx.Value(antigravityLoginIdentityFetcherKey{}).(antigravityLoginIdentityFetcher)
-	return fetcher
-}
-
-func (h *Handler) antigravityLoginIdentityFetcher(ctx context.Context, proxyURL string) antigravityLoginIdentityFetcher {
-	if fetcher := antigravityLoginIdentityFetcherFromContext(ctx); fetcher != nil {
-		return fetcher
-	}
-	cfg := h.oauthConfigWithProxy(strings.TrimSpace(proxyURL))
-	if svc, ok := newAntigravityOAuthService(cfg).(antigravityLoginOAuthService); ok {
-		return svc.FetchLoginIdentity
-	}
-	return antigravity.NewAntigravityAuth(cfg, nil).FetchLoginIdentity
-}
-
 func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (string, error) {
 	if record == nil {
 		return "", fmt.Errorf("token record is nil")
 	}
-	binding, _ := record.Metadata[antigravity.LoginAccountBindingKey].(string)
 	isTargeted := isTargetedOAuthSave(ctx)
 
 	var savedPath string
 	var errSave error
 	var legacyClaudeCredential *coreauth.Auth
-	var legacyXAICredential *coreauth.Auth
-	var adoptXAICredential bool
 
 	store := h.tokenStoreWithBaseDir()
 	if store == nil {
 		return "", fmt.Errorf("token store unavailable")
 	}
-	if binding != "" && !isTargeted {
-		cfg := h.configSnapshot()
-		fetchIdentity := h.antigravityLoginIdentityFetcher(ctx, record.ProxyURL)
-		beforeSave := func(saveCtx context.Context, prepared *coreauth.Auth) error {
-			if h.authManager != nil {
-				if existing, ok := h.authManager.GetByID(prepared.ID); ok && existing != nil {
-					if errOwner := sdkAuth.VerifyAntigravityExistingRuntimeOwner(saveCtx, prepared, existing); errOwner != nil {
-						return errOwner
-					}
-				}
-			}
-			if h.postAuthHook != nil {
-				if errHook := h.postAuthHook(saveCtx, prepared); errHook != nil {
-					return fmt.Errorf("post-auth hook failed: %w", errHook)
-				}
-			}
-			return nil
+	h.mergeExistingAuthFileMetadata(record)
+	if !isTargeted {
+		var errLegacy error
+		legacyClaudeCredential, errLegacy = claudeauth.FindMatchingLegacyCredential(ctx, store, record)
+		if errLegacy != nil {
+			return "", errLegacy
 		}
-		savedPath, errSave = sdkAuth.SaveAntigravityLogin(ctx, store, cfg, record, "", fetchIdentity, beforeSave)
-		if errSave != nil {
-			return savedPath, errSave
+		if legacyClaudeCredential != nil {
+			coreauth.MergeExistingAuthMetadata(record, legacyClaudeCredential.Metadata)
 		}
-	} else {
-		if binding != "" {
-			path := strings.TrimSpace(record.Attributes[coreauth.AttributePath])
-			if cfg := h.configSnapshot(); path == "" && cfg != nil && strings.TrimSpace(cfg.AuthDir) != "" {
-				path = filepath.Join(cfg.AuthDir, record.FileName)
-			}
-			if path != "" {
-				if errOwner := antigravity.CheckLoginCredentialFile(path, record.Metadata, isTargeted); errOwner != nil {
-					return "", errOwner
-				}
-			}
-			if h.authManager != nil {
-				if existing, ok := h.authManager.GetByID(record.ID); ok && existing != nil {
-					if errOwner := antigravity.CheckLoginCredentialOwner(record.Metadata, existing.Metadata, isTargeted); errOwner != nil {
-						return "", errOwner
-					}
-				}
-			}
+	}
+	if h.postAuthHook != nil {
+		if errHook := h.postAuthHook(ctx, record); errHook != nil {
+			return "", fmt.Errorf("post-auth hook failed: %w", errHook)
 		}
-		h.mergeExistingAuthFileMetadata(record)
-		if binding != "" && metadataStringValue(record.Metadata, "paid_tier") == "" {
-			delete(record.Metadata, "paid_tier")
-		}
-		if !isTargeted {
-			var errLegacy error
-			legacyClaudeCredential, errLegacy = claudeauth.FindMatchingLegacyCredential(ctx, store, record)
-			if errLegacy != nil {
-				return "", errLegacy
-			}
-			if legacyClaudeCredential != nil {
-				coreauth.MergeExistingAuthMetadata(record, legacyClaudeCredential.Metadata)
-			}
-			var errLegacyXAI error
-			legacyXAICredential, errLegacyXAI = xaiauth.FindMatchingLegacyCredential(ctx, store, record)
-			if errLegacyXAI != nil {
-				return "", errLegacyXAI
-			}
-		}
-		adoptXAICredential = legacyXAICredential != nil &&
-			strings.EqualFold(strings.TrimSpace(record.Provider), "xai") &&
-			metadataStringValue(record.Metadata, "email") == "" &&
-			metadataStringValue(record.Metadata, "sub") != "" &&
-			metadataStringValue(legacyXAICredential.Metadata, "email") != ""
-		if adoptXAICredential {
-			// The upstream stopped returning the email; keep the account on its
-			// richer email-named credential (richest-known name wins) so the next
-			// login that returns the email finds the same file again. Renaming is
-			// limited to stores that resolve the save path from the record name;
-			// every built-in backend (file, git, Postgres, object) exposes the
-			// SetBaseDir capability, so unknown stores keep the ordinary
-			// migration instead of risking a rename they cannot honor.
-			if _, isFileNameStore := store.(interface{ SetBaseDir(string) }); !isFileNameStore {
-				adoptXAICredential = false
-			} else if disabled, hasDisabled := record.Metadata["disabled"].(bool); hasDisabled && disabled {
-				// The destination file deliberately disables this credential; renaming
-				// would leave it disabled while the richer file gets deleted, losing
-				// the operator's opt-out and the saved credential on re-login.
-				adoptXAICredential = false
-			}
-		}
-		if legacyXAICredential != nil {
-			coreauth.MergeExistingAuthMetadata(record, legacyXAICredential.Metadata)
-		}
-		if adoptXAICredential {
-			adoptLegacyXAIFileName(record, legacyXAICredential)
-		}
-		if h.postAuthHook != nil {
-			if errHook := h.postAuthHook(ctx, record); errHook != nil {
-				return "", fmt.Errorf("post-auth hook failed: %w", errHook)
-			}
-		}
-		savedPath, errSave = store.Save(coreauth.WithAuthCreationIntent(ctx), record)
-		if errSave != nil {
-			return savedPath, errSave
-		}
+	}
+	savedPath, errSave = store.Save(coreauth.WithAuthCreationIntent(ctx), record)
+	if errSave != nil {
+		return savedPath, errSave
 	}
 	if legacyClaudeCredential != nil {
 		if strings.TrimSpace(savedPath) == "" {
@@ -666,18 +550,6 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 		}
 		if errDelete := store.Delete(ctx, legacyID); errDelete != nil {
 			return savedPath, fmt.Errorf("canonical Claude credential saved but legacy credential cleanup failed: %w", errDelete)
-		}
-	}
-	if legacyXAICredential != nil && !adoptXAICredential {
-		if strings.TrimSpace(savedPath) == "" {
-			return "", fmt.Errorf("canonical xAI credential was not persisted; legacy credential retained")
-		}
-		legacyID := strings.TrimSpace(legacyXAICredential.ID)
-		if legacyID == "" {
-			legacyID = strings.TrimSpace(legacyXAICredential.FileName)
-		}
-		if errDelete := store.Delete(ctx, legacyID); errDelete != nil {
-			return savedPath, fmt.Errorf("canonical xAI credential saved but legacy credential cleanup failed: %w", errDelete)
 		}
 	}
 	if h.postAuthPersistHook != nil {
@@ -717,41 +589,4 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 		}
 	}
 	return savedPath, nil
-}
-
-func metadataStringValue(metadata map[string]any, key string) string {
-	value, _ := metadata[key].(string)
-	return strings.TrimSpace(value)
-}
-
-// adoptLegacyXAIFileName points a subject-only xAI record at the existing
-// email-named credential so the save refreshes that file in place. The token
-// storage email is backfilled because SaveTokenToFile merges the record
-// metadata over the serialized storage and would otherwise drop the email.
-// Path attributes pointing at the superseded subject-named file are cleared
-// so the store resolves the adopted name.
-func adoptLegacyXAIFileName(record, legacy *coreauth.Auth) {
-	legacyFileName := strings.TrimSpace(legacy.FileName)
-	if legacyFileName == "" {
-		legacyFileName = strings.TrimSpace(legacy.ID)
-	}
-	if legacyFileName == "" {
-		return
-	}
-	oldBaseName := filepath.Base(strings.TrimSpace(record.FileName))
-	if oldBaseName == "" || oldBaseName == "." {
-		oldBaseName = filepath.Base(strings.TrimSpace(record.ID))
-	}
-	record.ID = legacyFileName
-	record.FileName = legacyFileName
-	if storage, ok := record.Storage.(*xaiauth.TokenStorage); ok && storage != nil {
-		if email := metadataStringValue(legacy.Metadata, "email"); email != "" {
-			storage.Email = email
-		}
-	}
-	for key, value := range record.Attributes {
-		if strings.TrimSpace(value) != "" && strings.EqualFold(filepath.Base(strings.TrimSpace(value)), oldBaseName) {
-			delete(record.Attributes, key)
-		}
-	}
 }

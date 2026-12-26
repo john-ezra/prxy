@@ -78,9 +78,6 @@ func newModelRegistrationFence(a *coreauth.Auth, cfg *config.Config) modelRegist
 		return modelRegistrationFence{globalExclusions: exclusions}
 	}
 	provider := strings.ToLower(strings.TrimSpace(a.Provider))
-	if _, _, compat := openAICompatInfoFromAuth(a); compat {
-		provider = "openai-compatibility"
-	}
 	return modelRegistrationFence{
 		globalExclusions:  exclusions,
 		exclusionProvider: provider,
@@ -118,13 +115,6 @@ func (f modelRegistrationFence) publishModelsWithCandidates(s *Service, authID, 
 		if !registry.GetGlobalRegistry().RegisterClientIfEpochCurrentWithCandidates(authID, providerKey, f.registryEpoch, models, candidates, func() bool { return true }) {
 			return false
 		}
-		if len(models) == 0 {
-			if f.disabled {
-				s.clearAntigravityPublishedSnapshotForDisabledAuth(authID, f.registrationEpoch, f.generation)
-			} else {
-				s.clearAntigravityPublishedSnapshotForAuth(authID, f.registrationEpoch, false)
-			}
-		}
 		return true
 	})
 }
@@ -133,11 +123,6 @@ func (f modelRegistrationFence) publishUnregister(s *Service, authID string) boo
 	return f.publishIfCurrent(s, authID, func() bool {
 		if !GlobalModelRegistry().UnregisterClientIfEpochCurrent(authID, f.registryEpoch, func() bool { return true }) {
 			return false
-		}
-		if f.disabled {
-			s.clearAntigravityPublishedSnapshotForDisabledAuth(authID, f.registrationEpoch, f.generation)
-		} else {
-			s.clearAntigravityPublishedSnapshotForAuth(authID, f.registrationEpoch, false)
 		}
 		return true
 	})

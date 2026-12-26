@@ -22,7 +22,6 @@ import (
 	"github.com/gin-gonic/gin"
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
@@ -73,8 +72,6 @@ type Auth struct {
 	FileName string `json:"-"`
 	// Storage holds the token persistence implementation used during login flows.
 	Storage baseauth.TokenStorage `json:"-"`
-	// CopilotCatalog holds this account's discovered routes in memory only.
-	CopilotCatalog *copilot.Catalog `json:"-"`
 	// CodexRefreshPatch shares a credential update and its commit status across clones, never configuration.
 	CodexRefreshPatch *codex.CredentialRefreshPatch `json:"-"`
 	// Label is an optional human readable label for logging.
@@ -119,9 +116,6 @@ type Auth struct {
 	NextRetryAfter time.Time `json:"next_retry_after"`
 	// ModelStates tracks per-model runtime availability data.
 	ModelStates map[string]*ModelState `json:"model_states,omitempty"`
-	// Local registrations may publish a bare route independently of the qualified model.
-	// Host projections have their own catalogs and must not consult this process's registry.
-	localModelManager *Manager
 
 	// Runtime carries non-serialisable data used during execution (in-memory only).
 	Runtime any `json:"-"`
@@ -146,11 +140,7 @@ type Auth struct {
 	AdoptedAt time.Time `json:"-"`
 	// AdoptedGrantHash records the fingerprint of the credential grant when it was adopted into runtime state,
 	// preserved across upstream automatic refresh rotations and reset when the credential grant is externally replaced.
-	AdoptedGrantHash              string `json:"-"`
-	antigravityOAuthLineage       antigravityOAuthLineage
-	antigravityEnumRegistration   string
-	antigravityEnumRegistrationID uint64
-	antigravitySuppressionOwner   uint64
+	AdoptedGrantHash string `json:"-"`
 	// InferenceVerified reports whether the current credential version completed a real inference response.
 	InferenceVerified bool `json:"-"`
 	// LastInferenceVerifiedAt records when the current credential version last completed an inference response.
@@ -176,7 +166,7 @@ type Auth struct {
 	availabilityRecoveredSeq uint64 `json:"-"`
 	// quotaResetSeq is the monotonic execution sequence watermark captured
 	// when auth-level quota was reset or restored (ResetQuota, operator
-	// verify release, Devin early restoration, or expired credential_quota).
+	// verify release or expired credential_quota).
 	// Late quota/rate-limit failures stamped at or below it must not re-cool.
 	quotaResetSeq uint64 `json:"-"`
 	// cooldownExpiredSeq is the monotonic execution sequence watermark captured
@@ -546,22 +536,6 @@ func (a *Auth) RecentRequestsSnapshot(now time.Time) []RecentRequestBucket {
 	return out
 }
 
-// ActiveCopilotCatalog selects the account snapshot or the pre-discovery catalog.
-// A known empty, expired or revoked account directory never reopens preset routes.
-func (a *Auth) ActiveCopilotCatalog(now time.Time) *copilot.Catalog {
-	if a == nil || a.Disabled || a.Status == StatusDisabled {
-		return nil
-	}
-	if a.CopilotCatalog != nil {
-		return a.CopilotCatalog.Active(now)
-	}
-	base, _ := a.Metadata["base_url"].(string)
-	if !copilot.TrustedAPI(base) || !a.HasValidAccessToken(now) || a.RejectedAccessToken != "" && a.RejectedAccessToken == authAccessToken(a) {
-		return nil
-	}
-	return copilot.PresetCatalog
-}
-
 // Clone shallow copies the Auth structure, duplicating maps to avoid accidental mutation.
 func (a *Auth) Clone() *Auth {
 	if a == nil {
@@ -741,12 +715,10 @@ func (a *Auth) indexSeed() string {
 	}
 
 	provider := strings.ToLower(strings.TrimSpace(a.Provider))
-	compatName := ""
 	baseURL := ""
 	apiKey := ""
 	filePath := ""
 	if a.Attributes != nil {
-		compatName = strings.TrimSpace(a.Attributes["compat_name"])
 		baseURL = strings.TrimSpace(a.Attributes["base_url"])
 		apiKey = strings.TrimSpace(a.Attributes["api_key"])
 		filePath = strings.TrimSpace(a.Attributes["path"])
@@ -787,20 +759,10 @@ func (a *Auth) indexSeed() string {
 	apiPrefix := ""
 	if apiKey != "" {
 		switch {
-		case compatName != "" || strings.EqualFold(provider, "openai-compatibility"):
-			apiPrefix = "openai-compatibility"
-		case strings.EqualFold(provider, "gemini"):
-			apiPrefix = "gemini-api-key"
-		case strings.EqualFold(provider, "gemini-interactions"):
-			apiPrefix = "interactions-api-key"
 		case strings.EqualFold(provider, "codex"):
 			apiPrefix = "codex-api-key"
-		case strings.EqualFold(provider, "xai"):
-			apiPrefix = "xai-api-key"
 		case strings.EqualFold(provider, "claude"):
 			apiPrefix = "claude-api-key"
-		case strings.EqualFold(provider, "meta"):
-			apiPrefix = "meta-api-key"
 		}
 	}
 	if apiPrefix != "" {

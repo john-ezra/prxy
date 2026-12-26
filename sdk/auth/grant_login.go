@@ -2,16 +2,11 @@ package auth
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/devin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kimi"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/meta"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
 // LoginCredentialMetadata returns the credential-store fields of a completed login.
@@ -49,20 +44,3 @@ func CompleteClaudeCode(ctx context.Context, svc *claude.ClaudeAuth, code, state
 	}
 	return buildClaudeLoginRecord(svc, bundle)
 }
-
-type KimiLogin = kimi.KimiAuth
-type KimiDeviceCode = kimi.DeviceCodeResponse
-
-func NewKimiLogin(cfg *config.Config, domain string) *KimiLogin {
-	return kimi.NewKimiAuthWithDomain(cfg, domain)
-}
-
-type MetaLogin = meta.MetaAuth
-type MetaDeviceCode = meta.DeviceCodeResponse
-
-func NewMetaLogin(cfg *config.Config) *MetaLogin { return meta.NewMetaAuth(cfg) }
-
-func NewDevinLogin(client *http.Client) *devin.DevinAuthService {
-	return devin.NewDevinAuthService(client)
-}
-func GenerateDevinPKCE() (*devin.PKCECodes, error) { return devin.GeneratePKCECodes() }

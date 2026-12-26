@@ -20,15 +20,10 @@ def run(*args, check=True):
 def main(tmp):
     parser = argparse.ArgumentParser()
     parser.add_argument('--fixtures', action='store_true')
-    parser.add_argument('--examples', type=Path)
-    parser.add_argument('--group', default='all')
-    parser.add_argument('--only', action='store_true')
     args = parser.parse_args()
     old, new = tmp / 'old', tmp / 'new'
     run('cc', HERE / 'legacy/old_host.c', '-ldl', '-o', old)
     run('go', 'build', '-o', new, './internal/pluginhost/testdata/abi_matrix')
-    sample = tmp / 'sample'
-    run('cc', HERE / 'sample.c', '-ldl', '-o', sample)
 
     def check(files, expected=None, only=False):
         with tempfile.TemporaryDirectory(dir=tmp) as d:
@@ -53,19 +48,6 @@ def main(tmp):
             libs.append(lib)
         check(libs[:2], ['legacy', 'binary'])
         print('PASS: legacy / dual / binary, invalid init / table / registration, mixed instances')
-    if args.examples:
-        compare = tmp / 'compare'
-        if not args.only:
-            run('go', 'build', '-o', compare, './internal/pluginhost/testdata/abi_matrix/compare')
-        names = run('make', '-s', '-C', 'examples/plugin', 'list', 'GROUP=' + args.group).stdout.splitlines()
-        for name in names:
-            lib = args.examples.resolve() / (name.replace('/', '-') + EXT)
-            run(sample, lib, name.split('/')[0])
-            if not args.only:
-                run(compare, lib, name)
-            check([lib], only=args.only)
-        print('PASS:', len(names), 'examples, binary only:', args.only)
-
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as work:

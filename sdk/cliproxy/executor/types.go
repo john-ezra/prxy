@@ -110,9 +110,9 @@ const (
 	CrossAccountFailoverMetadataKey = "cross_account_failover"
 )
 
-// Request encapsulates the translated payload that will be sent to a provider executor.
+// Request encapsulates the payload that will be sent to a provider executor.
 type Request struct {
-	// Model is the upstream model identifier after translation.
+	// Model is the upstream model identifier.
 	Model string
 	// Payload is the provider specific JSON payload.
 	Payload []byte
@@ -125,7 +125,7 @@ type Request struct {
 // RequestBeforeAuthInterceptor rewrites a follow-up request on a bound session before after-auth interception.
 type RequestBeforeAuthInterceptor func(context.Context, RequestAfterAuthInterceptRequest) RequestAfterAuthInterceptResponse
 
-// RequestAfterAuthInterceptor rewrites a request after credential selection and before executor translation.
+// RequestAfterAuthInterceptor rewrites a request after credential selection.
 type RequestAfterAuthInterceptor func(context.Context, RequestAfterAuthInterceptRequest) RequestAfterAuthInterceptResponse
 
 // RequestAfterAuthInterceptRequest describes a selected-auth request before executor translation.
@@ -329,14 +329,10 @@ type Options struct {
 	Headers http.Header
 	// Query contains optional query string parameters.
 	Query url.Values
-	// OriginalRequest preserves the inbound request bytes prior to translation.
+	// OriginalRequest preserves the inbound request bytes.
 	OriginalRequest []byte
 	// SourceFormat identifies the inbound schema.
 	SourceFormat sdktranslator.Format
-	// AntigravityNativeSafetyEnums identifies native AICode numeric safety categories
-	// for SDK callers providing FormatAntigravity. Set it only when the producer
-	// is known to use the AICode schema, not for Vertex or mixed-format input.
-	AntigravityNativeSafetyEnums bool
 	// ResponseFormat identifies the downstream response schema.
 	// Empty means responses should use SourceFormat for backward compatibility.
 	ResponseFormat sdktranslator.Format
@@ -347,7 +343,7 @@ type Options struct {
 	WebsocketCallerScope *string
 	// RequestBeforeAuthInterceptor runs before after-auth interception on bound follow-up turns.
 	RequestBeforeAuthInterceptor RequestBeforeAuthInterceptor
-	// RequestAfterAuthInterceptor runs after credential selection and before executor translation.
+	// RequestAfterAuthInterceptor runs after credential selection.
 	RequestAfterAuthInterceptor RequestAfterAuthInterceptor
 	// WebSocketResponseObserver receives upstream WebSocket response events during execution.
 	WebSocketResponseObserver WebSocketResponseObserver
@@ -387,7 +383,7 @@ type Response struct {
 	// Incomplete reports that the upstream execution terminated in an incomplete state
 	// (e.g., response.incomplete) even if translated into a normal non-stream payload.
 	Incomplete bool
-	// Metadata exposes optional structured data for translators.
+	// Metadata exposes optional structured data.
 	Metadata map[string]any
 	// Headers carries upstream HTTP response headers for passthrough to clients.
 	Headers http.Header

@@ -48,11 +48,7 @@ func (p CredentialResultPolicy) FeedbackStale(a *Auth, r Result, records []Coold
 		return false
 	}
 	r.Provider = a.Provider
-	r.CredentialScope = p.CredentialScopedFailure(a.Provider, r.Error, r.CredentialScope)
 	at := r.ObservedAt
-	if !at.After(a.Quota.ObservedAt) && p.IsDevinQuotaFailure(r) {
-		return true
-	}
 	quotaOrSuccess := r.Success || p.QuotaFailure(r)
 	if quotaOrSuccess && (!at.After(a.QuotaResetAt) || (!r.StartedAt.IsZero() && !r.StartedAt.After(a.QuotaResetAt))) {
 		return true
@@ -156,14 +152,12 @@ func equalFeedbackCooldowns(a, b []CooldownStateRecord) bool {
 			r := &records[i]
 			if r.Quota.Exceeded && isQuotaCooldownResultError(r.LastError) {
 				r.LastError.Message = ""
-				delete(r.LastError.Metadata, antigravityCreditsRetryHintKey)
 			}
 			if s := r.IndependentState; s != nil && s.Quota.Exceeded && isQuotaCooldownResultError(s.LastError) {
 				if s.StatusMessage == s.LastError.Message {
 					s.StatusMessage = ""
 				}
 				s.LastError.Message = ""
-				delete(s.LastError.Metadata, antigravityCreditsRetryHintKey)
 			}
 		}
 	}

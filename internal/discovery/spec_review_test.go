@@ -111,11 +111,11 @@ func TestReviewSchemaIsolationAndLegacyBases(t *testing.T) {
 	if !applyTXTMetadata(&svc, ParseTXTRecords(draft)) || svc.InstanceID != "" || svc.NodeRole != "" || len(svc.AuthMethods) != 0 || len(svc.Endpoints) != 0 {
 		t.Fatalf("legacy leaked into draft: %#v", svc)
 	}
-	legacy := []string{"version=1", "tls=0", "auth_required=false", "api_openai=/v1", "api_anthropic=/bad/../path", "api_gemini=/proxy/v1beta", "id=draft", "role=draft", "auth_type=oauth", "path=/ignored"}
+	legacy := []string{"version=1", "tls=0", "auth_required=false", "api_openai=/v1", "api_anthropic=/bad/../path", "id=draft", "role=draft", "auth_type=oauth", "path=/ignored"}
 	if !applyTXTMetadata(&svc, ParseTXTRecords(legacy)) {
 		t.Fatal("legacy without protocols rejected")
 	}
-	want := map[string]string{legacyKeyOpenAI: "/v1", legacyKeyGemini: "/proxy/v1beta"}
+	want := map[string]string{legacyKeyOpenAI: "/v1"}
 	if !reflect.DeepEqual(svc.Endpoints, want) || len(svc.Protocols) != 0 || svc.InstanceID != "" || svc.NodeRole != "" || len(svc.AuthMethods) != 0 || svc.Path != "" {
 		t.Fatalf("legacy invented capability or used draft fields: %#v", svc)
 	}

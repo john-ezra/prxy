@@ -302,17 +302,17 @@ func (e *compactionNestedTrackingStubExecutor) HttpRequest(_ context.Context, _ 
 
 func TestHostCompaction_PerCandidateNestedExecutionTracking(t *testing.T) {
 	manager := coreauth.NewManager(nil, nil, nil)
-	execStub := &compactionNestedTrackingStubExecutor{provider: "claude"}
+	execStub := &compactionNestedTrackingStubExecutor{provider: "codex"}
 	manager.RegisterExecutor(execStub)
 	auth := &coreauth.Auth{
-		ID:       "pluginhost-f5-claude-auth",
-		Provider: "claude",
+		ID:       "pluginhost-f5-codex-auth",
+		Provider: "codex",
 		Status:   coreauth.StatusActive,
 	}
 	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 		t.Fatalf("Register() error = %v", errRegister)
 	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "claude-f5-test"}})
+	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "codex-f5-test"}})
 	t.Cleanup(func() {
 		registry.GetGlobalRegistry().UnregisterClient(auth.ID)
 	})
@@ -333,7 +333,7 @@ func TestHostCompaction_PerCandidateNestedExecutionTracking(t *testing.T) {
 							_, errNested := handler.ExecuteModel(ctx, handlers.ModelExecutionRequest{
 								EntryProtocol:           "openai-response",
 								Model:                   req.Model,
-								Body:                    []byte(`{"model":"claude-f5-test","input":"probe"}`),
+								Body:                    []byte(`{"model":"codex-f5-test","input":"probe"}`),
 								SkipInterceptorPluginID: "plugin-a",
 							})
 							if errNested != nil {
@@ -357,7 +357,7 @@ func TestHostCompaction_PerCandidateNestedExecutionTracking(t *testing.T) {
 								_, errNested := handler.ExecuteModel(ctx, handlers.ModelExecutionRequest{
 									EntryProtocol:           "openai-response",
 									Model:                   req.Model,
-									Body:                    []byte(`{"model":"claude-f5-test","input":"summarize"}`),
+									Body:                    []byte(`{"model":"codex-f5-test","input":"summarize"}`),
 									SkipInterceptorPluginID: "plugin-b",
 								})
 								if errNested != nil {
@@ -378,7 +378,7 @@ func TestHostCompaction_PerCandidateNestedExecutionTracking(t *testing.T) {
 	handler.SetPluginHost(host)
 
 	// Case 1: Plugin A called ExecuteModel and returned unhandled; Plugin B handled directly -> NestedExecution must be false.
-	_, _, errMsg := handler.ExecuteWithAuthManager(context.Background(), "openai-response", "claude-f5-test", []byte(`{"model":"claude-f5-test","input":"hi"}`), "responses/compact")
+	_, _, errMsg := handler.ExecuteWithAuthManager(context.Background(), "openai-response", "codex-f5-test", []byte(`{"model":"codex-f5-test","input":"hi"}`), "responses/compact")
 	if errMsg != nil {
 		t.Fatalf("ExecuteWithAuthManager(case 1) error = %+v", errMsg)
 	}
@@ -391,7 +391,7 @@ func TestHostCompaction_PerCandidateNestedExecutionTracking(t *testing.T) {
 
 	// Case 2: Plugin B itself calls ExecuteModel -> NestedExecution must be true.
 	pluginBCallsNested = true
-	_, _, errMsg2 := handler.ExecuteWithAuthManager(context.Background(), "openai-response", "claude-f5-test", []byte(`{"model":"claude-f5-test","input":"hi"}`), "responses/compact")
+	_, _, errMsg2 := handler.ExecuteWithAuthManager(context.Background(), "openai-response", "codex-f5-test", []byte(`{"model":"codex-f5-test","input":"hi"}`), "responses/compact")
 	if errMsg2 != nil {
 		t.Fatalf("ExecuteWithAuthManager(case 2) error = %+v", errMsg2)
 	}

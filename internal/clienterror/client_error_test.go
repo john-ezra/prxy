@@ -102,24 +102,6 @@ func TestHTTPStatusFromError(t *testing.T) {
 	}
 }
 
-func TestGeminiFilterBlockMessage(t *testing.T) {
-	filterFrame := []byte(`{"response": {"candidates": [{"content": {"parts": [{"text": "This request was blocked by Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or biology-related queries. Please try rephrasing your prompt. You can [send feedback](https://ai.google.dev/gemini-api/docs/troubleshooting#file-bug) or read more about [our policies here](https://policies.google.com/terms/generative-ai/use-policy)."}]}}]}}`)
-	msg, blocked := GeminiFilterBlockMessage(filterFrame)
-	if !blocked || msg == "" {
-		t.Fatalf("GeminiFilterBlockMessage(filterFrame) = (%q, %v), want non-empty true", msg, blocked)
-	}
-
-	normalModelFrame := []byte(`{"response": {"candidates": [{"content": {"role": "model", "parts": [{"text": "This request was blocked by Gemini's filters. You can read more at https://policies.google.com/terms/generative-ai/use-policy."}]}}], "usageMetadata": {"promptTokenCount": 10}, "modelVersion": "gemini-4-argon-b", "responseId": "resp-1"}}`)
-	if gotMsg, gotBlocked := GeminiFilterBlockMessage(normalModelFrame); gotBlocked {
-		t.Fatalf("GeminiFilterBlockMessage(normalModelFrame) = (%q, true), want false when role/metadata present", gotMsg)
-	}
-
-	renamedUsageFrame := []byte(`{"response": {"candidates": [{"content": {"parts": [{"text": "This request was blocked by Gemini's filters. You can read more at https://policies.google.com/terms/generative-ai/use-policy."}]}}], "cpaUsageMetadata": {"promptTokenCount": 10}}}`)
-	if gotMsg, gotBlocked := GeminiFilterBlockMessage(renamedUsageFrame); gotBlocked {
-		t.Fatalf("GeminiFilterBlockMessage(renamedUsageFrame) = (%q, true), want false when cpaUsageMetadata present", gotMsg)
-	}
-}
-
 func TestClaudePolicyRefusalMessage(t *testing.T) {
 	deltaFrame := []byte(`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"cyber","explanation":"This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy. To learn more, see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback."},"container":null},"usage":{"input_tokens":4,"output_tokens":0}}`)
 	msg, blocked := ClaudePolicyRefusalMessage(deltaFrame)
@@ -267,12 +249,6 @@ func TestIsRequestFault(t *testing.T) {
 			want:   false,
 		},
 		{
-			name:   "gemini filter block frame message",
-			status: http.StatusBadGateway,
-			err:    errors.New("This request was blocked by Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or biology-related queries. Please try rephrasing your prompt. You can [send feedback](https://ai.google.dev/gemini-api/docs/troubleshooting#file-bug) or read more about [our policies here](https://policies.google.com/terms/generative-ai/use-policy)."),
-			want:   true,
-		},
-		{
 			name:   "context length behind internal error",
 			status: http.StatusInternalServerError,
 			err:    errors.New(`{"response":{"error":{"type":"server_error","code":"context_length_exceeded"}}}`),
@@ -370,32 +346,6 @@ func TestIsRequestFault(t *testing.T) {
 			name:   "rate limit status overrides generic request error code",
 			status: http.StatusTooManyRequests,
 			err:    errors.New(`{"error":{"message":"Rate Limit Reached","type":"unknown_error","param":null,"code":"invalid_request_error"}}`),
-			want:   false,
-		},
-		{
-			name:   "devin MCP configuration issue is request fault",
-			status: http.StatusForbidden,
-			err:    errors.New("devin upstream error (permission_denied): Unable to process request due to an MCP configuration issue."),
-			want:   true,
-		},
-		{
-			name: "devin MCP configuration issue from statusError",
-			err: statusError{
-				status: http.StatusForbidden,
-				body:   "devin upstream error (permission_denied): Unable to process request due to an MCP configuration issue.",
-			},
-			want: true,
-		},
-		{
-			name:   "devin content policy rejection is request fault",
-			status: http.StatusForbidden,
-			err:    errors.New("devin upstream error (permission_denied): Your request was blocked by our content policy. Please remove sensitive or unsafe content from your prompt, memories, and other settings and try again."),
-			want:   true,
-		},
-		{
-			name:   "devin account model access permission_denied remains credential failure",
-			status: http.StatusForbidden,
-			err:    errors.New("devin upstream error (permission_denied): model access is not allowed for this account"),
 			want:   false,
 		},
 		{
@@ -502,62 +452,6 @@ func TestIsClientCancellation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := IsClientCancellation(tc.status, tc.err); got != tc.want {
 				t.Fatalf("IsClientCancellation(%d, %v) = %t, want %t", tc.status, tc.err, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestIsDevinContentPolicyError(t *testing.T) {
-	tests := []struct {
-		name   string
-		status int
-		err    error
-		want   bool
-	}{
-		{
-			name:   "devin content policy 403",
-			status: http.StatusForbidden,
-			err:    errors.New("devin upstream error (permission_denied): Your request was blocked by our content policy. Please remove sensitive or unsafe content from your prompt, memories, and other settings and try again."),
-			want:   true,
-		},
-		{
-			name: "devin content policy from statusError",
-			err: statusError{
-				status: http.StatusForbidden,
-				body:   "devin upstream error (permission_denied): Your request was blocked by our content policy.",
-			},
-			want: true,
-		},
-		{
-			name:   "devin MCP config 403 is not content policy",
-			status: http.StatusForbidden,
-			err:    errors.New("devin upstream error (permission_denied): Unable to process request due to an MCP configuration issue."),
-			want:   false,
-		},
-		{
-			name:   "non-403 status returns false",
-			status: http.StatusBadRequest,
-			err:    errors.New("devin upstream error (permission_denied): Your request was blocked by our content policy."),
-			want:   false,
-		},
-		{
-			name:   "non-devin content policy 403 returns false",
-			status: http.StatusForbidden,
-			err:    errors.New("permission_denied: Your request was blocked by our content policy."),
-			want:   false,
-		},
-		{
-			name:   "generic 403 returns false",
-			status: http.StatusForbidden,
-			err:    errors.New("forbidden"),
-			want:   false,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := IsDevinContentPolicyError(tc.status, tc.err); got != tc.want {
-				t.Fatalf("IsDevinContentPolicyError(%d, %v) = %t, want %t", tc.status, tc.err, got, tc.want)
 			}
 		})
 	}

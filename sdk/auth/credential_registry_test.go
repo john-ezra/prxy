@@ -18,17 +18,6 @@ func TestBuiltInGrantCapabilities(t *testing.T) {
 		{"codex", map[string]any{"siwc": map[string]any{"refresh_token": "inner", "client_id": "app"}}, "", true},
 		{"codex", map[string]any{"siwc": map[string]any{"refresh_token": "inner"}}, "missing_refresh_token", true},
 		{"claude", map[string]any{"refreshToken": "legacy"}, "", true},
-		{"kimi", map[string]any{"refresh_token": "grant"}, "", true},
-		{"kimi-ai", map[string]any{"refresh_token": "grant"}, "", true},
-		{" Kimi.AI ", map[string]any{"refresh_token": "grant"}, "", true},
-		{"kimi.com", map[string]any{"refresh_token": "grant"}, "", true},
-		{"google-ultra", map[string]any{"refresh_token": "grant"}, "", true},
-		{"xai", nil, "missing_refresh_token", true},
-		{"antigravity", nil, "missing_refresh_token", true},
-		{"copilot", nil, "missing_refresh_token", true},
-		{"meta", map[string]any{"dca_token": "dca:grant"}, "", false},
-		{"meta", nil, "missing_dca_token", false},
-		{"devin", map[string]any{"session_token": "session"}, "no_refresh_handler", false},
 		{"custom", map[string]any{"refresh_token": "grant"}, "no_refresh_handler", false},
 	} {
 		t.Run(tt.provider+"/"+tt.reason, func(t *testing.T) {
@@ -49,21 +38,6 @@ func TestBuiltInGrantCapabilities(t *testing.T) {
 	}
 }
 
-func TestRefreshCredentialSkipsMetaWithExistingKey(t *testing.T) {
-	for _, field := range []string{"api_key", "access_token"} {
-		t.Run(field, func(t *testing.T) {
-			a := &sdk.Auth{Provider: "meta", Metadata: map[string]any{field: "existing"}}
-			if BuiltInRefreshReason(a) != "missing_dca_token" {
-				t.Fatal("a key without a device grant cannot be rotated")
-			}
-			result, err := RefreshCredential(t.Context(), nil, a, nil)
-			if err != nil || result.Acquired || result.UnsupportedReason != "" || result.Auth != nil || a.Metadata[field] != "existing" {
-				t.Fatalf("expected a skipped acquisition, got acquired=%t reason=%q err=%v", result.Acquired, result.UnsupportedReason, err)
-			}
-		})
-	}
-}
-
 func TestRefreshCredentialHonorsCodexEarliestRefresh(t *testing.T) {
 	a := &sdk.Auth{Provider: "codex", Metadata: map[string]any{"use_siwc": true, "siwc": map[string]any{
 		"refresh_token": "not-due", "client_id": "app", "earliest_refresh_at": time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
@@ -76,4 +50,10 @@ func TestRefreshCredentialHonorsCodexEarliestRefresh(t *testing.T) {
 	if err != nil || out.Auth != nil || out.Acquired || out.UnsupportedReason != "" || a.CodexRefreshPatch != nil {
 		t.Fatal("skipped acquisition reported a result")
 	}
+}
+
+type stubRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }

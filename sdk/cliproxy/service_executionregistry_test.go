@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,53 +41,6 @@ func (s *blockingServiceCooldownStore) Save(ctx context.Context, _ []coreauth.Co
 	close(s.started)
 	<-ctx.Done()
 	return ctx.Err()
-}
-
-func TestConfigCommitDoesNotHoldCommitMutexDuringCooldownPersistence(t *testing.T) {
-	manager := coreauth.NewManager(nil, nil, nil)
-	auth := &coreauth.Auth{ID: "auth-1", Provider: "xai", Status: coreauth.StatusActive}
-	if _, errRegister := manager.Register(coreauth.WithSkipPersist(context.Background()), auth); errRegister != nil {
-		t.Fatalf("Register() error = %v", errRegister)
-	}
-	manager.MarkResult(context.Background(), coreauth.Result{
-		AuthID: auth.ID, Provider: auth.Provider, Model: "grok-4", Success: false,
-		Error: &coreauth.Error{Message: "rate limited", HTTPStatus: http.StatusTooManyRequests},
-	})
-	store := &blockingServiceCooldownStore{started: make(chan struct{})}
-	manager.SetCooldownStateStore(store)
-	service := &Service{cfg: &config.Config{}, coreManager: manager}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	applyDone := make(chan bool, 1)
-	go func() {
-		applyDone <- service.applyConfigUpdateWithAuthSynthesis(ctx, &config.Config{DisableCooling: true}, false)
-	}()
-	select {
-	case <-store.started:
-	case <-time.After(time.Second):
-		t.Fatal("old cooldown store persistence did not start")
-	}
-
-	commitDone := make(chan struct{})
-	go func() {
-		service.commitConfigUpdate(&config.Config{})
-		close(commitDone)
-	}()
-	select {
-	case <-commitDone:
-	case <-time.After(time.Second):
-		t.Fatal("config commit mutex remained locked during cooldown persistence")
-	}
-
-	cancel()
-	select {
-	case applied := <-applyDone:
-		if applied {
-			t.Fatal("config runtime apply succeeded after cooldown persistence cancellation")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("config runtime apply did not honor cooldown persistence cancellation")
-	}
 }
 
 func TestServiceShutdownPreservesReplacementHomeClient(t *testing.T) {
@@ -646,28 +598,6 @@ func TestHomeConfigWorkerShutdownCancelsBlockedRuntimeUpdatesBeforePublish(t *te
 				t.Fatal("canceled runtime update published Home state")
 			}
 		})
-	}
-}
-
-func TestHomeModelRegistrationSkipsAntigravityProbes(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(500) }))
-	defer server.Close()
-	cfg := &config.Config{}
-	cfg.Home.Enabled = true
-	manager := coreauth.NewManager(nil, nil, nil)
-	auth := antigravityTestAuth("home-no-probe", server.URL)
-	if _, err := manager.Register(t.Context(), auth); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { GlobalModelRegistry().UnregisterClient(auth.ID) })
-	service := &Service{cfg: cfg, coreManager: manager}
-	service.registerModelsForAuth(t.Context(), auth)
-	service.WaitAntigravityProbes()
-	service.refreshAntigravityModels(t.Context())
-	service.WaitAntigravityProbes()
-	if requests.Load() != 0 {
-		t.Fatal("Home mode launched standalone entitlement probe")
 	}
 }
 

@@ -16,9 +16,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -98,97 +96,6 @@ func TestBuildCodexWebsocketRequestBodySanitizesOverlongInputItemIDs(t *testing.
 	}
 	if got := ojson.GetBytes(first, "input.2.id").String(); got != "msg_item_74ec40c883248ebb4885ec84" {
 		t.Fatalf("message input item ID was not normalized: %q", got)
-	}
-}
-
-func TestCodexWebsocketsExecuteRestoresClaudeAgentReasoningReplay(t *testing.T) {
-	internalcache.ClearCodexReasoningReplayCache()
-	t.Cleanup(internalcache.ClearCodexReasoningReplayCache)
-
-	encryptedContent := validCodexReasoningEncryptedContentForTestSeed(31)
-	cacheCodexReasoningReplayFromCompleted(codexReasoningReplayScope{
-		modelName:  "gpt-5.4",
-		sessionKey: "claude:ws-replay-session:agent:agent-a",
-	}, []byte(`{"response":{"output":[`+
-		`{"type":"reasoning","summary":[],"content":null,"encrypted_content":"`+encryptedContent+`"},`+
-		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"previous answer"}]}`+
-		`]}}`))
-
-	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	capturedPayload := make(chan []byte, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, errUpgrade := upgrader.Upgrade(w, r, nil)
-		if errUpgrade != nil {
-			t.Fatalf("upgrade websocket: %v", errUpgrade)
-		}
-		defer func() { _ = conn.Close() }()
-
-		_, payload, errRead := conn.ReadMessage()
-		if errRead != nil {
-			t.Fatalf("read upstream websocket message: %v", errRead)
-		}
-		capturedPayload <- bytes.Clone(payload)
-		completed := []byte(`{"type":"response.completed","response":{"id":"resp-ws-replay","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"next answer"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`)
-		if errWrite := conn.WriteMessage(websocket.TextMessage, completed); errWrite != nil {
-			t.Fatalf("write completed websocket message: %v", errWrite)
-		}
-	}))
-	defer server.Close()
-
-	exec := NewCodexWebsocketsExecutor(&config.Config{SDKConfig: config.SDKConfig{DisableImageGeneration: config.DisableImageGenerationAll}})
-	auth := &cliproxyauth.Auth{Provider: "codex", Attributes: map[string]string{"api_key": "sk-test", "base_url": server.URL}}
-	req := cliproxyexecutor.Request{
-		Model: "gpt-5.4",
-		Payload: []byte(`{
-			"model":"gpt-5.4",
-			"messages":[
-				{"role":"user","content":"first"},
-				{"role":"assistant","content":"previous answer"},
-				{"role":"user","content":"next"}
-			]
-		}`),
-	}
-	headers := http.Header{}
-	headers.Set("X-Claude-Code-Session-Id", "ws-replay-session")
-	headers.Set("X-Claude-Code-Agent-Id", "agent-a")
-	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude"), Headers: headers}
-
-	if _, errExecute := exec.Execute(context.Background(), auth, req, opts); errExecute != nil {
-		t.Fatalf("Execute() error = %v", errExecute)
-	}
-
-	select {
-	case payload := <-capturedPayload:
-		input := ojson.GetBytes(payload, "input").Array()
-		if len(input) != 4 {
-			t.Fatalf("upstream input length = %d, want 4; payload=%s", len(input), payload)
-		}
-		if input[1].Get("type").String() != "reasoning" || input[1].Get("encrypted_content").String() != encryptedContent {
-			t.Fatalf("websocket reasoning replay missing before assistant message: %s", payload)
-		}
-		if input[2].Get("role").String() != "assistant" {
-			t.Fatalf("input.2.role = %q, want assistant; payload=%s", input[2].Get("role").String(), payload)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for upstream websocket payload")
-	}
-}
-
-func TestClearCodexReasoningReplayOnWebsocketInvalidSignature(t *testing.T) {
-	internalcache.ClearCodexReasoningReplayCache()
-	t.Cleanup(internalcache.ClearCodexReasoningReplayCache)
-
-	scope := codexReasoningReplayScope{modelName: "gpt-5.4", sessionKey: "claude:ws-invalid:agent:main"}
-	encryptedContent := validCodexReasoningEncryptedContentForTestSeed(32)
-	if !internalcache.CacheCodexReasoningReplayItem(scope.modelName, scope.sessionKey, []byte(`{"type":"reasoning","summary":[],"content":null,"encrypted_content":"`+encryptedContent+`"}`)) {
-		t.Fatal("failed to seed websocket replay cache")
-	}
-	payload := []byte(`{"type":"error","status":400,"body":{"error":{"message":"Invalid signature in thinking block","type":"invalid_request_error","code":"invalid_request_error"}}}`)
-	if errClear := clearCodexReasoningReplayOnWebsocketError(context.Background(), scope, payload); errClear != nil {
-		t.Fatalf("clear websocket replay error: %v", errClear)
-	}
-	if _, ok := internalcache.GetCodexReasoningReplayItem(scope.modelName, scope.sessionKey); ok {
-		t.Fatal("websocket invalid signature did not clear replay state")
 	}
 }
 
@@ -1538,27 +1445,6 @@ func TestApplyCodexPromptCacheHeadersSetsSessionIDAndLegacyConversation(t *testi
 	}
 }
 
-func TestApplyCodexPromptCacheHeadersUsesDerivedSessionUUID(t *testing.T) {
-	t.Parallel()
-
-	req := cliproxyexecutor.Request{
-		Model:    "gpt-5-codex",
-		Payload:  []byte(`{"input":"hello"}`),
-		Metadata: map[string]any{cliproxyexecutor.DerivedSessionIDMetadataKey: "ctx:v1:derived-root"},
-	}
-	body, headers := applyCodexPromptCacheHeaders(sdktranslator.FormatInteractions, req, []byte(`{"model":"gpt-5-codex"}`))
-	cacheKey := ojson.GetBytes(body, "prompt_cache_key").String()
-	if _, errParse := uuid.Parse(cacheKey); errParse != nil {
-		t.Fatalf("prompt_cache_key %q is not a UUID: %v", cacheKey, errParse)
-	}
-	if got := headers["session_id"]; len(got) != 1 || got[0] != cacheKey {
-		t.Fatalf("session_id = %#v, want [%q]", got, cacheKey)
-	}
-	if got := headers.Get("Conversation_id"); got != cacheKey {
-		t.Fatalf("Conversation_id = %q, want %q", got, cacheKey)
-	}
-}
-
 func TestApplyCodexPromptCacheHeadersKeepsExecutionSessionAcrossIncrementalRoots(t *testing.T) {
 	t.Parallel()
 
@@ -1584,63 +1470,6 @@ func TestApplyCodexPromptCacheHeadersKeepsExecutionSessionAcrossIncrementalRoots
 	secondKey := ojson.GetBytes(secondBody, "prompt_cache_key").String()
 	if firstKey == "" || firstKey != secondKey {
 		t.Fatalf("incremental websocket roots changed prompt cache key: first=%q second=%q", firstKey, secondKey)
-	}
-}
-
-func TestApplyCodexPromptCacheHeadersClaudeUsesClaudeCodeSessionID(t *testing.T) {
-	firstReq := cliproxyexecutor.Request{
-		Model: "gpt-5-codex-claude-ws-cache-session",
-		Payload: []byte(`{
-			"metadata":{"user_id":"{\"device_id\":\"device-a\",\"account_uuid\":\"\",\"session_id\":\"ws-cache-session-1\"}"},
-			"messages":[{"role":"user","content":[{"type":"text","text":"first"}]}]
-		}`),
-	}
-	secondReq := cliproxyexecutor.Request{
-		Model: "gpt-5-codex-claude-ws-cache-session",
-		Payload: []byte(`{
-			"metadata":{"user_id":"{\"device_id\":\"device-b\",\"account_uuid\":\"\",\"session_id\":\"ws-cache-session-1\"}"},
-			"messages":[{"role":"user","content":[{"type":"text","text":"next"}]}]
-		}`),
-	}
-
-	firstBody, firstHeaders := applyCodexPromptCacheHeaders("claude", firstReq, []byte(`{"model":"gpt-5-codex"}`))
-	secondBody, secondHeaders := applyCodexPromptCacheHeaders("claude", secondReq, []byte(`{"model":"gpt-5-codex"}`))
-
-	firstKey := ojson.GetBytes(firstBody, "prompt_cache_key").String()
-	secondKey := ojson.GetBytes(secondBody, "prompt_cache_key").String()
-	if firstKey == "" {
-		t.Fatalf("first prompt_cache_key is empty; body=%s", string(firstBody))
-	}
-	if secondKey != firstKey {
-		t.Fatalf("same Claude Code session_id produced different websocket prompt_cache_key: first=%q second=%q", firstKey, secondKey)
-	}
-	if got := firstHeaders["session_id"]; len(got) != 1 || got[0] != firstKey {
-		t.Fatalf("first session_id = %#v, want [%q]", got, firstKey)
-	}
-	if got := secondHeaders["session_id"]; len(got) != 1 || got[0] != firstKey {
-		t.Fatalf("second session_id = %#v, want [%q]", got, firstKey)
-	}
-}
-
-func TestApplyCodexPromptCacheHeadersClaudeRejectsBareUserID(t *testing.T) {
-	req := cliproxyexecutor.Request{
-		Model:   "gpt-5-codex-claude-ws-cache-bare-user",
-		Payload: []byte(`{"metadata":{"user_id":"same-user-across-chats"},"messages":[{"role":"user","content":[{"type":"text","text":"first"}]}]}`),
-	}
-
-	body, headers := applyCodexPromptCacheHeaders("claude", req, []byte(`{"model":"gpt-5-codex"}`))
-
-	if got := ojson.GetBytes(body, "prompt_cache_key").String(); got != "" {
-		t.Fatalf("bare metadata.user_id must not create websocket prompt_cache_key, got %q; body=%s", got, string(body))
-	}
-	if got := headers["session_id"]; len(got) != 0 {
-		t.Fatalf("bare metadata.user_id must not create websocket session_id, got %#v", got)
-	}
-	if got := headers.Get("Session-Id"); got != "" {
-		t.Fatalf("bare metadata.user_id must not create websocket Session-Id, got %q", got)
-	}
-	if got := headers.Get("Conversation_id"); got != "" {
-		t.Fatalf("bare metadata.user_id must not create websocket Conversation_id, got %q", got)
 	}
 }
 

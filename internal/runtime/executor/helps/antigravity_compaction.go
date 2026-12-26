@@ -137,18 +137,6 @@ func ResponsesCompactionSourcePayload(req cliproxyexecutor.Request, opts cliprox
 	return payload
 }
 
-// DropForeignResponsesCompactionItems removes compaction items whose encrypted_content does not use the CPA capsule prefix.
-func DropForeignResponsesCompactionItems(payload []byte, provider string) []byte {
-	if len(payload) == 0 {
-		return payload
-	}
-	doc := ojson.NewDoc(payload)
-	if !DropForeignResponsesCompactionItemsDoc(doc, provider) {
-		return payload
-	}
-	return doc.Bytes()
-}
-
 // DropForeignResponsesCompactionItemsDoc removes non-CPA compaction items in place on doc.
 func DropForeignResponsesCompactionItemsDoc(doc *ojson.Doc, provider string) bool {
 	if doc == nil || doc.Len() == 0 {
@@ -232,11 +220,6 @@ func ExpandRecognizedResponsesCompactionCapsules(req *cliproxyexecutor.Request, 
 	return nil
 }
 
-// PrepareAntigravityCompactionSummaryPayload prepares a payload for non-stream Antigravity summary generation.
-func PrepareAntigravityCompactionSummaryPayload(payload []byte, modelName string) []byte {
-	return PrepareAntigravityCompactionSummaryPayloadWithPrompt(payload, modelName, "")
-}
-
 // PrepareAntigravityCompactionSummaryPayloadWithPrompt prepares a payload for non-stream summary generation with an optional custom summary prompt.
 func PrepareAntigravityCompactionSummaryPayloadWithPrompt(payload []byte, modelName, summaryPrompt string) []byte {
 	if len(payload) == 0 {
@@ -245,12 +228,6 @@ func PrepareAntigravityCompactionSummaryPayloadWithPrompt(payload []byte, modelN
 	doc := ojson.NewDoc(payload)
 	PrepareAntigravityCompactionSummaryPayloadDocWithPrompt(doc, modelName, summaryPrompt)
 	return doc.Bytes()
-}
-
-// PrepareAntigravityPublicCompactionSummaryPayload excludes private reasoning
-// items from the transcript used to generate portable summary text.
-func PrepareAntigravityPublicCompactionSummaryPayload(payload []byte, modelName string) []byte {
-	return PrepareAntigravityPublicCompactionSummaryPayloadWithPrompt(payload, modelName, "")
 }
 
 // PrepareAntigravityPublicCompactionSummaryPayloadWithPrompt excludes private reasoning
@@ -276,21 +253,9 @@ func PrepareAntigravityPublicCompactionSummaryPayloadWithPrompt(payload []byte, 
 	return doc.Bytes()
 }
 
-// PrepareAntigravityCompactionSummaryPayloadDoc prepares doc in place for non-stream Antigravity summary generation.
-func PrepareAntigravityCompactionSummaryPayloadDoc(doc *ojson.Doc, modelName string) {
-	prepareAntigravityCompactionSummaryPayloadDocWithPrompt(doc, modelName, false, "")
-}
-
 // PrepareAntigravityCompactionSummaryPayloadDocWithPrompt prepares doc in place for non-stream summary generation with an optional custom prompt.
 func PrepareAntigravityCompactionSummaryPayloadDocWithPrompt(doc *ojson.Doc, modelName, summaryPrompt string) {
 	prepareAntigravityCompactionSummaryPayloadDocWithPrompt(doc, modelName, false, summaryPrompt)
-}
-
-// PrepareCompactionSummaryPayloadWithToolsDocWithPrompt prepares doc in place
-// for non-stream summary generation while keeping top-level and input-level
-// tool declarations in their original order.
-func PrepareCompactionSummaryPayloadWithToolsDocWithPrompt(doc *ojson.Doc, modelName, summaryPrompt string) {
-	prepareAntigravityCompactionSummaryPayloadDocWithPrompt(doc, modelName, true, summaryPrompt)
 }
 
 func prepareAntigravityCompactionSummaryPayloadDocWithPrompt(doc *ojson.Doc, modelName string, keepToolDeclarations bool, customPrompt string) {
@@ -475,22 +440,6 @@ func UnsealAntigravityCompaction(encryptedContent string) (string, error) {
 	return data.Summary, nil
 }
 
-// ExpandAntigravityCompactionCapsules expands compaction items in input into developer context.
-func ExpandAntigravityCompactionCapsules(payload []byte) ([]byte, error) {
-	if len(payload) == 0 {
-		return payload, nil
-	}
-	doc := ojson.NewDoc(payload)
-	changed, errExpand := ExpandAntigravityCompactionCapsulesDoc(doc)
-	if errExpand != nil {
-		return nil, errExpand
-	}
-	if !changed {
-		return payload, nil
-	}
-	return doc.Bytes(), nil
-}
-
 // ExpandAntigravityCompactionCapsulesDoc expands compaction items in input into developer context in place on doc.
 func ExpandAntigravityCompactionCapsulesDoc(doc *ojson.Doc) (bool, error) {
 	if doc == nil || doc.Len() == 0 {
@@ -615,56 +564,7 @@ func ExtractAntigravitySummaryText(respPayload []byte) (string, error) {
 		}
 	}
 
-	// 2. Antigravity Gemini format: response.candidates.0.content.parts or candidates.0.content.parts
-	candidates := ojson.GetBytesNoCopy(respPayload, "response.candidates")
-	if !candidates.IsArray() {
-		candidates = ojson.GetBytesNoCopy(respPayload, "candidates")
-	}
-	if candidates.IsArray() && len(candidates.Array()) > 0 {
-		var textParts []string
-		parts := candidates.Array()[0].Get("content.parts")
-		if parts.IsArray() {
-			for _, part := range parts.Array() {
-				if part.Get("thought").Bool() {
-					continue
-				}
-				if t := part.Get("text").String(); t != "" {
-					textParts = append(textParts, t)
-				}
-			}
-		}
-		if len(textParts) > 0 {
-			return strings.Clone(strings.Join(textParts, "\n")), nil
-		}
-	}
-
-	// 3. Claude format: content array
-	content := ojson.GetBytesNoCopy(respPayload, "content")
-	if content.IsArray() {
-		var textParts []string
-		for _, block := range content.Array() {
-			if block.Get("type").String() == "text" {
-				if t := block.Get("text").String(); t != "" {
-					textParts = append(textParts, t)
-				}
-			}
-		}
-		if len(textParts) > 0 {
-			return strings.Clone(strings.Join(textParts, "\n")), nil
-		}
-	}
-
-	// 4. OpenAI Chat format: choices.0.message.content
-	if text := ojson.GetBytesNoCopy(respPayload, "choices.0.message.content").String(); text != "" {
-		return strings.Clone(text), nil
-	}
-
 	return "", fmt.Errorf("no summary text found in upstream response")
-}
-
-// BuildAntigravityCompactionStreamChunks creates SSE frames for compaction stream response.
-func BuildAntigravityCompactionStreamChunks(modelName, capsule string, inputTokens, outputTokens, totalTokens int) [][]byte {
-	return BuildAntigravityCompactionStreamChunksWithIDs(modelName, capsule, "", "", inputTokens, outputTokens, totalTokens)
 }
 
 // BuildAntigravityCompactionStreamChunksWithIDs creates SSE frames for compaction stream response while preserving non-empty IDs.
@@ -740,11 +640,6 @@ func BuildAntigravityCompactionStreamChunksWithIDs(modelName, capsule, responseI
 		buildSSEFrame("response.completed", completedPayload),
 	}
 	return frames
-}
-
-// BuildAntigravityCompactionResponse creates JSON response for non-stream response.compaction.
-func BuildAntigravityCompactionResponse(modelName, capsule string, inputTokens, outputTokens, totalTokens int) []byte {
-	return BuildAntigravityCompactionResponseWithIDs(modelName, capsule, "", "", inputTokens, outputTokens, totalTokens)
 }
 
 // BuildAntigravityCompactionResponseWithIDs creates JSON response for non-stream response.compaction while preserving non-empty IDs.
@@ -847,27 +742,6 @@ func ValidateResponsesCompactionSummaryStatus(summaryPayload []byte) error {
 		}
 	}
 	return nil
-}
-
-// BuildResponsesCompactionResponseFromSummary seals summary text from an OpenAI Responses payload into a response.compaction payload.
-func BuildResponsesCompactionResponseFromSummary(modelName string, summaryPayload []byte) ([]byte, error) {
-	if errStatus := ValidateResponsesCompactionSummaryStatus(summaryPayload); errStatus != nil {
-		return nil, errStatus
-	}
-	summaryText, errExtract := ExtractAntigravitySummaryText(summaryPayload)
-	if errExtract != nil {
-		return nil, fmt.Errorf("extract summary: %w", errExtract)
-	}
-	capsule, errSeal := SealAntigravityCompaction(summaryText, modelName)
-	if errSeal != nil {
-		return nil, fmt.Errorf("seal compaction capsule: %w", errSeal)
-	}
-	inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens := ExtractResponsesCompactionUsage(summaryPayload)
-	respPayload := BuildAntigravityCompactionResponse(modelName, capsule, inputTokens, outputTokens, totalTokens)
-	respDoc := ojson.NewDoc(respPayload)
-	_ = respDoc.Set("usage.input_tokens_details.cached_tokens", cachedTokens)
-	_ = respDoc.Set("usage.output_tokens_details.reasoning_tokens", reasoningTokens)
-	return respDoc.Bytes(), nil
 }
 
 // BuildResponsesCompactionStreamChunksFromResponse converts a sealed response.compaction payload into SSE stream chunks.

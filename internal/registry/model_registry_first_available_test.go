@@ -2,82 +2,8 @@ package registry
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 )
-
-func TestGetFirstAvailableModel_GeminiHandler(t *testing.T) {
-	t.Run("with models prefix and newest first", func(t *testing.T) {
-		r := newTestModelRegistry()
-		r.RegisterClient("client-1", "gemini", []*ModelInfo{
-			{
-				ID:      "gemini-2.5-pro",
-				Name:    "models/gemini-2.5-pro",
-				Created: 100,
-			},
-			{
-				ID:      "gemini-z-newest",
-				Name:    "models/gemini-z-newest",
-				Created: 200,
-			},
-		})
-
-		got, err := r.GetFirstAvailableModel("gemini")
-		if err != nil {
-			t.Fatalf("GetFirstAvailableModel(%q) unexpected error: %v", "gemini", err)
-		}
-		if got != "gemini-z-newest" {
-			t.Fatalf("GetFirstAvailableModel(%q) = %q, want %q", "gemini", got, "gemini-z-newest")
-		}
-
-		// When the newest model is quota-exceeded, fall back to the next available model.
-		r.SetModelQuotaExceeded("client-1", "gemini-z-newest")
-		gotFallback, errFallback := r.GetFirstAvailableModel("gemini")
-		if errFallback != nil {
-			t.Fatalf("GetFirstAvailableModel(%q) fallback unexpected error: %v", "gemini", errFallback)
-		}
-		if gotFallback != "gemini-2.5-pro" {
-			t.Fatalf("GetFirstAvailableModel(%q) fallback = %q, want %q", "gemini", gotFallback, "gemini-2.5-pro")
-		}
-	})
-
-	t.Run("without Name field", func(t *testing.T) {
-		r := newTestModelRegistry()
-		r.RegisterClient("client-1", "gemini", []*ModelInfo{
-			{
-				ID:      "gemini-2.5-flash",
-				Created: 100,
-			},
-		})
-
-		got, err := r.GetFirstAvailableModel("gemini")
-		if err != nil {
-			t.Fatalf("GetFirstAvailableModel(%q) unexpected error: %v", "gemini", err)
-		}
-		if got != "gemini-2.5-flash" {
-			t.Fatalf("GetFirstAvailableModel(%q) = %q, want %q", "gemini", got, "gemini-2.5-flash")
-		}
-	})
-
-	t.Run("all clients quota exceeded returns error", func(t *testing.T) {
-		r := newTestModelRegistry()
-		r.RegisterClient("client-1", "gemini", []*ModelInfo{
-			{
-				ID:   "gemini-2.5-pro",
-				Name: "models/gemini-2.5-pro",
-			},
-		})
-		r.SetModelQuotaExceeded("client-1", "gemini-2.5-pro")
-
-		_, err := r.GetFirstAvailableModel("gemini")
-		if err == nil {
-			t.Fatalf("expected error when all clients are quota-exceeded, got nil")
-		}
-		if !strings.Contains(err.Error(), "no available clients for any model in handler type: gemini") {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-}
 
 func TestGetFirstAvailableModel_MixedCreatedStrictWeakOrdering(t *testing.T) {
 	t.Run("mixed created and missing created selects newest deterministically", func(t *testing.T) {

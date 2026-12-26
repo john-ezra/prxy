@@ -4,16 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
-	"github.com/gin-gonic/gin"
 
-	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -37,38 +33,6 @@ type modelRouterDetector interface {
 
 type modelRouterSkipDetector interface {
 	HasModelRoutersExcept(string) bool
-}
-
-func preferExecutionProvider(providers []string, preferred string) []string {
-	preferred = strings.ToLower(strings.TrimSpace(preferred))
-	if preferred == "" || len(providers) < 2 {
-		return providers
-	}
-	preferredIndex := -1
-	for i := range providers {
-		if strings.ToLower(strings.TrimSpace(providers[i])) == preferred {
-			preferredIndex = i
-			break
-		}
-	}
-	if preferredIndex <= 0 {
-		return providers
-	}
-	out := make([]string, 0, len(providers))
-	out = append(out, providers[preferredIndex])
-	out = append(out, providers[:preferredIndex]...)
-	out = append(out, providers[preferredIndex+1:]...)
-	return out
-}
-
-func adjustExecutionProvidersForEntryProtocol(entryProtocol string, providers []string) []string {
-	if entryProtocol == Interactions {
-		return preferExecutionProvider(providers, GeminiInteractions)
-	}
-	if supportsNativeInteractionsEntryProtocol(entryProtocol) {
-		return providers
-	}
-	return excludeExecutionProvider(providers, GeminiInteractions)
 }
 
 func filterExecutionProvidersForOpenAIImage(entryProtocol, normalizedModel, originalRequestedModel string, providers []string, explicitProvider bool) ([]string, *interfaces.ErrorMessage) {
@@ -102,30 +66,18 @@ func isProviderEligibleForOpenAIImage(provider, normalizedModel, originalRequest
 	if lowerProvider == "home" {
 		return true
 	}
-	if helps.IsGeminiImageProviderType(lowerProvider) {
-		return helps.IsGeminiGenerateContentImageModelForProvider(lowerProvider, normalizedModel, originalRequestedModel)
-	}
 	if providerHasOpenAIImageModelInfo(lowerProvider, normalizedModel, originalRequestedModel) {
 		return true
 	}
 	switch lowerProvider {
 	case "codex":
 		return isCodexNativeOpenAIImageModel(normalizedModel, originalRequestedModel)
-	case "xai":
-		return isXAINativeOpenAIImageModel(normalizedModel, originalRequestedModel)
-	}
-	if strings.HasPrefix(lowerProvider, "openai-compatible-") || lowerProvider == "openai-compatibility" {
-		return false
-	}
-	switch lowerProvider {
-	case "claude", "kimi", "devin", "meta", "copilot", "gemini-interactions", "google-ultra",
-		"iflow", "qwen", "cline", "kiro", "github-copilot", "musecode":
+	case "claude":
 		return false
 	}
 	// Custom/test providers that do not declare Type=openai-image remain eligible
-	// only for native OpenAI/xAI image model IDs.
-	return isCodexNativeOpenAIImageModel(normalizedModel, originalRequestedModel) ||
-		isXAINativeOpenAIImageModel(normalizedModel, originalRequestedModel)
+	// only for native OpenAI image model IDs.
+	return isCodexNativeOpenAIImageModel(normalizedModel, originalRequestedModel)
 }
 
 func openAIImageBaseModel(model string) string {
@@ -154,17 +106,6 @@ func isCodexNativeOpenAIImageModel(models ...string) bool {
 	return false
 }
 
-func isXAINativeOpenAIImageModel(models ...string) bool {
-	for _, m := range models {
-		switch openAIImageBaseModel(m) {
-		case "grok-imagine-image", "grok-imagine-image-quality", "grok-imagine-image-2.0",
-			"grok-imagine-image-pro", "grok-2-image", "grok-2-image-1212":
-			return true
-		}
-	}
-	return false
-}
-
 func providerHasOpenAIImageModelInfo(provider, normalizedModel, originalRequestedModel string) bool {
 	modelRegistry := registry.GetGlobalRegistry()
 	rawCandidates := []string{
@@ -184,84 +125,8 @@ func providerHasOpenAIImageModelInfo(provider, normalizedModel, originalRequeste
 	return false
 }
 
-func supportsNativeInteractionsEntryProtocol(entryProtocol string) bool {
-	switch entryProtocol {
-	case Interactions, OpenAI, OpenaiResponse, Claude, Gemini:
-		return true
-	default:
-		return false
-	}
-}
-
-func excludeExecutionProvider(providers []string, excluded string) []string {
-	excluded = strings.ToLower(strings.TrimSpace(excluded))
-	if excluded == "" || len(providers) == 0 {
-		return providers
-	}
-	excludedIndex := -1
-	for i := range providers {
-		if strings.ToLower(strings.TrimSpace(providers[i])) == excluded {
-			excludedIndex = i
-			break
-		}
-	}
-	if excludedIndex == -1 {
-		return providers
-	}
-	out := make([]string, 0, len(providers)-1)
-	out = append(out, providers[:excludedIndex]...)
-	out = append(out, providers[excludedIndex+1:]...)
-	return out
-}
-
 func (h *BaseAPIHandler) getRequestDetails(modelName string) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {
-	return h.getRequestDetailsWithOptions(modelName, false, false)
-}
-
-func (h *BaseAPIHandler) validateDecisionsModel(model string) *interfaces.ErrorMessage {
-	if errMsg := h.validateImageOnlyModel(model, false); errMsg != nil {
-		return errMsg
-	}
-	return h.validateSpeechOnlyModel(model, false)
-}
-
-func (h *BaseAPIHandler) decisionsModelProviders(model, forcedProvider string) ([]string, *interfaces.ErrorMessage) {
-	if errMsg := h.validateDecisionsModel(model); errMsg != nil {
-		return nil, errMsg
-	}
-	if h.AuthManager.HomeEnabled() {
-		return []string{"home"}, nil
-	}
-	if provider := strings.ToLower(strings.TrimSpace(forcedProvider)); provider != "" {
-		// Auth selection checks Decisions support within the forced provider.
-		return []string{provider}, nil
-	}
-	if providers := h.AuthManager.DecisionsProvidersForModel(model); len(providers) != 0 {
-		return providers, nil
-	}
-	return nil, &interfaces.ErrorMessage{StatusCode: http.StatusNotFound, Error: errors.New("no account supports /v1/decisions for the requested model")}
-}
-
-// ApplyDecisionsModelCapabilities marks eligible entries in the pi model list.
-// A nil Home route map uses the local account manager.
-func (h *BaseAPIHandler) ApplyDecisionsModelCapabilities(c *gin.Context, catalog map[string]any, homeRoutes map[string]bool) {
-	if c.Request.Method != http.MethodGet || c.Request.URL.Path != "/v1/models" || c.Query("client_version") != "pi" {
-		return
-	}
-	models, _ := catalog["models"].([]map[string]any)
-	for _, model := range models {
-		slug, _ := model["slug"].(string)
-		if h.validateDecisionsModel(slug) != nil {
-			continue
-		}
-		supported := homeRoutes[slug]
-		if homeRoutes == nil && h != nil {
-			supported = len(h.AuthManager.DecisionsProvidersForModel(slug)) != 0
-		}
-		if supported {
-			model["supports_decisions"] = true
-		}
-	}
+	return h.getRequestDetailsWithOptions(modelName, false)
 }
 
 // Check explicit provider constraints before dispatching a routed plugin executor.
@@ -271,17 +136,7 @@ func validateForcedProviderRoute(entryProtocol string, execOptions modelExecutio
 	if forcedProvider == "" || (routeDecision.ExecutorPluginID == "" && (routeProvider == "" || routeProvider == forcedProvider)) {
 		return nil
 	}
-	if entryProtocol == Interactions {
-		return nativeInteractionsExecutionError()
-	}
 	return &interfaces.ErrorMessage{StatusCode: http.StatusBadRequest, Error: fmt.Errorf("this request requires direct %s execution", forcedProvider)}
-}
-
-func nativeInteractionsExecutionError() *interfaces.ErrorMessage {
-	return &interfaces.ErrorMessage{
-		StatusCode: http.StatusBadRequest,
-		Error:      fmt.Errorf("agent is only supported for native interactions execution"),
-	}
 }
 
 // providersForExecution resolves the providers and normalized model for a request. When a model
@@ -290,20 +145,11 @@ func nativeInteractionsExecutionError() *interfaces.ErrorMessage {
 func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel string, allowImageModel bool, routeDecision modelRouteDecision, execOptions modelExecutionOptions, requestContexts ...context.Context) ([]string, string, *interfaces.ErrorMessage) {
 	forcedProvider := strings.ToLower(strings.TrimSpace(execOptions.ForcedProvider))
 	if forcedProvider != "" {
-		if routeDecision.ExecutorPluginID != "" {
-			return nil, "", nativeInteractionsExecutionError()
-		}
-		if routeProvider := strings.ToLower(strings.TrimSpace(routeDecision.Provider)); routeProvider != "" && routeProvider != forcedProvider {
-			return nil, "", nativeInteractionsExecutionError()
-		}
 		normalizedModel := strings.TrimSpace(modelName)
 		if normalizedModel == "" {
 			normalizedModel = strings.TrimSpace(originalRequestedModel)
 		}
 		if errMsg := h.validateImageOnlyModel(normalizedModel, allowImageModel); errMsg != nil {
-			return nil, "", errMsg
-		}
-		if errMsg := h.validateSpeechOnlyModel(normalizedModel, execOptions.AllowSpeechModel); errMsg != nil {
 			return nil, "", errMsg
 		}
 		return []string{forcedProvider}, normalizedModel, nil
@@ -316,16 +162,9 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 		if errMsg := h.validateImageOnlyModel(normalizedModel, allowImageModel); errMsg != nil {
 			return nil, "", errMsg
 		}
-		if errMsg := h.validateSpeechOnlyModel(normalizedModel, execOptions.AllowSpeechModel); errMsg != nil {
-			return nil, "", errMsg
-		}
 		return []string{routeDecision.Provider}, normalizedModel, nil
 	}
-	providers, model, errMsg := h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
-	if len(requestContexts) > 0 && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
-		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
-		return h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
-	}
+	providers, model, errMsg := h.getRequestDetailsWithOptions(modelName, allowImageModel)
 	return providers, model, errMsg
 }
 
@@ -349,16 +188,13 @@ func (h *BaseAPIHandler) ResolveRequestedModelName(modelName string) string {
 	return resolvedBase
 }
 
-func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowImageModel, allowSpeechModel bool) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {
+func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowImageModel bool) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {
 	resolvedModelName := h.ResolveRequestedModelName(modelName)
 
 	parsed := thinking.ParseSuffix(resolvedModelName)
 	baseModel := strings.TrimSpace(parsed.ModelName)
 
 	if errMsg := h.validateImageOnlyModel(baseModel, allowImageModel); errMsg != nil {
-		return nil, "", errMsg
-	}
-	if errMsg := h.validateSpeechOnlyModel(baseModel, allowSpeechModel); errMsg != nil {
 		return nil, "", errMsg
 	}
 
@@ -393,12 +229,12 @@ func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowIma
 }
 
 // RegisteredModelProviders resolves a model and its suffix-free base against
-// the registry. Exact Copilot routes take precedence over base-model inference.
+// the registry.
 func RegisteredModelProviders(modelName, baseModel string) []string {
 	providers := util.GetProviderName(baseModel)
 	if baseModel != modelName {
 		exactProviders := util.GetProviderName(modelName)
-		if len(providers) == 0 || slices.Contains(exactProviders, "copilot") {
+		if len(providers) == 0 {
 			return exactProviders
 		}
 	}
@@ -421,32 +257,7 @@ func (h *BaseAPIHandler) validateImageOnlyModel(modelName string, allowImageMode
 
 func isOpenAIImageOnlyModel(model string) bool {
 	switch strings.ToLower(strings.TrimSpace(routeModelBaseName(model))) {
-	case "gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6", "grok-imagine-image", "grok-imagine-image-quality", "grok-imagine-image-2.0":
-		return true
-	default:
-		return false
-	}
-}
-
-// validateSpeechOnlyModel rejects speech-only models outside the speech endpoints so they are
-// never sent to a chat upstream.
-func (h *BaseAPIHandler) validateSpeechOnlyModel(modelName string, allowSpeechModel bool) *interfaces.ErrorMessage {
-	baseModel := strings.TrimSpace(thinking.ParseSuffix(modelName).ModelName)
-	if baseModel == "" {
-		baseModel = strings.TrimSpace(modelName)
-	}
-	if isXAISpeechOnlyModel(baseModel) && !allowSpeechModel {
-		return &interfaces.ErrorMessage{
-			StatusCode: http.StatusBadRequest,
-			Error:      fmt.Errorf("model %s is only supported on /v1/audio/speech and /v1/tts", routeModelBaseName(baseModel)),
-		}
-	}
-	return nil
-}
-
-func isXAISpeechOnlyModel(model string) bool {
-	switch strings.ToLower(strings.TrimSpace(routeModelBaseName(model))) {
-	case "grok-tts", "grok-voice-tts-1.0":
+	case "gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6":
 		return true
 	default:
 		return false

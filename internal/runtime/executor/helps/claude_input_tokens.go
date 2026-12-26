@@ -9,7 +9,6 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	log "github.com/sirupsen/logrus"
 	"github.com/tiktoken-go/tokenizer"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -22,39 +21,12 @@ var (
 	claudeInputTokenizerErr   error
 )
 
-// ClaudeInputTokenState tracks the one-time input token update for a translated Claude stream.
-type ClaudeInputTokenState struct {
-	upstreamFormat  sdktranslator.Format
-	responseFormat  sdktranslator.Format
-	originalRequest []byte
-	codec           tokenizer.Codec
-	handled         bool
-}
-
-// NewClaudeInputTokenState creates request-scoped state for translated Claude input token usage.
-func NewClaudeInputTokenState(sourceFormat, upstreamFormat, responseFormat sdktranslator.Format, originalRequest []byte) *ClaudeInputTokenState {
-	enabled := sourceFormat == sdktranslator.FormatClaude &&
-		upstreamFormat != sdktranslator.FormatClaude &&
-		responseFormat == sdktranslator.FormatClaude
-	if !enabled {
-		originalRequest = nil
-	}
-	return &ClaudeInputTokenState{
-		upstreamFormat:  upstreamFormat,
-		responseFormat:  responseFormat,
-		originalRequest: originalRequest,
-		handled:         !enabled,
-	}
-}
-
-// TranslateStreamWithClaudeInputTokens translates a stream chunk and estimates Claude message_start input usage once.
-func TranslateStreamWithClaudeInputTokens(
+func TranslateStreamWithUsage(
 	ctx context.Context,
 	upstreamFormat, responseFormat sdktranslator.Format,
 	model string,
 	originalRequestRawJSON, requestRawJSON, rawJSON []byte,
 	param *any,
-	state *ClaudeInputTokenState,
 ) [][]byte {
 	chunks := sdktranslator.TranslateStream(
 		ctx,
@@ -66,11 +38,11 @@ func TranslateStreamWithClaudeInputTokens(
 		rawJSON,
 		param,
 	)
-	return state.FinalizeTranslatedUsage(ctx, responseFormat, chunks, param)
+	return FinalizeTranslatedUsage(ctx, responseFormat, chunks, param)
 }
 
 // FinalizeTranslatedUsage adds protocol usage details to native or provider-local translations.
-func (state *ClaudeInputTokenState) FinalizeTranslatedUsage(ctx context.Context, responseFormat sdktranslator.Format, chunks [][]byte, param *any) [][]byte {
+func FinalizeTranslatedUsage(ctx context.Context, responseFormat sdktranslator.Format, chunks [][]byte, param *any) [][]byte {
 	if param != nil && ApplyPatchTranslationError(*param) != nil {
 		return chunks
 	}
@@ -79,10 +51,7 @@ func (state *ClaudeInputTokenState) FinalizeTranslatedUsage(ctx context.Context,
 			chunks[i] = EnsureResponsesUsageDetails(chunk)
 		}
 	}
-	if state == nil {
-		return chunks
-	}
-	return state.apply(ctx, chunks)
+	return chunks
 }
 
 func claudeInputTokenizer() (tokenizer.Codec, error) {
@@ -308,105 +277,4 @@ func appendClaudeTokenJSON(segments *[]string, value ojson.Result) {
 		return
 	}
 	appendClaudeTokenString(segments, raw)
-}
-
-func (state *ClaudeInputTokenState) apply(ctx context.Context, chunks [][]byte) [][]byte {
-	if state == nil || state.handled {
-		return chunks
-	}
-	for i := range chunks {
-		updated, found := state.applyChunk(ctx, chunks[i])
-		if !found {
-			continue
-		}
-		state.handled = true
-		state.originalRequest = nil
-		chunks[i] = updated
-		break
-	}
-	return chunks
-}
-
-func (state *ClaudeInputTokenState) applyChunk(ctx context.Context, chunk []byte) ([]byte, bool) {
-	for lineStart := 0; lineStart < len(chunk); {
-		lineEnd := bytes.IndexByte(chunk[lineStart:], '\n')
-		if lineEnd < 0 {
-			lineEnd = len(chunk)
-		} else {
-			lineEnd += lineStart
-		}
-
-		contentEnd := lineEnd
-		if contentEnd > lineStart && chunk[contentEnd-1] == '\r' {
-			contentEnd--
-		}
-		line := chunk[lineStart:contentEnd]
-		trimmedLeft := bytes.TrimLeft(line, " \t")
-		if bytes.HasPrefix(trimmedLeft, []byte("data:")) {
-			payloadOffset := len(line) - len(trimmedLeft) + len("data:")
-			for payloadOffset < len(line) && (line[payloadOffset] == ' ' || line[payloadOffset] == '\t') {
-				payloadOffset++
-			}
-			payloadEnd := len(line)
-			for payloadEnd > payloadOffset && (line[payloadEnd-1] == ' ' || line[payloadEnd-1] == '\t') {
-				payloadEnd--
-			}
-			payload := line[payloadOffset:payloadEnd]
-			if ojson.GetBytesNoCopy(payload, "type").String() == "message_start" {
-				inputTokens := ojson.GetBytesNoCopy(payload, "message.usage.input_tokens")
-				if inputTokens.Exists() && inputTokens.Int() != 0 {
-					return chunk, true
-				}
-				count, err := state.estimate()
-				if err != nil {
-					state.logEstimateError(ctx, err)
-					return chunk, true
-				}
-				if count == 0 {
-					return chunk, true
-				}
-				updatedPayload, errSet := ojson.SetBytes(payload, "message.usage.input_tokens", count)
-				if errSet != nil {
-					state.logEstimateError(ctx, fmt.Errorf("set message_start usage: %w", errSet))
-					return chunk, true
-				}
-				payloadStart := lineStart + payloadOffset
-				payloadStop := lineStart + payloadEnd
-				updated := make([]byte, 0, len(chunk)+len(updatedPayload)-len(payload))
-				updated = append(updated, chunk[:payloadStart]...)
-				updated = append(updated, updatedPayload...)
-				updated = append(updated, chunk[payloadStop:]...)
-				return updated, true
-			}
-		}
-
-		if lineEnd == len(chunk) {
-			break
-		}
-		lineStart = lineEnd + 1
-	}
-	return chunk, false
-}
-
-func (state *ClaudeInputTokenState) estimate() (int64, error) {
-	enc := state.codec
-	if enc == nil {
-		var err error
-		enc, err = claudeInputTokenizer()
-		if err != nil {
-			return 0, fmt.Errorf("initialize O200kBase tokenizer: %w", err)
-		}
-	}
-	count, err := countClaudeInputTokens(enc, state.originalRequest)
-	if err != nil {
-		return 0, fmt.Errorf("count Claude input tokens: %w", err)
-	}
-	return count, nil
-}
-
-func (state *ClaudeInputTokenState) logEstimateError(ctx context.Context, err error) {
-	LogWithRequestID(ctx).WithFields(log.Fields{
-		"upstream_format": state.upstreamFormat.String(),
-		"response_format": state.responseFormat.String(),
-	}).WithError(err).Warn("failed to estimate Claude input tokens")
 }

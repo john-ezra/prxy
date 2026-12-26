@@ -412,11 +412,7 @@ func (h *Handler) executeQuotaProbe(c *gin.Context, auth *coreauth.Auth, probe m
 
 	var token string
 	if needsToken {
-		var errToken error
-		token, errToken = h.resolveTokenForAuth(c.Request.Context(), auth, "")
-		if errToken != nil {
-			return pluginapi.QuotaFetchResponse{}, true, fmt.Errorf("probe authentication failed: %w", errToken)
-		}
+		token = tokenValueForAuth(auth)
 		if token == "" {
 			return pluginapi.QuotaFetchResponse{}, true, fmt.Errorf("probe authentication token not found for credential")
 		}

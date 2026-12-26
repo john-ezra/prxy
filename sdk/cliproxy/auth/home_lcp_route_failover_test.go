@@ -30,7 +30,7 @@ func (homeLCPFailover502Err) Error() string   { return `{"type":"error","error":
 func (homeLCPFailover502Err) StatusCode() int { return http.StatusBadGateway }
 
 type homeLCPFailoverDispatcher struct {
-	homeVertexDispatchStub
+	homeDispatchStub
 	provider string
 	model    string
 	pool     []string
@@ -104,14 +104,6 @@ func buildClaudeTurnPayload(n int) []byte {
 	return []byte(`{"messages":[` + msgs + `]}`)
 }
 
-func buildGeminiTurnPayload(n int) []byte {
-	contents := `{"role":"user","parts":[{"text":"first"}]}`
-	for i := 1; i < n; i++ {
-		contents += `,{"role":"model","parts":[{"text":"ack"}]},{"role":"user","parts":[{"text":"next"}]}`
-	}
-	return []byte(`{"contents":[` + contents + `]}`)
-}
-
 func TestHomeLCPSessionFailsOverAfter429(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -126,13 +118,6 @@ func TestHomeLCPSessionFailsOverAfter429(t *testing.T) {
 			model:    "claude-sonnet-4-6",
 			format:   sdktranslator.FormatClaude,
 			payload:  buildClaudeTurnPayload,
-		},
-		{
-			name:     "vertex_gemini",
-			provider: "vertex",
-			model:    "gemini-2.5-pro",
-			format:   sdktranslator.FormatGemini,
-			payload:  buildGeminiTurnPayload,
 		},
 	}
 
@@ -881,7 +866,7 @@ func TestHomeLCPSessionForkAndCompactionFailOverPreservingParent(t *testing.T) {
 }
 
 type homeLCPSchedulerRejectDispatcher struct {
-	homeVertexDispatchStub
+	homeDispatchStub
 	mu2                sync.Mutex
 	rejectNext         bool
 	cooldownThenReject bool
@@ -982,190 +967,8 @@ func TestHomeLCPSessionSchedulerRejectedPreservesBindingAndDoesNotRedispatch(t *
 	}
 }
 
-func TestHomeLCPSessionCrossAccountAntigravityPreservesPinOnUpstream429(t *testing.T) {
-	selector := NewSessionAffinitySelector(&RoundRobinSelector{})
-	defer selector.Stop()
-	manager := NewManager(nil, selector, nil)
-	manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: true}})
-	dispatcher := &homeLCPFailoverDispatcher{
-		provider: "antigravity",
-		model:    "claude-sonnet-4-6",
-		pool:     []string{"ag-a", "ag-b", "ag-c"},
-		cooling:  map[string]bool{},
-	}
-	manager.PublishHomeDispatch(dispatcher, executionregistry.New(), 1)
-
-	var mu sync.Mutex
-	limited := map[string]bool{}
-	var executed []string
-	manager.RegisterExecutor(&homeCaptureExecutor{
-		schedulerTestExecutor: schedulerTestExecutor{provider: "antigravity"},
-		onExecute: func(_ context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			executed = append(executed, auth.ID)
-			if limited[auth.ID] {
-				dispatcher.mu2.Lock()
-				dispatcher.cooling[auth.ID] = true
-				dispatcher.mu2.Unlock()
-				return cliproxyexecutor.Response{}, homeLCPFailover429Err{}
-			}
-			return cliproxyexecutor.Response{Payload: []byte(`{"ok":true}`)}, nil
-		},
-	})
-
-	turn := func(n int) error {
-		_, errExec := manager.Execute(t.Context(), []string{"home"}, cliproxyexecutor.Request{
-			Model:   "claude-sonnet-4-6",
-			Payload: buildClaudeTurnPayload(n),
-		}, cliproxyexecutor.Options{
-			SourceFormat: sdktranslator.FormatClaude,
-			Headers:      http.Header{"Authorization": {"Bearer caller-ag-xa"}},
-		})
-		return errExec
-	}
-
-	// Turn 1 settles on ag-a.
-	if err1 := turn(1); err1 != nil {
-		t.Fatalf("turn 1 failed: %v", err1)
-	}
-	// Turn 2 gets 429 on ag-a and legitimately fails over once to ag-b (now crossAccount=true).
-	mu.Lock()
-	limited["ag-a"] = true
-	mu.Unlock()
-	if err2 := turn(2); err2 != nil {
-		t.Fatalf("turn 2 first failover to ag-b failed: %v", err2)
-	}
-	if executed[len(executed)-1] != "ag-b" {
-		t.Fatalf("turn 2 did not settle on ag-b: executed=%v", executed)
-	}
-
-	// Turn 3 gets upstream 429 on cross-account ag-b: must NOT release route or fail over to ag-c.
-	mu.Lock()
-	limited["ag-b"] = true
-	mu.Unlock()
-	if err3 := turn(3); err3 == nil {
-		t.Fatal("turn 3 unexpectedly succeeded on second cross-account Antigravity failover")
-	}
-	if slices.Contains(executed, "ag-c") {
-		t.Fatalf("upstream 429 on cross-account Antigravity failed over to ag-c: executed=%v", executed)
-	}
-	start4 := len(dispatcher.pinned)
-	if err4 := turn(4); err4 == nil {
-		t.Fatal("turn 4 unexpectedly succeeded while cross-account ag-b is cooling")
-	}
-	if len(dispatcher.pinned[start4:]) == 0 || dispatcher.pinned[start4] != "ag-b" {
-		t.Fatalf("turn 4 pins = %v, want preserved ag-b", dispatcher.pinned[start4:])
-	}
-
-	t.Run("immediate_429_on_first_cross_account_antigravity_attempt_refuses_third_account", func(t *testing.T) {
-		sel2 := NewSessionAffinitySelector(&RoundRobinSelector{})
-		defer sel2.Stop()
-		mgr2 := NewManager(nil, sel2, nil)
-		mgr2.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: true}})
-		disp2 := &homeLCPFailoverDispatcher{
-			provider: "antigravity",
-			model:    "claude-sonnet-4-6",
-			pool:     []string{"ag-a", "ag-b", "ag-c"},
-			cooling:  map[string]bool{},
-		}
-		mgr2.PublishHomeDispatch(disp2, executionregistry.New(), 1)
-
-		var mu2 sync.Mutex
-		limited2 := map[string]bool{}
-		var exec2 []string
-		mgr2.RegisterExecutor(&homeCaptureExecutor{
-			schedulerTestExecutor: schedulerTestExecutor{provider: "antigravity"},
-			onExecute: func(_ context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-				mu2.Lock()
-				defer mu2.Unlock()
-				exec2 = append(exec2, auth.ID)
-				if limited2[auth.ID] {
-					disp2.mu2.Lock()
-					disp2.cooling[auth.ID] = true
-					disp2.mu2.Unlock()
-					return cliproxyexecutor.Response{}, homeLCPFailover429Err{}
-				}
-				return cliproxyexecutor.Response{Payload: []byte(`{"ok":true}`)}, nil
-			},
-		})
-
-		turn2 := func(n int) error {
-			_, errExec := mgr2.Execute(t.Context(), []string{"home"}, cliproxyexecutor.Request{
-				Model:   "claude-sonnet-4-6",
-				Payload: buildClaudeTurnPayload(n),
-			}, cliproxyexecutor.Options{
-				SourceFormat: sdktranslator.FormatClaude,
-				Headers:      http.Header{"Authorization": {"Bearer caller-ag-xa-immediate"}},
-			})
-			return errExec
-		}
-
-		// Turn 1 settles on ag-a.
-		if errTurn1 := turn2(1); errTurn1 != nil {
-			t.Fatalf("turn 1 failed: %v", errTurn1)
-		}
-		// Both ag-a and ag-b return 429 on Turn 2: A->B is allowed once, but B's
-		// immediate 429 must keep the route on ag-b and refuse failing over to ag-c.
-		mu2.Lock()
-		limited2["ag-a"] = true
-		limited2["ag-b"] = true
-		mu2.Unlock()
-		if errTurn2 := turn2(2); errTurn2 == nil {
-			t.Fatal("turn 2 unexpectedly succeeded by failing over to ag-c")
-		}
-		if slices.Contains(exec2, "ag-c") {
-			t.Fatalf("immediate 429 on first cross-account Antigravity attempt failed over to ag-c: executed=%v", exec2)
-		}
-		startTurn3 := len(disp2.pinned)
-		_ = turn2(3)
-		if len(disp2.pinned[startTurn3:]) == 0 || disp2.pinned[startTurn3] != "ag-b" {
-			t.Fatalf("turn 3 pins = %v, want preserved ag-b", disp2.pinned[startTurn3:])
-		}
-	})
-}
-
-func TestHomeLCPRouteReleaseChecksVersionAndGrantDeterministically(t *testing.T) {
+func TestHomeLCPRouteReleaseChecksVersionDeterministically(t *testing.T) {
 	now := time.Now()
-	var cache homeSessionAliasCache
-	const key = "ctx:v1:home-lcp-route:test-version"
-
-	v1, ok1 := cache.claimLCPRoute(key, "antigravity", "ag-a", "home:grant-1", time.Hour, now)
-	if !ok1 || v1 == 0 {
-		t.Fatalf("claimLCPRoute v1 = (%d, %v), want positive version", v1, ok1)
-	}
-	// A concurrent request re-claims the same credential and bumps the route version.
-	v2, ok2 := cache.claimLCPRoute(key, "antigravity", "ag-a", "home:grant-1", time.Hour, now.Add(time.Second))
-	if !ok2 || v2 <= v1 {
-		t.Fatalf("claimLCPRoute v2 = (%d, %v), want version > %d", v2, ok2, v1)
-	}
-
-	// Zero version (e.g. from a transient un-claimed failover) must never act as a wildcard.
-	if removed, conflicted := cache.releaseLCPRoute(key, "ag-a", "home:grant-1", 0, now.Add(2*time.Second)); removed || !conflicted {
-		t.Fatalf("zero version release = (removed=%v, conflicted=%v), want (false, true)", removed, conflicted)
-	}
-
-	// Stale release with v1 must conflict and leave v2 intact.
-	if removed, conflicted := cache.releaseLCPRoute(key, "ag-a", "home:grant-1", v1, now.Add(2*time.Second)); removed || !conflicted {
-		t.Fatalf("stale v1 release = (removed=%v, conflicted=%v), want (false, true)", removed, conflicted)
-	}
-	if entry, found := cache.peekEntry(now.Add(2*time.Second), key); !found || entry.lcpRouteVersion != v2 {
-		t.Fatalf("route after stale v1 release = (%+v, %v), want v2=%d preserved", entry, found, v2)
-	}
-
-	// Mismatched grant must also conflict and leave v2 intact.
-	if removed, conflicted := cache.releaseLCPRoute(key, "ag-a", "home:grant-other", v2, now.Add(2*time.Second)); removed || !conflicted {
-		t.Fatalf("mismatched grant release = (removed=%v, conflicted=%v), want (false, true)", removed, conflicted)
-	}
-
-	// Matching version and grant removes the route cleanly.
-	if removed, conflicted := cache.releaseLCPRoute(key, "ag-a", "home:grant-1", v2, now.Add(2*time.Second)); !removed || conflicted {
-		t.Fatalf("matching v2 release = (removed=%v, conflicted=%v), want (true, false)", removed, conflicted)
-	}
-	if _, found := cache.peekEntry(now.Add(2*time.Second), key); found {
-		t.Fatal("route still present after matching v2 release")
-	}
-
 	// Manager-level deterministic check: a transient failover failure without a claimed
 	// route version (version 0) must not delete a newly claimed route for the same auth.
 	sel := NewSessionAffinitySelector(&RoundRobinSelector{})
@@ -1177,7 +980,7 @@ func TestHomeLCPRouteReleaseChecksVersionAndGrantDeterministically(t *testing.T)
 		cliproxyexecutor.SessionAffinityProviderMetadataKey: homeDefaultLCPProvider,
 	}
 	rk := homeLCPRouteKey(meta, "lcp:sess-zero-ver")
-	claimedVer, okClaim := mgr.homeSessionAliases.claimLCPRoute(rk, "claude", "cred-b", "", time.Hour, now)
+	claimedVer, okClaim := mgr.homeSessionAliases.claimLCPRoute(rk, "claude", "cred-b", time.Hour, now)
 	if !okClaim || claimedVer == 0 {
 		t.Fatalf("claimLCPRoute = (%d, %v), want positive version", claimedVer, okClaim)
 	}
@@ -1195,7 +998,7 @@ func TestHomeLCPRouteReleaseChecksVersionAndGrantDeterministically(t *testing.T)
 }
 
 type homeLCPTransientDispatchDispatcher struct {
-	homeVertexDispatchStub
+	homeDispatchStub
 	mu2                  sync.Mutex
 	unavailablePinned    bool
 	pinnedCalls          []string
@@ -1282,7 +1085,7 @@ func TestHomeLCPSessionRebindQuotaTransientDispatchAuthUnavailablePreservesPin(t
 }
 
 type homeLCPCooldownThenNotFoundDispatcher struct {
-	homeVertexDispatchStub
+	homeDispatchStub
 	mu2     sync.Mutex
 	cooling bool
 }

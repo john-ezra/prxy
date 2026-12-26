@@ -80,23 +80,12 @@ func promoteOpenAIResponsesReasoningTextToSummaryDoc(itemDoc *ojson.Doc, content
 	return itemDoc.SetRawBytes("summary", []byte(b.String()))
 }
 
-type metaSignaturePolicy int
-
-const (
-	// metaSignatureForeign: target is not Meta; a recognized Meta envelope is foreign.
-	metaSignatureForeign metaSignaturePolicy = iota
-	// metaSignatureNativeOnly: native Meta upstream (api.meta.ai); only unsuffixed envelopes replay.
-	metaSignatureNativeOnly
-	// metaSignatureAllowRouted: Meta-family model served by a router (e.g. OpenRouter meta/muse-*); native or router-suffixed envelopes replay verbatim.
-	metaSignatureAllowRouted
-)
-
 func sanitizeOpenAIResponsesReasoningEncryptedContent(ctx context.Context, provider string, body []byte) []byte {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx, provider, body, false, false, metaSignatureForeign, signature.SignatureProviderUnknown, false)
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx, provider, body, false, false, signature.SignatureProviderUnknown, false)
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentDoc(ctx context.Context, provider string, doc *ojson.Doc) bool {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, false, false, metaSignatureForeign, signature.SignatureProviderUnknown, false)
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, false, false, signature.SignatureProviderUnknown, false)
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompat(ctx context.Context, provider string, body []byte, isCompat bool) []byte {
@@ -107,37 +96,18 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatDoc(ctx context.C
 	return sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelDoc(ctx, provider, doc, isCompat, "")
 }
 
-// sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModel is the
-// compat variant that knows its target model: a positively recognized Meta
-// Muse envelope is preserved whenever the upstream actually serves a
-// Meta-family model, whether or not the route is flagged compat (native
-// OpenAI never serves muse-* models, but a router key such as an OpenRouter
-// codex endpoint can serve meta/muse-* through the Codex executor without
-// isCompat). Router-suffixed envelopes replay verbatim there; the native
-// Meta executor keeps its own stricter native-only gate. For any other
-// target the recognized Meta envelope is known-foreign and stripped like
-// other providers'.
 // resolveResponsesSignatureTargetModel returns the canonical model name to use
-// for reasoning signature target checks, falling back to the client-requested
-// model when an upstream alias mapping hides the Meta Muse family name.
+// for reasoning signature target checks, falling back to the client-requested model.
 func resolveResponsesSignatureTargetModel(baseModel string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) string {
 	if signature.SignatureProviderFromModelName(baseModel) != signature.SignatureProviderUnknown {
 		return baseModel
 	}
 	requested := thinking.ParseSuffix(helps.PayloadRequestedModel(opts, req.Model)).ModelName
 	switch signature.SignatureProviderFromModelName(requested) {
-	case signature.SignatureProviderMeta, signature.SignatureProviderGrok, signature.SignatureProviderGPT:
+	case signature.SignatureProviderGPT:
 		return requested
 	}
 	return baseModel
-}
-
-func resolveMetaSignatureTargetModel(baseModel string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) string {
-	targetModel := resolveResponsesSignatureTargetModel(baseModel, req, opts)
-	if signature.SignatureProviderFromModelName(targetModel) == signature.SignatureProviderMeta {
-		return targetModel
-	}
-	return "muse-" + baseModel
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModel(ctx context.Context, provider string, body []byte, isCompat bool, targetModel string) []byte {
@@ -167,73 +137,15 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLIt
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLItemsDocWithItems(ctx context.Context, provider string, doc *ojson.Doc, inputItems []ojson.Result, isCompat bool, targetModel string, baseURL string) ([]ojson.Result, bool) {
 	targetProvider := signature.SignatureProviderFromModelName(targetModel)
-	metaPolicy := metaSignatureForeign
-	if targetProvider == signature.SignatureProviderMeta {
-		if strings.TrimSpace(baseURL) != "" && isNativeMetaUpstreamURL(baseURL) {
-			metaPolicy = metaSignatureNativeOnly
-		} else {
-			metaPolicy = metaSignatureAllowRouted
-		}
-	}
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx, provider, doc, inputItems, isCompat, isCompat, metaPolicy, targetProvider, isOpenRouterUpstreamURL(baseURL))
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx, provider, doc, inputItems, isCompat, isCompat, targetProvider, isOpenRouterUpstreamURL(baseURL))
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentKeepForeign(ctx context.Context, provider string, body []byte) []byte {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx, provider, body, false, true, metaSignatureForeign, signature.SignatureProviderUnknown, false)
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx, provider, body, false, true, signature.SignatureProviderUnknown, false)
 }
 
 func sanitizeOpenAIResponsesReasoningEncryptedContentKeepForeignDoc(ctx context.Context, provider string, doc *ojson.Doc) bool {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, false, true, metaSignatureForeign, signature.SignatureProviderUnknown, false)
-}
-
-// sanitizeOpenAIResponsesReasoningEncryptedContentForMeta is the Meta-target
-// variant and is deliberately native-only: only positively recognized Meta
-// Muse envelopes without a router suffix may replay to api.meta.ai, whose
-// suffix acceptance is unverified. GPT, other known-provider,
-// unknown-format, and router-suffixed values are all stripped, so a wrong
-// signature can never reach the Meta upstream through this path. A future
-// Meta envelope revision will be stripped until the inspector learns it
-// (fail-closed).
-func sanitizeOpenAIResponsesReasoningEncryptedContentForMeta(ctx context.Context, provider string, body []byte) []byte {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx, provider, body, false, true, metaSignatureNativeOnly, signature.SignatureProviderMeta, false)
-}
-
-func sanitizeOpenAIResponsesReasoningEncryptedContentForMetaDoc(ctx context.Context, provider string, doc *ojson.Doc) bool {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, false, true, metaSignatureNativeOnly, signature.SignatureProviderMeta, false)
-}
-
-// sanitizeOpenAIResponsesReasoningEncryptedContentForMetaBaseURL gates Meta
-// reasoning signatures by whether baseURL is the native Meta upstream
-// (api.meta.ai, which accepts only unsuffixed envelopes) or a third-party
-// Responses provider configured under meta-api-key (which may emit and consume
-// router-suffixed Meta Muse envelopes verbatim when targeting OpenRouter, or
-// strip the OpenRouter suffix for other providers).
-func sanitizeOpenAIResponsesReasoningEncryptedContentForMetaBaseURL(ctx context.Context, provider string, body []byte, baseURL string) []byte {
-	doc := ojson.NewDoc(body)
-	if !sanitizeOpenAIResponsesReasoningEncryptedContentForMetaBaseURLDoc(ctx, provider, doc, baseURL) {
-		return body
-	}
-	return doc.Bytes()
-}
-
-func sanitizeOpenAIResponsesReasoningEncryptedContentForMetaBaseURLDoc(ctx context.Context, provider string, doc *ojson.Doc, baseURL string) bool {
-	if isNativeMetaUpstreamURL(baseURL) {
-		return sanitizeOpenAIResponsesReasoningEncryptedContentForMetaDoc(ctx, provider, doc)
-	}
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, false, true, metaSignatureAllowRouted, signature.SignatureProviderMeta, isOpenRouterUpstreamURL(baseURL))
-}
-
-func isNativeMetaUpstreamURL(rawURL string) bool {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
-		return true
-	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return true
-	}
-	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
-	return host == "" || host == "api.meta.ai" || strings.HasSuffix(host, ".meta.ai")
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, false, true, signature.SignatureProviderUnknown, false)
 }
 
 func isOpenRouterUpstreamURL(rawURL string) bool {
@@ -256,24 +168,24 @@ func stripRouterSuffix(rawSignature, suffix string) string {
 	return rawSignature[:len(rawSignature)-len(suffix)-1]
 }
 
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx context.Context, provider string, body []byte, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) []byte {
+func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptions(ctx context.Context, provider string, body []byte, isCompat bool, keepForeign bool, targetProvider signature.SignatureProvider, allowRouterSuffix bool) []byte {
 	doc := ojson.NewDoc(body)
-	if !sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, isCompat, keepForeign, metaPolicy, targetProvider, allowRouterSuffix) {
+	if !sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx, provider, doc, isCompat, keepForeign, targetProvider, allowRouterSuffix) {
 		return body
 	}
 	return doc.Bytes()
 }
 
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) bool {
-	_, changed := sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDoc(ctx, provider, doc, isCompat, keepForeign, metaPolicy, targetProvider, allowRouterSuffix)
+func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, keepForeign bool, targetProvider signature.SignatureProvider, allowRouterSuffix bool) bool {
+	_, changed := sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDoc(ctx, provider, doc, isCompat, keepForeign, targetProvider, allowRouterSuffix)
 	return changed
 }
 
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) ([]ojson.Result, bool) {
-	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx, provider, doc, nil, isCompat, keepForeign, metaPolicy, targetProvider, allowRouterSuffix)
+func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDoc(ctx context.Context, provider string, doc *ojson.Doc, isCompat bool, keepForeign bool, targetProvider signature.SignatureProvider, allowRouterSuffix bool) ([]ojson.Result, bool) {
+	return sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx, provider, doc, nil, isCompat, keepForeign, targetProvider, allowRouterSuffix)
 }
 
-func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx context.Context, provider string, doc *ojson.Doc, items []ojson.Result, isCompat bool, keepForeign bool, metaPolicy metaSignaturePolicy, targetProvider signature.SignatureProvider, allowRouterSuffix bool) ([]ojson.Result, bool) {
+func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItems(ctx context.Context, provider string, doc *ojson.Doc, items []ojson.Result, isCompat bool, keepForeign bool, targetProvider signature.SignatureProvider, allowRouterSuffix bool) ([]ojson.Result, bool) {
 	if doc == nil || doc.Len() == 0 {
 		return nil, false
 	}
@@ -372,16 +284,6 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 			rawSignature := encryptedContent.String()
 			if rawSignature != strings.TrimSpace(rawSignature) {
 				reason = "encrypted_content has leading or trailing whitespace"
-			} else if metaPolicy != metaSignatureForeign {
-				if info, err := signature.InspectMetaReasoningSignature(rawSignature); err != nil {
-					reason = err.Error()
-				} else if info.RouterSuffix != "" {
-					if metaPolicy == metaSignatureNativeOnly {
-						reason = "router-suffixed Meta reasoning signature is not accepted by the native Meta upstream"
-					} else if !allowRouterSuffix {
-						rewrittenSignature = stripRouterSuffix(rawSignature, info.RouterSuffix)
-					}
-				}
 			} else if targetProvider == signature.SignatureProviderUnknown || targetProvider == signature.SignatureProviderGPT {
 				candidate := rawSignature
 				hasGPTPrefix := false
@@ -401,21 +303,6 @@ func sanitizeOpenAIResponsesReasoningEncryptedContentWithOptionsItemsDocWithItem
 			} else {
 				keepSig := false
 				if rawSignature != "" {
-					switch targetProvider {
-					case signature.SignatureProviderGrok:
-						if grokInfo, errGrok := signature.InspectGrokEncryptedContent(rawSignature); errGrok == nil {
-							keepSig = true
-							if grokInfo.RouterSuffix != "" && !allowRouterSuffix {
-								rewrittenSignature = stripRouterSuffix(rawSignature, grokInfo.RouterSuffix)
-							}
-						}
-					case signature.SignatureProviderGemini, signature.SignatureProviderClaude, signature.SignatureProviderKimi, signature.SignatureProviderSWE:
-						var normalized string
-						normalized, keepSig = signature.CompatibleSignatureForProvider(targetProvider, rawSignature)
-						if keepSig && normalized != "" && normalized != rawSignature {
-							rewrittenSignature = normalized
-						}
-					}
 					if !keepSig && keepForeign {
 						keepSig = signature.DetectSignatureProvider(rawSignature) == signature.SignatureProviderUnknown
 					}

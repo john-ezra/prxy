@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	log "github.com/sirupsen/logrus"
 )
@@ -236,10 +235,6 @@ func (m *Manager) RegisterFileSnapshotIfAbsent(ctx context.Context, auth *Auth) 
 }
 
 func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutation func()) (*Auth, error) {
-	auth.localModelManager = nil
-	if m.usesPublishedModelRoutes(auth) {
-		auth.localModelManager = m
-	}
 	now := time.Now()
 	if auth.Generation == 0 {
 		auth.Generation = 1
@@ -260,27 +255,11 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 		cooldownStateChanged = clearCooldownStateForAuth(auth, now) || cooldownStateChanged
 	} else if m.cooldownDisabledForAuth(auth) {
 		cooldownStateChanged = clearDisabledCooldownStateForAuth(auth, now) || cooldownStateChanged
-	} else if m.devinModelLevelCoolingEnabled() {
-		cooldownStateChanged = RescopeDevinCredentialQuotaForModelCooling(auth, now) || cooldownStateChanged
 	}
 	auth.EnsureIndex()
 	m.mu.Lock()
 	if m.authEpochs == nil {
 		m.authEpochs = make(map[string]uint64)
-	}
-	if m.authEpochs[auth.ID] != 0 && strings.EqualFold(auth.Provider, "antigravity") {
-		// Invalidate the old snapshot before saving the replacement. The auth
-		// mutation gate also excludes publication from the old registration.
-		prevEpoch := m.authEpochs[auth.ID]
-		if existing, exists := m.auths[auth.ID]; exists && existing != nil && existing.RegistrationEpoch > prevEpoch {
-			prevEpoch = existing.RegistrationEpoch
-		}
-		m.mu.Unlock()
-		if errInvalidate := invalidateLocalAntigravityModelEnums(ctx, m.AntigravitySuppressionOwnerID(), antigravityEnumInvalidation{auth: auth, maxEpoch: prevEpoch}); errInvalidate != nil {
-			return nil, fmt.Errorf("register auth %s: invalidate model enums: %w", auth.ID, errInvalidate)
-		}
-		auth.antigravityEnumRegistration = newAntigravityEnumRegistration()
-		m.mu.Lock()
 	}
 	if existing, exists := m.auths[auth.ID]; exists && existing != nil && existing.RegistrationEpoch > m.authEpochs[auth.ID] {
 		m.authEpochs[auth.ID] = existing.RegistrationEpoch
@@ -289,17 +268,8 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 		m.authEpochs[auth.ID] = auth.RegistrationEpoch
 	}
 	m.authEpochs[auth.ID]++
-	if auth.RegistrationEpoch != 0 {
-		auth.CopilotCatalog = nil
-	}
 	auth.RegistrationEpoch = m.authEpochs[auth.ID]
 	resetAuthExecutionSeqWatermarks(auth)
-	auth.antigravitySuppressionOwner = m.AntigravitySuppressionOwnerID()
-	if strings.EqualFold(auth.Provider, "antigravity") {
-		auth.antigravityEnumRegistrationID = newAntigravityEnumRegistrationID()
-	} else {
-		auth.antigravityEnumRegistrationID = 0
-	}
 	if existing, exists := m.auths[auth.ID]; exists && existing != nil {
 		auth.CredentialVersion = max(auth.CredentialVersion, existing.CredentialVersion) + 1
 	} else if auth.CredentialVersion == 0 {
@@ -576,10 +546,6 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			NormalizeCredentialMetadata(auth.Metadata)
 		}
 	}
-	auth.localModelManager = nil
-	if m.usesPublishedModelRoutes(auth) {
-		auth.localModelManager = m
-	}
 	if auth.RegistrationEpoch != 0 && auth.RegistrationEpoch < m.authEpochs[auth.ID] {
 		m.mu.Unlock()
 		return nil, false, true, false, fmt.Errorf("update auth %s: stale registration epoch %d < %d", auth.ID, auth.RegistrationEpoch, m.authEpochs[auth.ID])
@@ -599,29 +565,6 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	auth.Success = existing.Success
 	auth.Failed = existing.Failed
 	auth.recentRequests = existing.recentRequests
-	auth.antigravityEnumRegistration = existing.antigravityEnumRegistration
-	auth.antigravityEnumRegistrationID = existing.antigravityEnumRegistrationID
-	if strings.EqualFold(auth.Provider, "antigravity") {
-		if !strings.EqualFold(existing.Provider, "antigravity") || auth.antigravityEnumRegistrationID == 0 {
-			auth.antigravityEnumRegistrationID = newAntigravityEnumRegistrationID()
-		}
-	} else {
-		auth.antigravityEnumRegistrationID = 0
-	}
-	auth.antigravitySuppressionOwner = m.AntigravitySuppressionOwnerID()
-	if existing.CopilotCatalog != nil || auth.CopilotCatalog != nil {
-		// An unversioned file reload or stale clone cannot replace newer discovery.
-		// A different account or upstream must discover its own permissions.
-		switch {
-		case existing.Provider != auth.Provider || auth.Disabled || auth.Status == StatusDisabled ||
-			authMetadataString(existing, "base_url") != authMetadataString(auth, "base_url") ||
-			authMetadataString(existing, "account_id") != authMetadataString(auth, "account_id") ||
-			authRefreshToken(existing) != authRefreshToken(auth):
-			auth.CopilotCatalog = copilot.UnavailableCatalog
-		case auth.CopilotCatalog == nil || auth.Generation < existing.Generation || isFileSnapshot:
-			auth.CopilotCatalog = existing.CopilotCatalog
-		}
-	}
 	if auth.Generation <= existing.Generation {
 		auth.Generation = existing.Generation + 1
 	} else {
@@ -771,26 +714,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		// A refresh that confirms quota restoration (issue #6690) releases the
 		// credential-wide cooldown early; otherwise the active credential
 		// quota below is preserved exactly as before.
-		devinQuotaRestored := mode == updateModeRefresh && ApplyDevinQuotaRestoration(auth, existing, now)
-		if devinQuotaRestored {
-			cooldownStateChanged = true
-			if restoreSeq := m.currentExecutionSeq(); restoreSeq > 0 {
-				if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
-					if restoreSeq > auth.quotaResetSeq {
-						auth.quotaResetSeq = restoreSeq
-					}
-				} else {
-					for model, state := range auth.ModelStates {
-						if state == nil {
-							continue
-						}
-						if existingState := existing.ModelStates[model]; existingState != nil && existingState.Quota.Exceeded && !state.Quota.Exceeded && restoreSeq > state.quotaResetSeq {
-							state.quotaResetSeq = restoreSeq
-						}
-					}
-				}
-			}
-		} else if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
+		if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
 			auth.Unavailable = existing.Unavailable
 			if clearedAuthGrantRetry {
 				auth.NextRetryAfter = existing.Quota.NextRecoverAt
@@ -907,29 +831,13 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 				auth.availabilityRecoveredSeq = seq
 			}
 		}
-	} else if m.devinModelLevelCoolingEnabled() {
-		cooldownStateChanged = RescopeDevinCredentialQuotaForModelCooling(auth, now) || cooldownStateChanged
-	}
-	if existing.Metadata != nil && AntigravityAuthGrantFingerprint(existing) == AntigravityAuthGrantFingerprint(auth) {
-		if persistedHints, hasHints := existing.Metadata["antigravity_capability_hints"]; hasHints {
-			if auth.Metadata == nil {
-				auth.Metadata = make(map[string]any)
-			}
-			auth.Metadata["antigravity_capability_hints"] = persistedHints
-		}
 	}
 	auth.EnsureIndex()
 	// Save before publication, including the transactional Meta mint path.
 	// Runtime-only changes made during I/O are merged below, never overwritten.
 	existingBeforeSave := existing.Clone()
 	refreshPatchBeforeSave := auth.CodexRefreshPatch
-	persistMetaMint := (mode == updateModePrepare || mode == updateModeRefresh) && strings.EqualFold(strings.TrimSpace(auth.Provider), "meta")
 	if errPersist := m.persistLocked(ctx, auth); errPersist != nil {
-		// A minted Meta key must reach the store before requests can use it.
-		if persistMetaMint {
-			m.mu.Unlock()
-			return nil, false, baseSuperseded, false, fmt.Errorf("persist meta auth: %w", errPersist)
-		}
 		// Ordinary persistence failures remain non-fatal, but never silent.
 		log.WithFields(log.Fields{"auth_id": auth.ID, "credential": auth.ID, "provider": auth.Provider}).Warnf("failed to persist updated auth %s (%s): %v", auth.Provider, auth.ID, errPersist)
 	}
@@ -1211,12 +1119,8 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 		return false
 	}
 	provider := strings.TrimSpace(existing.Provider)
-	removedEpoch := existing.RegistrationEpoch
 	delete(m.auths, id)
 	m.notifyAuthChangeLocked(id)
-	if m.modelPoolOffsets != nil {
-		delete(m.modelPoolOffsets, id)
-	}
 	if m.deferredRefreshLog != nil {
 		delete(m.deferredRefreshLog, id)
 	}
@@ -1243,14 +1147,7 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 	}
 	m.authEpochs[id]++
 	tombstoneEpoch := m.authEpochs[id]
-	if strings.EqualFold(provider, "antigravity") {
-		clearAntigravityAICodeMetadataSuppressedForManagerEpoch(m.AntigravitySuppressionOwnerID(), id, removedEpoch)
-	}
 	m.mu.Unlock()
-	if strings.EqualFold(provider, "antigravity") {
-		EvictAntigravityCreditsHint(id)
-		evictLocalAntigravityModelEnums(existing)
-	}
 	m.forgetWeightedAuthUpTo(id, tombstoneEpoch, ^uint64(0))
 	releaseMutation()
 
@@ -1328,17 +1225,6 @@ func (m *Manager) Load(ctx context.Context) error {
 	}
 	// A reload can also reintroduce an ID previously removed from this
 	// manager. Invalidate those registrations, not an ordinary warm startup.
-	var reintroduced []antigravityEnumInvalidation
-	m.mu.RLock()
-	for _, auth := range items {
-		if auth != nil && m.authEpochs[auth.ID] != 0 && m.auths[auth.ID] == nil && strings.EqualFold(auth.Provider, "antigravity") {
-			reintroduced = append(reintroduced, antigravityEnumInvalidation{auth: auth, maxEpoch: m.authEpochs[auth.ID]})
-		}
-	}
-	m.mu.RUnlock()
-	if errInvalidate := invalidateLocalAntigravityModelEnums(lockCtx, m.AntigravitySuppressionOwnerID(), reintroduced...); errInvalidate != nil {
-		return fmt.Errorf("load auths: invalidate model enums: %w", errInvalidate)
-	}
 	m.mu.Lock()
 	now := time.Now()
 	previousAuths := m.auths
@@ -1356,47 +1242,19 @@ func (m *Manager) Load(ctx context.Context) error {
 			continue
 		}
 		auth.EnsureIndex()
-		auth.localModelManager = nil
-		if m.usesPublishedModelRoutes(auth) {
-			auth.localModelManager = m
-		}
 		_ = m.migrateAuthAliasModelStatesLocked(auth, nil, now, false)
 		seedInitialForceCooldownDeadlines(auth)
 		if len(auth.ModelStates) > 0 {
 			updateAggregatedAvailability(auth, now)
 		}
-		auth.CopilotCatalog = nil
-		knownRegistration := m.authEpochs[auth.ID] != 0
 		m.authEpochs[auth.ID] = max(m.authEpochs[auth.ID], auth.RegistrationEpoch) + 1
 		auth.RegistrationEpoch = m.authEpochs[auth.ID]
-		auth.antigravitySuppressionOwner = m.AntigravitySuppressionOwnerID()
 		auth.Generation = 1
 		if prev, exists := previousAuths[auth.ID]; exists && prev != nil {
-			auth.antigravityEnumRegistration = prev.antigravityEnumRegistration
 			auth.CredentialVersion = max(auth.CredentialVersion, prev.CredentialVersion)
 			if CredentialsChanged(prev, auth) {
 				auth.CredentialVersion++
 			}
-			if strings.EqualFold(auth.Provider, "antigravity") {
-				if strings.EqualFold(prev.Provider, "antigravity") && prev.antigravityEnumRegistrationID != 0 {
-					auth.antigravityEnumRegistrationID = prev.antigravityEnumRegistrationID
-				} else {
-					auth.antigravityEnumRegistrationID = newAntigravityEnumRegistrationID()
-				}
-				carryForwardAntigravityAICodeMetadataSuppression(m.AntigravitySuppressionOwnerID(), auth.ID, prev.RegistrationEpoch, auth.RegistrationEpoch)
-			} else {
-				auth.antigravityEnumRegistrationID = 0
-				if strings.EqualFold(prev.Provider, "antigravity") {
-					clearAntigravityAICodeMetadataSuppressedForManagerEpoch(m.AntigravitySuppressionOwnerID(), auth.ID, prev.RegistrationEpoch)
-				}
-			}
-		} else if strings.EqualFold(auth.Provider, "antigravity") {
-			if knownRegistration {
-				auth.antigravityEnumRegistration = newAntigravityEnumRegistration()
-			}
-			auth.antigravityEnumRegistrationID = newAntigravityEnumRegistrationID()
-		} else {
-			auth.antigravityEnumRegistrationID = 0
 		}
 		if auth.CredentialVersion == 0 {
 			auth.CredentialVersion = 1
@@ -1409,16 +1267,13 @@ func (m *Manager) Load(ctx context.Context) error {
 		epoch uint64
 	}
 	var removedTombstones []removalTombstone
-	for prevID, prevAuth := range previousAuths {
+	for prevID := range previousAuths {
 		if _, exists := m.auths[prevID]; !exists {
 			m.authEpochs[prevID]++
 			removedTombstones = append(removedTombstones, removalTombstone{
 				id:    prevID,
 				epoch: m.authEpochs[prevID],
 			})
-			if prevAuth != nil && strings.EqualFold(prevAuth.Provider, "antigravity") {
-				clearAntigravityAICodeMetadataSuppressedForManagerEpoch(m.AntigravitySuppressionOwnerID(), prevID, prevAuth.RegistrationEpoch)
-			}
 		}
 	}
 

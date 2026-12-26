@@ -97,9 +97,7 @@ func (h *BaseAPIHandler) ResolveExecutionPoolTarget(ctx context.Context, handler
 		return ExecutionPoolTarget{}, false
 	}
 	originalRequestedModel := modelName
-	execOptions := modelExecutionOptions{
-		AllowSpeechModel: isModelExecutionSpeechProtocol(handlerType),
-	}
+	execOptions := modelExecutionOptions{}
 	routeDecision, preparedRoute := preparedModelRouteFromContext(ctx, "")
 	if !preparedRoute {
 		routeDecision = h.applyModelRouter(ctx, handlerType, modelName, rawJSON, true, "", execOptions)
@@ -111,7 +109,6 @@ func (h *BaseAPIHandler) ResolveExecutionPoolTarget(ctx context.Context, handler
 	if errMsg != nil {
 		return ExecutionPoolTarget{}, false
 	}
-	providers = adjustExecutionProvidersForEntryProtocol(handlerType, providers)
 	reqMeta := requestExecutionMetadata(ctx)
 	delete(reqMeta, coreexecutor.PinnedAuthMetadataKey)
 	delete(reqMeta, coreexecutor.ExcludedAuthIDsMetadataKey)
@@ -506,8 +503,6 @@ func (h *BaseAPIHandler) executeStreamWithAuthManager(ctx context.Context, handl
 
 func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context, entryProtocol, exitProtocol, modelName string, rawJSON []byte, alt string, allowImageModel bool, execOptions modelExecutionOptions) (<-chan []byte, http.Header, <-chan *interfaces.ErrorMessage) {
 	originalRequestedModel := modelName
-	// Speech-only models are reachable solely through the speech entry protocol.
-	execOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
 	var routeDecision modelRouteDecision
 	if !h.isHomeLocalExecutorModel(modelName) {
 		var preparedRoute bool
@@ -533,7 +528,6 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		close(errChan)
 		return nil, nil, errChan
 	}
-	providers = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
 	explicitProvider := strings.TrimSpace(execOptions.ForcedProvider) != "" || strings.TrimSpace(routeDecision.Provider) != ""
 	providers, errMsg = filterExecutionProvidersForOpenAIImage(entryProtocol, normalizedModel, originalRequestedModel, providers, explicitProvider)
 	if errMsg != nil {
@@ -846,11 +840,7 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 			coreauth.IsTOSViolationError(err) ||
 			coreauth.IsTerminalAuthError(err) ||
 			coreauth.IsStreamTruncatedError(err) ||
-			coreauth.IsAntigravityTOSPoolPauseError(err) ||
 			coreauth.IsUnclassifiedUnauthorizedError(err) {
-			return false
-		}
-		if coreauth.IsAntigravityValidationRequiredError(err) && !coreauth.IsRequestScopedContinueError(err) {
 			return false
 		}
 		status := statusFromError(err)

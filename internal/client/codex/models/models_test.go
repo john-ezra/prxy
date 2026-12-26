@@ -136,25 +136,11 @@ func TestCodexClientModelsResponse_InputModalitiesFromRegistry(t *testing.T) {
 	}
 }
 
-func TestCodexClientHidesSpeechModels(t *testing.T) {
-	for _, id := range []string{"grok-tts", "grok-voice-tts-1.0", "xai/grok-tts"} {
-		if !isCodexClientImageOrVideoModel(id) {
-			t.Fatalf("%s should be hidden from the Codex chat catalog", id)
-		}
-	}
-	if isCodexClientImageOrVideoModel("grok-4") {
-		t.Fatal("grok-4 should stay visible")
-	}
-}
-
 func TestCodexClientModelsResponse_DisplayName(t *testing.T) {
 	for _, tc := range []struct {
 		name, id, displayName, want string
 	}{
 		{"template", "gpt-5.5", "Configured Codex Name", "Configured Codex Name"},
-		{"copilot fable", "claude-fable-5.2", "Claude Fable 5.2 (Copilot)", "Claude Fable 5.2 (Copilot)"},
-		{"copilot mai", "mai-code-2", "MAI Code 2 (Copilot)", "MAI Code 2 (Copilot)"},
-		{"catalog fallback", "mai-code-2", "", "MAI Code 2"},
 		{"id fallback", "unknown-display-name-test", "", "unknown-display-name-test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,14 +239,12 @@ func TestCodexClientModelsResponse_RequiresTemplateAndCodexProvidersForSearchToo
 }
 
 var searchToolRouteProviders = map[string][]string{
-	"claude-sonnet-4-5":     {"claude"},
-	"gpt-5.5":               {"claude"},
-	"claude-third-party":    {"claude"},
-	"gpt-5.6-sol":           {"codex"},
-	"claude-opus-mixed":     {"claude", "openai-compatibility"},
-	"claude-and-codex":      {"claude", "codex"},
-	"claude-unknown-route":  nil,
-	"claude-on-antigravity": {"antigravity"},
+	"claude-sonnet-4-5":    {"claude"},
+	"gpt-5.5":              {"claude"},
+	"claude-third-party":   {"claude"},
+	"gpt-5.6-sol":          {"codex"},
+	"claude-and-codex":     {"claude", "codex"},
+	"claude-unknown-route": nil,
 }
 
 func assertSupportsSearchTool(t *testing.T, resp map[string]any, want map[string]bool) {
@@ -285,34 +269,17 @@ func searchToolAvailableModels() []map[string]any {
 	return available
 }
 
-func TestCodexClientModelsResponse_SearchToolRequiresRoutesThatCloseTheLoop(t *testing.T) {
-	capability := func(id string) bool { return id == "claude-sonnet-4-5" || id == "gpt-5.5" }
-	resp := BuildResponseForClientWithToolCapabilities(searchToolAvailableModels(), func(id string) []string { return searchToolRouteProviders[id] }, nil, nil, capability, false, "")
-	assertSupportsSearchTool(t, resp, map[string]bool{
-		"claude-sonnet-4-5":     true,
-		"gpt-5.5":               true,
-		"claude-third-party":    false,
-		"gpt-5.6-sol":           true,
-		"claude-opus-mixed":     false,
-		"claude-and-codex":      false,
-		"claude-unknown-route":  false,
-		"claude-on-antigravity": false,
-	})
-}
-
 // Without a native tool search capability, Claude routes keep the
 // pre-tool-search catalog: only pure Codex template routes advertise search.
 func TestCodexClientModelsResponse_ClaudeSearchToolNeedsCapability(t *testing.T) {
 	resp := BuildResponseForClientWithToolCapabilities(searchToolAvailableModels(), func(id string) []string { return searchToolRouteProviders[id] }, nil, nil, nil, false, "")
 	assertSupportsSearchTool(t, resp, map[string]bool{
-		"claude-sonnet-4-5":     false,
-		"gpt-5.5":               false,
-		"claude-third-party":    false,
-		"gpt-5.6-sol":           true,
-		"claude-opus-mixed":     false,
-		"claude-and-codex":      false,
-		"claude-unknown-route":  false,
-		"claude-on-antigravity": false,
+		"claude-sonnet-4-5":    false,
+		"gpt-5.5":              false,
+		"claude-third-party":   false,
+		"gpt-5.6-sol":          true,
+		"claude-and-codex":     false,
+		"claude-unknown-route": false,
 	})
 }
 
@@ -1652,130 +1619,6 @@ func assertCPAWebSearchCapability(t *testing.T, model map[string]any, want bool,
 	}
 }
 
-func TestCodexClientModelsResponse_DevinDisplayName(t *testing.T) {
-	availableModels := []map[string]any{
-		// 1. Template Devin model with explicit display_name
-		{
-			"id":           "devin/gpt-6-astra",
-			"display_name": "GPT-6 Astra",
-		},
-		// 2. Template Devin model without display_name (inherits the template's display_name)
-		{
-			"id": "devin/gpt-5.5",
-		},
-		// 3. Non-template Devin model
-		{
-			"id":           "devin/swe-2",
-			"display_name": "SWE-2",
-		},
-		// 4. Non-Devin model (must NOT have (Devin) suffix)
-		{
-			"id":           "gpt-6-astra",
-			"display_name": "GPT 6.0 Astra",
-		},
-		// 5. Standard non-Devin model
-		{
-			"id": "gpt-5.5",
-		},
-		// 6. Devin model that already has (Devin) suffix
-		{
-			"id":           "devin/swe-1-7",
-			"display_name": "SWE-1.7 (Devin)",
-		},
-		// 7. Model identified via type: "devin"
-		{
-			"id":           "custom-devin-by-type",
-			"display_name": "Custom Model",
-			"type":         "devin",
-		},
-		// 8. Model identified via owned_by: "cognition"
-		{
-			"id":           "custom-devin-by-owned",
-			"display_name": "Cognition Model",
-			"owned_by":     "cognition",
-		},
-		// 9. Model identified via providersForModel
-		{
-			"id":           "provider-devin-model",
-			"display_name": "Provider Model",
-		},
-		// 10. Channel-prefixed Devin model
-		{
-			"id":           "1/devin/swe-2",
-			"display_name": "SWE-2",
-		},
-		// 11. Model with devin in substring but not a devin model
-		{
-			"id":           "my-devin-tool",
-			"display_name": "My Devin Tool",
-			"type":         "openai",
-		},
-		// 12. Channel prefixed model whose explicit provider is openai
-		{
-			"id":           "channel/swe-2",
-			"display_name": "Channel SWE-2",
-		},
-	}
-
-	providerLookup := func(id string) []string {
-		if id == "provider-devin-model" {
-			return []string{"devin"}
-		}
-		if id == "channel/swe-2" {
-			return []string{"openai"}
-		}
-		return []string{"openai"}
-	}
-
-	resp := BuildResponseForClient(availableModels, providerLookup, false, "0.153.4")
-	models, ok := resp["models"].([]map[string]any)
-	if !ok {
-		t.Fatalf("resp models type = %T, want []map[string]any", resp["models"])
-	}
-
-	bySlug := make(map[string]map[string]any, len(models))
-	for _, m := range models {
-		slug := stringModelValue(m, "slug")
-		bySlug[slug] = m
-	}
-
-	templates, _, errLoadTemplates := loadCodexClientModelTemplates()
-	if errLoadTemplates != nil || templates["gpt-5.5"] == nil {
-		t.Fatalf("load codex client model templates: %v", errLoadTemplates)
-	}
-	templateDisplayName := stringModelValue(templates["gpt-5.5"], "display_name")
-
-	testCases := []struct {
-		slug            string
-		wantDisplayName string
-	}{
-		{"devin/gpt-6-astra", "GPT-6 Astra (Devin)"},
-		{"devin/gpt-5.5", templateDisplayName + " (Devin)"},
-		{"devin/swe-2", "SWE-2 (Devin)"},
-		{"gpt-6-astra", "GPT 6.0 Astra"},
-		{"gpt-5.5", templateDisplayName},
-		{"devin/swe-1-7", "SWE-1.7 (Devin)"},
-		{"custom-devin-by-type", "Custom Model (Devin)"},
-		{"custom-devin-by-owned", "Cognition Model (Devin)"},
-		{"provider-devin-model", "Provider Model (Devin)"},
-		{"1/devin/swe-2", "SWE-2 (Devin)"},
-		{"my-devin-tool", "My Devin Tool"},
-		{"channel/swe-2", "Channel SWE-2"},
-	}
-
-	for _, tc := range testCases {
-		entry, exists := bySlug[tc.slug]
-		if !exists {
-			t.Errorf("model %q not found in response", tc.slug)
-			continue
-		}
-		got := stringModelValue(entry, "display_name")
-		if got != tc.wantDisplayName {
-			t.Errorf("model %q display_name = %q, want %q", tc.slug, got, tc.wantDisplayName)
-		}
-	}
-}
-
 func TestMarshalCompactJSONIsSingleLine(t *testing.T) {
 	body, errMarshal := MarshalCompact(map[string]any{
 		"models": []any{
@@ -2367,24 +2210,20 @@ func TestCodexClientModelsResponse_InputModalitiesControlledByModelsJSON(t *test
 		}
 	}
 
-	t.Run("embedded models.json enables audio for gpt-6.3-astra and gemini while keeping gpt-6.2-sol text+image", func(t *testing.T) {
+	t.Run("embedded models.json enables audio for gpt-6.3-astra while keeping gpt-6.2-sol text+image", func(t *testing.T) {
 		for _, providersFn := range []ProvidersForModelFunc{
 			nil,
 			func(id string) []string {
-				if id == "gemini-2.5-pro" {
-					return []string{"gemini"}
-				}
 				return []string{"codex"}
 			},
 		} {
 			resp := BuildResponseForClient([]map[string]any{
 				{"id": "gpt-6.3-astra"},
 				{"id": "gpt-6.2-sol"},
-				{"id": "gemini-2.5-pro"},
 			}, providersFn, false, "0.177.4")
 			models, ok := resp["models"].([]map[string]any)
-			if !ok || len(models) != 3 {
-				t.Fatalf("models = %#v, want 3 entries", resp["models"])
+			if !ok || len(models) != 2 {
+				t.Fatalf("models = %#v, want 2 entries", resp["models"])
 			}
 			bySlug := make(map[string]map[string]any, len(models))
 			for _, entry := range models {
@@ -2403,11 +2242,6 @@ func TestCodexClientModelsResponse_InputModalitiesControlledByModelsJSON(t *test
 				t.Fatalf("gpt-6.2-sol supports_image_detail_original = %#v, want true", sol["supports_image_detail_original"])
 			}
 
-			gemini := bySlug["gemini-2.5-pro"]
-			assertModalities(t, gemini, "text", "image", "audio")
-			if got, okBool := gemini["supports_image_detail_original"].(bool); !okBool || got {
-				t.Fatalf("gemini-2.5-pro supports_image_detail_original = %#v, want false", gemini["supports_image_detail_original"])
-			}
 		}
 	})
 
@@ -2572,24 +2406,6 @@ func TestCodexClientModelsResponse_InputModalitiesControlledByModelsJSON(t *test
 				assertModalities(t, entry, "text", "image")
 			})
 		}
-	})
-
-	t.Run("dynamic non-template registration without modalities falls back to channel models.json", func(t *testing.T) {
-		modelRegistry := registry.GetGlobalRegistry()
-		clientID := "gemini-apikey-dynamic-no-mods"
-		modelRegistry.RegisterClient(clientID, "gemini", []*registry.ModelInfo{
-			{
-				ID:              "gemini-2.5-pro",
-				MetadataModelID: "gemini-2.5-pro",
-			},
-		})
-		t.Cleanup(func() {
-			modelRegistry.UnregisterClient(clientID)
-		})
-
-		resp := BuildResponseForClient([]map[string]any{{"id": "gemini-2.5-pro"}}, modelRegistry.GetModelProviders, false, "0.177.4")
-		entry := resp["models"].([]map[string]any)[0]
-		assertModalities(t, entry, "text", "image", "audio")
 	})
 
 	t.Run("codex route without MetadataModelID never borrows another route metadataID", func(t *testing.T) {

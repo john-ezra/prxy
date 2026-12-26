@@ -45,8 +45,8 @@ var CandidateSessionPrefixes = []string{
 	"lcp:v1:", "lcp:",
 	"codex:", "claude:", "header:", "session:",
 	"affinity:", "slot:", "task:", "conv:",
-	"thread:", "clientreq:", "geminicache:",
-	"pck:", "user:", "execution:", "agy:", "derived:",
+	"thread:", "clientreq:",
+	"pck:", "user:", "execution:", "derived:",
 }
 
 // knownSessionPrefixes tracks legacy protocol-specific session prefixes that need to be
@@ -58,8 +58,8 @@ var knownSessionPrefixes = []string{
 	"ctx:v1:", "ctx:",
 	"codex:", "claude:", "header:", "session:",
 	"affinity:", "slot:", "task:", "conv:",
-	"thread:", "clientreq:", "geminicache:",
-	"pck:", "user:", "execution:", "agy:", "derived:",
+	"thread:", "clientreq:",
+	"pck:", "user:", "execution:", "derived:",
 }
 
 // NormalizeToCanonicalUUID deterministically normalizes any session identifier to a
@@ -432,8 +432,6 @@ func hasExplicitSession(headers map[string][]string, payload []byte) bool {
 		"taskID",
 		"action_id",
 		"actionId",
-		"cachedContent",
-		"cached_content",
 		"thread_id",
 		"threadId",
 		"conversation_id",
@@ -473,7 +471,6 @@ func hasExplicitSession(headers map[string][]string, payload []byte) bool {
 		"extra_body.task_id",
 		"extra_body.parent_id",
 		"extra_body.parent_task_id",
-		"labels.cascade_id",
 		"labels.conversation_id",
 	} {
 		if NormalizeExplicitID(root.Get(path).String()) != "" {
@@ -484,9 +481,6 @@ func hasExplicitSession(headers map[string][]string, payload []byte) bool {
 		}
 	}
 	if ClaudeMetadataSessionID(payload) != "" {
-		return true
-	}
-	if antigravitySystemInstructionSessionIDFromObjects(root, reqRoot, hasNestedReq) != "" {
 		return true
 	}
 	userID := strings.TrimSpace(root.Get("metadata.user_id").String())
@@ -552,10 +546,6 @@ func deriveIDWithMetrics(format sdktranslator.Format, payload []byte, callerScop
 	}
 
 	switch {
-	case sourceFormatEqual(format, sdktranslator.FormatGemini), sourceFormatEqual(format, sdktranslator.FormatAntigravity):
-		deriveGeminiRoot(&scanner, body, &hasher)
-	case sourceFormatEqual(format, sdktranslator.FormatInteractions):
-		deriveInteractionsRoot(&scanner, body, &hasher)
 	case sourceFormatEqual(format, sdktranslator.FormatOpenAIResponse), sourceFormatEqual(format, sdktranslator.FormatCodex):
 		deriveResponsesRoot(&scanner, body, &hasher)
 	case sourceFormatEqual(format, sdktranslator.FormatClaude):
@@ -1086,181 +1076,6 @@ func deriveResponsesRoot(s *rawJSONScanner, body rawJSONVal, hasher *rootHasher)
 		}
 		return true
 	})
-}
-
-func deriveGeminiRoot(s *rawJSONScanner, body rawJSONVal, hasher *rootHasher) {
-	reqBody := body
-	var nestedReq rawJSONVal
-	s.forEachObject(body, func(k string, v rawJSONVal) bool {
-		if k == "request" {
-			nestedReq = v
-		}
-		return true
-	})
-	if nestedReq.kind == rawJSONObject {
-		reqBody = nestedReq
-	}
-
-	var cachedCamel, cachedSnake, sysCamel, sysSnake, contentsVal rawJSONVal
-	s.forEachObject(reqBody, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "cachedContent":
-			cachedCamel = v
-		case "cached_content":
-			cachedSnake = v
-		case "systemInstruction":
-			sysCamel = v
-		case "system_instruction":
-			sysSnake = v
-		case "contents":
-			contentsVal = v
-		}
-		return true
-	})
-	hasher.resourceRaw = firstTrimmedRawString(s, cachedCamel, cachedSnake)
-	if sysVal, ok := firstNonNullRawVal(sysCamel, sysSnake); ok {
-		hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, rawContentValue(s, sysVal), "")
-	}
-	if contentsVal.kind != rawJSONArray {
-		return
-	}
-	s.forEachArray(contentsVal, func(rawContent rawJSONVal) bool {
-		if rawContent.kind != rawJSONObject {
-			return true
-		}
-		var roleVal, contentVal, partsVal, textVal rawJSONVal
-		s.forEachObject(rawContent, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "role":
-				roleVal = v
-			case "content":
-				contentVal = v
-			case "parts":
-				partsVal = v
-			case "text":
-				textVal = v
-			}
-			return true
-		})
-		if !isGeminiUserRoleRaw(s, roleVal) {
-			return true
-		}
-		turnContent, _ := selectRawContentField(rawContent, contentVal, partsVal, textVal)
-		visitRawCanonicalParts(s, turnContent, "", false, nil, hasher.writePart)
-		return !hasher.started
-	})
-}
-
-func isGeminiUserRoleRaw(s *rawJSONScanner, roleVal rawJSONVal) bool {
-	if !roleVal.exists() || roleVal.kind == rawJSONNull {
-		return true
-	}
-	if roleVal.kind != rawJSONString {
-		return false
-	}
-	trimmed := normalizedRawString(s, roleVal)
-	return trimmed == "" || trimmed == "user"
-}
-
-func deriveInteractionsRoot(s *rawJSONScanner, body rawJSONVal, hasher *rootHasher) {
-	var sysSnake, sysCamel, inputVal rawJSONVal
-	s.forEachObject(body, func(k string, v rawJSONVal) bool {
-		switch k {
-		case "system_instruction":
-			sysSnake = v
-		case "systemInstruction":
-			sysCamel = v
-		case "input":
-			inputVal = v
-		}
-		return true
-	})
-	if sysVal, ok := firstNonNullRawVal(sysSnake, sysCamel); ok {
-		hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, rawContentValue(s, sysVal), "")
-	}
-	if !inputVal.exists() {
-		return
-	}
-	if inputVal.kind == rawJSONString {
-		visitRawCanonicalParts(s, inputVal, "", false, nil, hasher.writePart)
-		return
-	}
-
-	var visitEntry func(current rawJSONVal, inheritedRole string) bool
-	visitEntry = func(current rawJSONVal, inheritedRole string) bool {
-		if current.kind == rawJSONArray {
-			stopped := false
-			s.forEachArray(current, func(child rawJSONVal) bool {
-				if visitEntry(child, inheritedRole) {
-					stopped = true
-					return false
-				}
-				return true
-			})
-			return stopped
-		}
-		if current.kind == rawJSONString {
-			visitRawCanonicalParts(s, current, "", false, nil, hasher.writePart)
-			return true
-		}
-		if current.kind != rawJSONObject {
-			return false
-		}
-
-		var roleVal, typeVal, stepsVal, contentVal, partsVal, textVal rawJSONVal
-		s.forEachObject(current, func(k string, v rawJSONVal) bool {
-			switch k {
-			case "role":
-				roleVal = v
-			case "type":
-				typeVal = v
-			case "steps":
-				stepsVal = v
-			case "content":
-				contentVal = v
-			case "parts":
-				partsVal = v
-			case "text":
-				textVal = v
-			}
-			return true
-		})
-
-		ownRole := normalizedRawString(s, roleVal)
-		role := ownRole
-		if role == "" {
-			role = inheritedRole
-		}
-		if stepsVal.kind == rawJSONArray {
-			stopped := false
-			s.forEachArray(stepsVal, func(child rawJSONVal) bool {
-				if visitEntry(child, role) {
-					stopped = true
-					return false
-				}
-				return true
-			})
-			return stopped
-		}
-
-		stepContent, isSelf := selectRawContentField(current, contentVal, partsVal, textVal)
-		stepInheritedRole := ""
-		if isSelf && role != "" && ownRole == "" {
-			stepInheritedRole = role
-		}
-
-		stepType := normalizedRawString(s, typeVal)
-		if role == "system" || role == "developer" || stepType == "system_instruction" || stepType == "developer_instruction" {
-			hasher.instructions = appendInstructionFromRawJSON(s, hasher.instructions, stepContent, stepInheritedRole)
-			return false
-		}
-		if role == "user" || stepType == "user_input" || ((stepType == "message" || stepType == "") && role == "") {
-			visitRawCanonicalParts(s, stepContent, stepInheritedRole, false, nil, hasher.writePart)
-			return true
-		}
-		return false
-	}
-	visitEntry(inputVal, "")
 }
 
 func appendInstructionFromRawJSON(s *rawJSONScanner, instructions []string, value rawJSONVal, inheritedRole string) []string {

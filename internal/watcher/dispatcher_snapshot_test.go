@@ -481,64 +481,6 @@ func TestWatcherFileSnapshotReformatAndUnmappedChangeDoNotDropUpdate(t *testing.
 		}
 	})
 
-	t.Run("plugin_unmapped_field_change_before_consume", func(t *testing.T) {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "plugin.json")
-		parser := snapshotTestPluginParser(func(_ context.Context, req pluginapi.AuthParseRequest) (*coreauth.Auth, bool, error) {
-			return &coreauth.Auth{
-				ID:       req.FileName,
-				Provider: "gemini-cli",
-				Metadata: map[string]any{"type": "gemini-cli"},
-			}, true, nil
-		})
-		if errWrite := os.WriteFile(path, []byte(`{"type":"gemini-cli","prefix":"pfx-initial","ignored":"v0"}`), 0o600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		w := &Watcher{authDir: dir, config: &config.Config{AuthDir: dir}, pluginAuthParser: parser, authQueue: make(chan AuthUpdate, 10)}
-		w.addOrUpdateClient(path)
-		initBatch, okInit := w.nextPendingBatch(context.Background())
-		if !okInit || len(initBatch) != 1 {
-			t.Fatalf("expected 1 initial update, got %v", initBatch)
-		}
-		ctx := coreauth.WithSkipPersist(context.Background())
-		manager := coreauth.NewManager(nil, nil, nil)
-		if _, errRegister := manager.Register(ctx, initBatch[0].Auth); errRegister != nil {
-			t.Fatal(errRegister)
-		}
-
-		// Step 1: Edit file to B (prefix=pfx-edited, ignored=v1) and pop batchB.
-		if errWrite := os.WriteFile(path, []byte(`{"type":"gemini-cli","prefix":"pfx-edited","ignored":"v1"}`), 0o600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		w.addOrUpdateClient(path)
-		batchB, okB := w.nextPendingBatch(context.Background())
-		if !okB || len(batchB) != 1 {
-			t.Fatalf("expected 1 update for B, got %v", batchB)
-		}
-
-		// Step 2: Before batchB is consumed, change only the unmapped JSON field (ignored=v2).
-		// Because the file snapshot digest changed, Watcher must emit a follow-up update.
-		if errWrite := os.WriteFile(path, []byte(`{"type":"gemini-cli","prefix":"pfx-edited","ignored":"v2"}`), 0o600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		w.addOrUpdateClient(path)
-		batchB2, okB2 := w.nextPendingBatch(context.Background())
-		if !okB2 || len(batchB2) != 1 {
-			t.Fatalf("expected follow-up update when file snapshot digest changed, got %v", batchB2)
-		}
-
-		// Step 3: Applying batchB (superseded on disk) followed by batchB2 commits pfx-edited.
-		if _, errUpdate := manager.Update(ctx, batchB[0].Auth); errUpdate != nil {
-			t.Fatal(errUpdate)
-		}
-		if _, errUpdate := manager.Update(ctx, batchB2[0].Auth); errUpdate != nil {
-			t.Fatal(errUpdate)
-		}
-		current, _ := manager.GetByID("plugin.json")
-		if current == nil || current.Prefix != "pfx-edited" {
-			t.Fatalf("unmapped field change caused edit to be dropped: got=%#v, want prefix=pfx-edited", current)
-		}
-	})
 }
 
 func TestRefreshAuthStatePreservesUnreadableFile(t *testing.T) {
@@ -801,54 +743,6 @@ func TestFullScanPreservesAuthsInUnreadableDir(t *testing.T) {
 		})
 	}
 
-	t.Run("dot_auth_dir_still_removes_deleted_config_credential", func(t *testing.T) {
-		dir := t.TempDir()
-		origWD, errGetwd := os.Getwd()
-		if errGetwd != nil {
-			t.Fatal(errGetwd)
-		}
-		if errChdir := os.Chdir(dir); errChdir != nil {
-			t.Fatal(errChdir)
-		}
-		t.Cleanup(func() {
-			if errChmod := os.Chmod(dir, 0o700); errChmod != nil && !os.IsNotExist(errChmod) {
-				t.Error(errChmod)
-			}
-			if errRestoreWD := os.Chdir(origWD); errRestoreWD != nil {
-				t.Error(errRestoreWD)
-			}
-		})
-		if errWrite := os.WriteFile("account.json", []byte(`{"type":"codex","prefix":"initial"}`), 0o600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		cfg := &config.Config{
-			AuthDir: ".",
-			GeminiKey: []config.GeminiKey{
-				{APIKey: "AIzaSyTestKey1234567890"},
-			},
-		}
-		w := &Watcher{
-			authDir:   ".",
-			config:    cfg,
-			authQueue: make(chan AuthUpdate, 16),
-		}
-		w.refreshAuthState(false)
-		if _, okBatch := w.nextPendingBatch(context.Background()); !okBatch || len(w.currentAuths) != 2 {
-			t.Fatalf("expected initial scan to register file and config auths, got %#v", w.currentAuths)
-		}
-
-		if errChmod := os.Chmod(dir, 0); errChmod != nil {
-			t.Fatal(errChmod)
-		}
-		cfg.GeminiKey = nil
-		w.refreshAuthState(false)
-		if w.currentAuths["account.json"] == nil {
-			t.Fatalf("expected file credential in unreadable '.' dir to be preserved, got %#v", w.currentAuths)
-		}
-		if len(w.currentAuths) != 1 {
-			t.Fatalf("expected removed config credential to be deleted despite unreadable '.' auth dir, got %#v", w.currentAuths)
-		}
-	})
 }
 
 func TestRefreshAuthStatePreservesIncompleteFileDuringInPlaceWrite(t *testing.T) {

@@ -18,18 +18,6 @@ func TestSynthesizeCodexHTTPToWebsockets(t *testing.T) {
 				HTTPToWebsockets: true,
 			},
 		},
-		XAIKey: []config.CodexKey{
-			{
-				APIKey:           "sk-test-xai",
-				BaseURL:          "https://api.x.ai/v1",
-				Websockets:       true,
-				HTTPToWebsockets: true,
-			},
-		},
-	}
-	cfg.SanitizeXAIKeys()
-	if cfg.XAIKey[0].HTTPToWebsockets {
-		t.Fatal("SanitizeXAIKeys should clear HTTPToWebsockets on xAI keys")
 	}
 
 	s := NewConfigSynthesizer()
@@ -38,7 +26,7 @@ func TestSynthesizeCodexHTTPToWebsockets(t *testing.T) {
 		t.Fatalf("Synthesize failed: %v", err)
 	}
 
-	var foundCodex, foundXAI bool
+	var foundCodex bool
 	for _, a := range auths {
 		switch a.Provider {
 		case "codex":
@@ -46,15 +34,10 @@ func TestSynthesizeCodexHTTPToWebsockets(t *testing.T) {
 			if got := a.Attributes[coreauth.AttributeHTTPToWebsockets]; got != "true" {
 				t.Fatalf("codex %s = %q, want true", coreauth.AttributeHTTPToWebsockets, got)
 			}
-		case "xai":
-			foundXAI = true
-			if got := a.Attributes[coreauth.AttributeHTTPToWebsockets]; got != "" {
-				t.Fatalf("xai %s = %q, want empty", coreauth.AttributeHTTPToWebsockets, got)
-			}
 		}
 	}
-	if !foundCodex || !foundXAI {
-		t.Fatalf("expected both codex and xai auths, got codex=%v xai=%v", foundCodex, foundXAI)
+	if !foundCodex {
+		t.Fatalf("expected codex auth, got codex=%v", foundCodex)
 	}
 
 	oldCfg := &config.Config{

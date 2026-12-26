@@ -132,24 +132,6 @@ func TestQuotaStateObserveResponseHeadersRetainsMeasuredClaudeAndCodexWatermarks
 	}
 }
 
-func TestQuotaStateObserveResponseHeadersDropsKimiGrokAndAntigravitySignals(t *testing.T) {
-	for _, provider := range []string{"kimi", "xai", "grok", "antigravity", "gemini", "vertex", "aistudio"} {
-		quota := QuotaState{
-			ObservedAt: time.Unix(1786082736, 0),
-			Signals:    map[string]string{"old": "value"},
-		}
-		changed := quota.ObserveResponseHeadersForProvider(provider, http.Header{
-			"X-Ratelimit-Remaining-Requests":             []string{"0"},
-			"X-Ratelimit-Remaining-Tokens":               []string{"0"},
-			"Retry-After":                                []string{"60"},
-			"Anthropic-Ratelimit-Unified-5h-Utilization": []string{"0.5"},
-		}, time.Now())
-		if !changed || !quota.ObservedAt.IsZero() || len(quota.Signals) != 0 {
-			t.Fatalf("provider %s retained observation signals: changed=%v quota=%#v", provider, changed, quota)
-		}
-	}
-}
-
 func TestCooldownEqualityIgnoresObservationSignals(t *testing.T) {
 	base := QuotaState{
 		Exceeded:      true,
@@ -376,15 +358,13 @@ func TestObserveResponseHeadersTruncatesDeterministically(t *testing.T) {
 
 func TestProviderSupportsQuotaObservation(t *testing.T) {
 	for _, provider := range []string{
-		"", "kimi", "xai", "grok", "antigravity", "gemini", "gemini-interactions",
-		"vertex", "aistudio", "openai", "openai-compatibility", "third-party-plugin",
-		"XAI", " Grok ", " Gemini ",
+		"", "openai", "third-party-plugin",
 	} {
 		if ProviderSupportsQuotaObservation(provider) {
 			t.Fatalf("provider %q unexpectedly supports quota observation", provider)
 		}
 	}
-	for _, provider := range []string{"codex", "claude", "devin", "CODEX", " Claude ", " Devin "} {
+	for _, provider := range []string{"codex", "claude", "CODEX", " Claude "} {
 		if !ProviderSupportsQuotaObservation(provider) {
 			t.Fatalf("provider %q unexpectedly excluded from quota observation", provider)
 		}

@@ -60,20 +60,10 @@ const credentialQuotaErrorCode = ErrorCodeCredentialQuota
 // ErrorCodeHomeExecutorPluginUnavailable identifies a local Home executor selection failure.
 const ErrorCodeHomeExecutorPluginUnavailable = "home_executor_plugin_unavailable"
 
-// ErrorCodeAntigravityTOSPoolPaused identifies the local protective 503 error
-// emitted while the Antigravity credential pool is paused after a TOS_VIOLATION.
-const ErrorCodeAntigravityTOSPoolPaused = "antigravity_tos_pool_paused"
-
 // ErrorCodeImageGenerationDisabled marks a local pre-send 404 refusal when a
 // credential disables /v1/images/* generation so the pool can fail over to
 // another eligible credential without cooling down the refusing credential.
 const ErrorCodeImageGenerationDisabled = "image_generation_disabled"
-
-// ErrorCodeAntigravityAICodeScopeMissing marks a local pre-send 403 refusal
-// when a credential explicitly lacks the auth/aicode scope
-// (aicode_scope_granted=false) so the pool can fail over to another eligible
-// credential without falling back to v1internal on the same credential.
-const ErrorCodeAntigravityAICodeScopeMissing = "antigravity_aicode_scope_missing"
 
 // ErrorCodeAlternateTokenUnauthorized identifies a 401 produced by a
 // downscoped/alternate bearer token (such as an Antigravity v1alpha aicode
@@ -324,9 +314,6 @@ func (c *CredentialBlockingSummary) Merge(other CredentialBlockingSummary) {
 func (c *CredentialBlockingSummary) RecordCandidate(ctx context.Context, candidate *Auth, model string, now time.Time, clientHeaders ...http.Header) {
 	if c == nil || candidate == nil {
 		return
-	}
-	if UsesPublishedCredentialModels(candidate.Provider) {
-		model = resolveAuthModelKeys(candidate, model, candidate.ModelStates, identityModelState).Current
 	}
 	if candidate.Disabled || candidate.Status == StatusDisabled {
 		return
@@ -581,8 +568,6 @@ func isTemporaryOverloadError(err error) bool {
 	switch code {
 	case "server_is_overloaded", "overloaded_error", "service_unavailable_error", transientRateLimitErrorCode:
 		return true
-	case ErrorCodeAntigravityTOSPoolPaused:
-		return false
 	}
 	status := statusCodeFromError(err)
 	if status == 529 {

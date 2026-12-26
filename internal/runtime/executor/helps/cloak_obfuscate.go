@@ -4,7 +4,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/MoeForge/moego/ojson"
@@ -131,23 +130,6 @@ func BuildSensitiveWordMatcherWithPatterns(
 	patterns []config.SensitivePatternRule,
 ) *SensitiveWordMatcher {
 	return buildSensitiveWordMatcher(words, replacements, patterns, obfuscateWord, zeroWidthSpace)
-}
-
-// BuildAntigravitySensitiveWordMatcher compiles a matcher for Antigravity system
-// instructions combining literal replacements and per-subword U+034F obfuscation.
-func BuildAntigravitySensitiveWordMatcher(words []string, replacements map[string]string) *SensitiveWordMatcher {
-	return BuildAntigravitySensitiveWordMatcherWithPatterns(words, replacements, nil)
-}
-
-// BuildAntigravitySensitiveWordMatcherWithPatterns compiles a matcher for Antigravity
-// system instructions combining ordered RE2 regex replacements, literal replacements,
-// and per-subword U+034F obfuscation.
-func BuildAntigravitySensitiveWordMatcherWithPatterns(
-	words []string,
-	replacements map[string]string,
-	patterns []config.SensitivePatternRule,
-) *SensitiveWordMatcher {
-	return buildSensitiveWordMatcher(words, replacements, patterns, obfuscateAntigravityPhrase, combiningGraphemeJoiner)
 }
 
 func buildSensitiveWordMatcher(
@@ -336,10 +318,6 @@ func obfuscateWord(word string) string {
 	return string(r) + zeroWidthSpace + word[size:]
 }
 
-func isAntigravitySubwordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\u034F' || r == '\u200B'
-}
-
 func obfuscateSingleSubwordCGJ(subword string) (string, bool) {
 	if strings.Contains(subword, combiningGraphemeJoiner) {
 		return subword, true
@@ -349,54 +327,6 @@ func obfuscateSingleSubwordCGJ(subword string) (string, bool) {
 		return subword, false
 	}
 	return string(r) + combiningGraphemeJoiner + subword[size:], true
-}
-
-// obfuscateAntigravityPhrase inserts U+034F after the first rune of every
-// alphanumeric subword (>= 2 runes) within phrase, preserving punctuation and whitespace.
-func obfuscateAntigravityPhrase(phrase string) string {
-	if phrase == "" || strings.Contains(phrase, combiningGraphemeJoiner) {
-		return phrase
-	}
-
-	var b strings.Builder
-	b.Grow(len(phrase) + len(combiningGraphemeJoiner)*2)
-	subwordStart := -1
-	inserted := false
-
-	for i, r := range phrase {
-		if isAntigravitySubwordRune(r) {
-			if subwordStart < 0 {
-				subwordStart = i
-			}
-			continue
-		}
-		if subwordStart >= 0 {
-			obf, did := obfuscateSingleSubwordCGJ(phrase[subwordStart:i])
-			b.WriteString(obf)
-			if did {
-				inserted = true
-			}
-			subwordStart = -1
-		}
-		b.WriteRune(r)
-	}
-	if subwordStart >= 0 {
-		obf, did := obfuscateSingleSubwordCGJ(phrase[subwordStart:])
-		b.WriteString(obf)
-		if did {
-			inserted = true
-		}
-	}
-
-	if inserted {
-		return b.String()
-	}
-
-	r, size := utf8.DecodeRuneInString(phrase)
-	if r == utf8.RuneError || size >= len(phrase) {
-		return phrase
-	}
-	return string(r) + combiningGraphemeJoiner + phrase[size:]
 }
 
 func (m *SensitiveWordMatcher) collectPatternSpans(text string) []patternMatchSpan {
@@ -586,163 +516,6 @@ func (m *SensitiveWordMatcher) Matches(text string) bool {
 	return false
 }
 
-// SanitizeDevinText applies configured pattern/literal replacements and Devin
-// line-level sensitive-word filtering in a single non-cascading pass:
-//   - matches handled by sensitive-patterns-replace or sensitive-words-replace emit
-//     their replacement verbatim without re-scanning or triggering line deletion;
-//   - original lines containing an unreplaced sensitive-words match are dropped.
-func (m *SensitiveWordMatcher) SanitizeDevinText(text string) string {
-	if !m.hasRules() || text == "" {
-		return text
-	}
-
-	type devinOpKind uint8
-	const (
-		opLiteralText devinOpKind = iota
-		opReplacement
-		opSensitiveWord
-	)
-	type devinOp struct {
-		start int
-		end   int
-		kind  devinOpKind
-		repl  string
-	}
-
-	var ops []devinOp
-	appendLiteralGapOps := func(gapStart, gapEnd int) {
-		if gapStart >= gapEnd {
-			return
-		}
-		if m.regex == nil {
-			ops = append(ops, devinOp{start: gapStart, end: gapEnd, kind: opLiteralText})
-			return
-		}
-		seg := text[gapStart:gapEnd]
-		indices := m.regex.FindAllStringIndex(seg, -1)
-		if len(indices) == 0 {
-			ops = append(ops, devinOp{start: gapStart, end: gapEnd, kind: opLiteralText})
-			return
-		}
-		last := 0
-		for _, pair := range indices {
-			s, e := pair[0], pair[1]
-			if s > last {
-				ops = append(ops, devinOp{start: gapStart + last, end: gapStart + s, kind: opLiteralText})
-			}
-			matched := seg[s:e]
-			if m.lookupReplacement != nil {
-				if repl, ok := m.lookupReplacement(matched); ok {
-					ops = append(ops, devinOp{start: gapStart + s, end: gapStart + e, kind: opReplacement, repl: repl})
-					last = e
-					continue
-				}
-			}
-			ops = append(ops, devinOp{start: gapStart + s, end: gapStart + e, kind: opSensitiveWord})
-			last = e
-		}
-		if last < len(seg) {
-			ops = append(ops, devinOp{start: gapStart + last, end: gapEnd, kind: opLiteralText})
-		}
-	}
-
-	spans := m.collectPatternSpans(text)
-	last := 0
-	for _, span := range spans {
-		if span.start > last {
-			appendLiteralGapOps(last, span.start)
-		}
-		ops = append(ops, devinOp{
-			start: span.start,
-			end:   span.end,
-			kind:  opReplacement,
-			repl:  span.replacement,
-		})
-		last = span.end
-	}
-	if last < len(text) {
-		appendLiteralGapOps(last, len(text))
-	}
-
-	// Build original line boundaries so replacement text never synthesizes fake
-	// newlines and line-drop state stays strictly anchored to original lines.
-	lineStarts := []int{0}
-	for i := 0; i < len(text); i++ {
-		if text[i] == '\n' {
-			lineStarts = append(lineStarts, i+1)
-		}
-	}
-	lineOf := func(pos int) int {
-		if pos <= 0 {
-			return 0
-		}
-		// Find largest line index whose start <= pos.
-		idx := sort.Search(len(lineStarts), func(i int) bool {
-			return lineStarts[i] > pos
-		})
-		return idx - 1
-	}
-
-	droppedLine := make([]bool, len(lineStarts))
-	for _, op := range ops {
-		if op.kind != opSensitiveWord || op.end <= op.start {
-			continue
-		}
-		firstLine := lineOf(op.start)
-		lastLine := lineOf(op.end - 1)
-		for l := firstLine; l <= lastLine; l++ {
-			droppedLine[l] = true
-		}
-	}
-
-	var b strings.Builder
-	b.Grow(len(text))
-	for _, op := range ops {
-		switch op.kind {
-		case opSensitiveWord:
-			continue
-		case opReplacement:
-			if op.repl == "" {
-				continue
-			}
-			firstLine := lineOf(op.start)
-			lastLine := firstLine
-			if op.end > op.start {
-				lastLine = lineOf(op.end - 1)
-			}
-			dropped := false
-			for l := firstLine; l <= lastLine; l++ {
-				if droppedLine[l] {
-					dropped = true
-					break
-				}
-			}
-			if !dropped {
-				b.WriteString(op.repl)
-			}
-		case opLiteralText:
-			seg := text[op.start:op.end]
-			curLine := lineOf(op.start)
-			for len(seg) > 0 {
-				nl := strings.IndexByte(seg, '\n')
-				if nl < 0 {
-					if !droppedLine[curLine] {
-						b.WriteString(seg)
-					}
-					break
-				}
-				if !droppedLine[curLine] {
-					b.WriteString(seg[:nl+1])
-				}
-				seg = seg[nl+1:]
-				curLine++
-			}
-		}
-	}
-
-	return strings.TrimSpace(b.String())
-}
-
 // ObfuscateText replaces or obfuscates all sensitive words in the text.
 func (m *SensitiveWordMatcher) ObfuscateText(text string) string {
 	return m.obfuscateText(text)
@@ -771,61 +544,6 @@ func ObfuscateSensitiveWordsDoc(doc *ojson.Doc, matcher *SensitiveWordMatcher) b
 	if obfuscateMessagesDoc(doc, matcher) {
 		modified = true
 	}
-	return modified
-}
-
-// ObfuscateSensitiveWordsInSystemInstruction obfuscates sensitive words in an Antigravity system instruction.
-func ObfuscateSensitiveWordsInSystemInstruction(payload []byte, matcher *SensitiveWordMatcher) []byte {
-	if !matcher.hasRules() || len(payload) == 0 {
-		return payload
-	}
-	doc := ojson.NewDoc(payload)
-	if !ObfuscateSensitiveWordsInSystemInstructionDoc(doc, matcher) {
-		return payload
-	}
-	return doc.Bytes()
-}
-
-// ObfuscateSensitiveWordsInSystemInstructionDoc obfuscates sensitive words in an Antigravity system instruction in place on doc.
-func ObfuscateSensitiveWordsInSystemInstructionDoc(doc *ojson.Doc, matcher *SensitiveWordMatcher) bool {
-	if !matcher.hasRules() || doc == nil || doc.Len() == 0 {
-		return false
-	}
-
-	modified := false
-	for _, path := range []string{"request.systemInstruction", "request.system_instruction"} {
-		instruction := doc.Get(path)
-		if !instruction.Exists() {
-			continue
-		}
-		if instruction.Type == ojson.String {
-			text := instruction.String()
-			if obfuscated := matcher.obfuscateText(text); obfuscated != text {
-				if errSet := doc.Set(path, obfuscated); errSet == nil {
-					modified = true
-				}
-			}
-			continue
-		}
-
-		parts := instruction.Get("parts")
-		if !parts.IsArray() {
-			continue
-		}
-		parts.ForEach(func(key, part ojson.Result) bool {
-			if part.Get("text").Type != ojson.String {
-				return true
-			}
-			text := part.Get("text").String()
-			if obfuscated := matcher.obfuscateText(text); obfuscated != text {
-				if errSet := doc.Set(path+".parts."+key.String()+".text", obfuscated); errSet == nil {
-					modified = true
-				}
-			}
-			return true
-		})
-	}
-
 	return modified
 }
 

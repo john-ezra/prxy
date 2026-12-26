@@ -163,9 +163,7 @@ type HomeDispatchSelection struct {
 	lcpAffinitySessionID       string
 	lcpAccessGeneration        uint64
 	lcpRouteVersion            uint64
-	lcpRouteGrant              string
 	lcpSkipOnResultTouch       bool
-	lcpPreserveCrossAccountPin bool
 	isLCPFork                  bool
 	isLCPCompaction            bool
 	lcpNodeKind                string
@@ -232,20 +230,10 @@ func applyHomeSelectionSessionMetadata(base map[string]any, selection *HomeDispa
 		} else {
 			delete(meta, homeLCPRouteVersionMetadataKey)
 		}
-		if selection.lcpRouteGrant != "" {
-			meta[homeLCPRouteGrantMetadataKey] = selection.lcpRouteGrant
-		} else {
-			delete(meta, homeLCPRouteGrantMetadataKey)
-		}
 		if selection.lcpSkipOnResultTouch {
 			meta[lcpSkipOnResultTouchMetadataKey] = true
 		} else {
 			delete(meta, lcpSkipOnResultTouchMetadataKey)
-		}
-		if selection.lcpPreserveCrossAccountPin {
-			meta[homeLCPPreserveCrossAccountPinMetadataKey] = true
-		} else {
-			delete(meta, homeLCPPreserveCrossAccountPinMetadataKey)
 		}
 		if selection.isLCPFork {
 			meta[cliproxyexecutor.IsForkMetadataKey] = true

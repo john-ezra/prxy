@@ -72,21 +72,6 @@ func (*homeExecutionStreamExecutor) HttpRequest(context.Context, *Auth, *http.Re
 	return nil, nil
 }
 
-func TestHomeModeNeverAuthorizesLocalAuthFallback(t *testing.T) {
-	manager := NewManager(nil, nil, nil)
-	cfg := &internalconfig.Config{}
-	cfg.Home.Enabled = true
-	manager.runtimeConfig.Store(cfg)
-	manager.auths["local-antigravity"] = &Auth{ID: "local-antigravity", Provider: "antigravity", Status: StatusActive}
-
-	if manager.localExecutionAllowed() {
-		t.Fatal("local execution allowed in Home mode")
-	}
-	if selected := manager.localFallbackAuth("local-antigravity"); selected != nil {
-		t.Fatalf("local fallback auth = %#v", selected)
-	}
-}
-
 func TestHomeSelectionEndsAfterExecute(t *testing.T) {
 	manager := NewManager(nil, nil, nil)
 	manager.SetConfig(&internalconfig.Config{Home: internalconfig.HomeConfig{Enabled: true}})
@@ -824,81 +809,6 @@ func (d *homePerSelectionDispatcher) RPopAuth(context.Context, string, string, h
 	return json.Marshal(homeAuthDispatchResponse{Auth: d.auths[call-1]})
 }
 func (*homePerSelectionDispatcher) AbortAmbiguousDispatch() {}
-
-type homePerSelectionFailureExecutor struct {
-	dispatcher  *homePerSelectionDispatcher
-	selections  []*HomeDispatchSelection
-	invocations []string
-}
-
-func (*homePerSelectionFailureExecutor) Identifier() string { return openAICompatPoolProviderKey }
-func (e *homePerSelectionFailureExecutor) invoke(auth *Auth, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-	selection, _ := opts.ExecutionLifecycle.(*HomeDispatchSelection)
-	if e.selections == nil {
-		e.selections = append(e.selections, selection)
-	}
-	if selection != nil && len(e.selections) == 1 {
-		e.selections[0] = selection
-		if e.dispatcher != nil {
-			e.dispatcher.first = selection
-		}
-	}
-	e.invocations = append(e.invocations, auth.ID)
-	return cliproxyexecutor.Response{}, &Error{HTTPStatus: http.StatusBadGateway, Message: "upstream failed"}
-}
-func (e *homePerSelectionFailureExecutor) Execute(_ context.Context, auth *Auth, _ cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-	return e.invoke(auth, opts)
-}
-func (*homePerSelectionFailureExecutor) ExecuteStream(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
-	return nil, nil
-}
-func (*homePerSelectionFailureExecutor) Refresh(context.Context, *Auth) (*Auth, error) {
-	return nil, nil
-}
-func (e *homePerSelectionFailureExecutor) CountTokens(_ context.Context, auth *Auth, _ cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-	return e.invoke(auth, opts)
-}
-func (*homePerSelectionFailureExecutor) HttpRequest(context.Context, *Auth, *http.Request) (*http.Response, error) {
-	return nil, nil
-}
-
-func TestHomeNonstreamAndCountUseOneModelPerSelection(t *testing.T) {
-	for _, countTokens := range []bool{false, true} {
-		t.Run(map[bool]string{false: "Execute", true: "CountTokens"}[countTokens], func(t *testing.T) {
-			dispatcher := &homePerSelectionDispatcher{auths: []Auth{
-				{ID: "home-auth-a", Provider: "home-pool", Status: StatusActive, Attributes: map[string]string{"api_key": "test-key", "compat_name": "pool", "provider_key": "pool"}},
-				{ID: "home-auth-b", Provider: "home-pool", Status: StatusActive, Attributes: map[string]string{"api_key": "test-key", "compat_name": "pool", "provider_key": "pool"}},
-			}}
-			manager := NewManager(nil, nil, nil)
-			manager.SetConfig(&internalconfig.Config{
-				Home: internalconfig.HomeConfig{Enabled: true},
-				OpenAICompatibility: []internalconfig.OpenAICompatibility{{
-					Name:   "pool",
-					Models: []internalconfig.OpenAICompatibilityModel{{Name: "upstream-a", Alias: "requested"}, {Name: "upstream-b", Alias: "requested"}},
-				}},
-			})
-			manager.PublishHomeDispatch(dispatcher, executionregistry.New(), 1)
-			executor := &homePerSelectionFailureExecutor{dispatcher: dispatcher}
-			manager.RegisterExecutor(executor)
-
-			var errExecute error
-			if countTokens {
-				_, errExecute = manager.ExecuteCount(context.Background(), []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: "requested"}, cliproxyexecutor.Options{})
-			} else {
-				_, errExecute = manager.Execute(context.Background(), []string{openAICompatPoolProviderKey}, cliproxyexecutor.Request{Model: "requested"}, cliproxyexecutor.Options{})
-			}
-			if errExecute == nil {
-				t.Fatal("execution error = nil, want upstream failure")
-			}
-			if len(executor.invocations) != 2 {
-				t.Fatalf("execution error = %v; upstream invocations = %v, want one per Home selection", errExecute, executor.invocations)
-			}
-			if !dispatcher.firstEndedBefore2.Load() {
-				t.Fatal("first Home selection was not ended before the next dispatch")
-			}
-		})
-	}
-}
 
 func TestHomeStreamEndsOnErrorChunk(t *testing.T) {
 	manager := NewManager(nil, nil, nil)

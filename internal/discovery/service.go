@@ -224,8 +224,6 @@ func BuildServiceSpec(cfg *config.Config, port int, tlsEnabled bool) (ServiceSpe
 			SubtypeChatCompletions,
 			SubtypeResponses,
 			SubtypeMessages,
-			SubtypeGenerateContent,
-			SubtypeInteractions,
 		}
 	}
 	for _, raw := range rawSubtypes {

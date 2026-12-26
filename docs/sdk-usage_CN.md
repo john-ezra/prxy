@@ -102,17 +102,6 @@ func (myRTProvider) RoundTripperFor(a *coreauth.Auth) http.RoundTripper {
 }
 ```
 
-管理器提供编程式执行接口：
-
-```go
-// 非流式
-resp, err := core.Execute(ctx, []string{"gemini"}, req, opts)
-
-// 流式
-chunks, err := core.ExecuteStream(ctx, []string{"gemini"}, req, opts)
-for ch := range chunks { /* ... */ }
-```
-
 说明：运行 `Service` 时会自动注册内置的提供商执行器；若仅单独使用 `Manager` 而不启动 HTTP 服务器，则需要自行实现并注册满足 `auth.ProviderExecutor` 的执行器。
 
 ## 自定义凭据来源
@@ -160,5 +149,4 @@ _ = svc.Shutdown(ctx)
 
 - 热更新：`config.yaml` 与 `auths/` 变化会被自动侦测并应用。
 - 请求日志可通过管理 API 在运行时开关。
-- `gemini-web.*` 相关配置在内嵌服务器中会被遵循。
 

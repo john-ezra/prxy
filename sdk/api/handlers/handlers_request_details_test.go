@@ -11,7 +11,6 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -125,35 +124,6 @@ func TestGetRequestDetails_PreservesSuffix(t *testing.T) {
 	}
 }
 
-func TestGetRequestDetails_ExactCopilotRouteBeatsOtherProviderBase(t *testing.T) {
-	reg := registry.GetGlobalRegistry()
-	const model = "copilot-exact-alpha"
-	reg.RegisterClient(t.Name()+"/base", "gemini", []*registry.ModelInfo{{ID: model}})
-	reg.RegisterClient(t.Name()+"/exact", "copilot", []*registry.ModelInfo{{ID: model + "(high)"}})
-	reg.RegisterClient(t.Name()+"/other-exact", "claude", []*registry.ModelInfo{{ID: model + "(low)"}})
-	t.Cleanup(func() {
-		reg.UnregisterClient(t.Name() + "/base")
-		reg.UnregisterClient(t.Name() + "/exact")
-		reg.UnregisterClient(t.Name() + "/other-exact")
-	})
-
-	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
-	for _, tc := range []struct{ request, provider string }{
-		{model, "gemini"},
-		{model + "(high)", "copilot"},
-		{model + "(low)", "gemini"},
-	} {
-		providers, resolved, errMsg := handler.getRequestDetails(tc.request)
-		if errMsg != nil || resolved != tc.request || !reflect.DeepEqual(providers, []string{tc.provider}) {
-			t.Errorf("getRequestDetails(%q) = (%v, %q, %v), want provider %q", tc.request, providers, resolved, errMsg, tc.provider)
-		}
-	}
-}
-
-// TestGetRequestDetails_UnknownModelErrorResistsJSONInjection pins the unroutable
-// model error body against client-controlled model names. The name is echoed into
-// the body, so formatting it into a JSON literal would let a caller corrupt the
-// payload or overwrite the error code that clients branch on.
 func TestGetRequestDetails_UnknownModelErrorResistsJSONInjection(t *testing.T) {
 	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
 
@@ -206,12 +176,6 @@ func TestGetRequestDetails_ImageModelReturns503(t *testing.T) {
 		"codex/gpt-image-2.6-sunburst",
 		"gpt-image-2.6",
 		"codex/gpt-image-2.6",
-		"grok-imagine-image",
-		"xai/grok-imagine-image",
-		"grok-imagine-image-quality",
-		"xai/grok-imagine-image-quality",
-		"grok-imagine-image-2.0",
-		"xai/grok-imagine-image-2.0",
 	}
 	for _, model := range imageOnlyModels {
 		t.Run(model, func(t *testing.T) {
@@ -252,12 +216,6 @@ func TestValidateImageOnlyModel_AllowsImageEndpoints(t *testing.T) {
 		"codex/gpt-image-2.6-sunburst",
 		"gpt-image-2.6",
 		"codex/gpt-image-2.6",
-		"grok-imagine-image",
-		"xai/grok-imagine-image",
-		"grok-imagine-image-quality",
-		"xai/grok-imagine-image-quality",
-		"grok-imagine-image-2.0",
-		"xai/grok-imagine-image-2.0",
 	}
 	for _, model := range imageOnlyModels {
 		t.Run(model, func(t *testing.T) {
@@ -293,15 +251,7 @@ func TestIsOpenAIImageOnlyModel(t *testing.T) {
 		{model: "codex/gpt-image-2.6-sunburst", want: true},
 		{model: "gpt-image-2.6", want: true},
 		{model: "codex/gpt-image-2.6", want: true},
-		{model: "grok-imagine-image", want: true},
-		{model: "xai/grok-imagine-image", want: true},
-		{model: "XAI/Grok-Imagine-Image-Quality", want: true},
-		{model: "grok-imagine-image-quality", want: true},
-		{model: "grok-imagine-image-2.0", want: true},
-		{model: "xai/grok-imagine-image-2.0", want: true},
-		{model: "grok-3", want: false},
 		{model: "gpt-5.2", want: false},
-		{model: "grok-imagine-video", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.model, func(t *testing.T) {
@@ -324,11 +274,6 @@ func TestExecuteImageWithAuthManager_AllowsImageOnlyModels(t *testing.T) {
 		"gpt-image-2.6-flare",
 		"gpt-image-2.6-sunburst",
 		"gpt-image-2.6",
-		"grok-imagine-image",
-		"grok-imagine-image-quality",
-		"xai/grok-imagine-image-quality",
-		"grok-imagine-image-2.0",
-		"xai/grok-imagine-image-2.0",
 	}
 	for _, model := range imageOnlyModels {
 		t.Run(model, func(t *testing.T) {
@@ -456,158 +401,22 @@ func TestGetRequestDetails_ExplicitAutoModelBeatsGlobalRegistry(t *testing.T) {
 	}
 }
 
-func TestExecuteWithAuthManager_OpenAICompatibilityAutoAlias(t *testing.T) {
-	reg := registry.GetGlobalRegistry()
-	now := time.Now().Unix()
-
-	const compatProvider = "openai-compatible-myrouter"
-	compatAuthID := t.Name() + "-compat-auth"
-	codexAuthID := t.Name() + "-codex-auth"
-
-	cfg := &internalconfig.Config{
-		OpenAICompatibility: []internalconfig.OpenAICompatibility{
-			{
-				Name:    "myrouter",
-				BaseURL: "https://router.example.com/v1",
-				APIKeyEntries: []internalconfig.OpenAICompatibilityAPIKey{
-					{APIKey: "test-key"},
-				},
-				Models: []internalconfig.OpenAICompatibilityModel{
-					{Name: "qwen3-router", Alias: "auto"},
-				},
-			},
-		},
-	}
-
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.SetConfig(cfg)
-
-	compatExec := &explicitAutoStubExecutor{provider: compatProvider}
-	codexExec := &explicitAutoStubExecutor{provider: "codex"}
-	manager.RegisterExecutor(compatExec)
-	manager.RegisterExecutor(codexExec)
-
-	if _, errReg := manager.Register(context.Background(), &coreauth.Auth{
-		ID:       compatAuthID,
-		Provider: compatProvider,
-		Label:    "myrouter",
-		Status:   coreauth.StatusActive,
-		Attributes: map[string]string{
-			"source":       "config:myrouter[0]",
-			"api_key":      "test-key",
-			"base_url":     "https://router.example.com/v1",
-			"compat_name":  "myrouter",
-			"provider_key": compatProvider,
-			"config_index": "0",
-		},
-	}); errReg != nil {
-		t.Fatalf("register compat auth: %v", errReg)
-	}
-	if _, errReg := manager.Register(context.Background(), &coreauth.Auth{
-		ID:       codexAuthID,
-		Provider: "codex",
-		Status:   coreauth.StatusActive,
-	}); errReg != nil {
-		t.Fatalf("register codex auth: %v", errReg)
-	}
-
-	reg.RegisterClient(compatAuthID, compatProvider, []*registry.ModelInfo{
-		{ID: "auto", Created: now, Type: "openai-compatibility", OwnedBy: "myrouter"},
-	})
-	reg.RegisterClient(codexAuthID, "codex", []*registry.ModelInfo{
-		{ID: "gpt-newer-compat-test", Created: now + 60, Type: "codex", OwnedBy: "openai"},
-	})
-	t.Cleanup(func() {
-		reg.UnregisterClient(compatAuthID)
-		reg.UnregisterClient(codexAuthID)
-	})
-
-	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	body := []byte(`{"model":"auto","messages":[{"role":"user","content":"hi"}]}`)
-	_, _, errMsg := handler.ExecuteWithAuthManager(context.Background(), "openai", "auto", body, "")
-	if errMsg != nil {
-		t.Fatalf("ExecuteWithAuthManager(auto) unexpected error: %+v", errMsg)
-	}
-	if len(codexExec.models) != 0 {
-		t.Fatalf("codex executor unexpectedly received models %v", codexExec.models)
-	}
-	if !reflect.DeepEqual(compatExec.models, []string{"qwen3-router"}) {
-		t.Fatalf("compat executor models = %v, want [qwen3-router]", compatExec.models)
-	}
-
-	_, _, errMsg = handler.ExecuteWithAuthManager(context.Background(), "openai", "auto(high)", body, "")
-	if errMsg != nil {
-		t.Fatalf("ExecuteWithAuthManager(auto(high)) unexpected error: %+v", errMsg)
-	}
-	if !reflect.DeepEqual(compatExec.models, []string{"qwen3-router", "qwen3-router(high)"}) {
-		t.Fatalf("compat executor models after suffix = %v, want [qwen3-router qwen3-router(high)]", compatExec.models)
-	}
-
-	// When only a prefixed route is published (as with prefix + force-model-prefix),
-	// bare "auto" must fall back to the global registry rather than failing.
-	reg.RegisterClient(compatAuthID, compatProvider, []*registry.ModelInfo{
-		{ID: "myrouter/auto", Created: now, Type: "openai-compatibility", OwnedBy: "myrouter"},
-	})
-	_, _, errMsg = handler.ExecuteWithAuthManager(context.Background(), "openai", "auto", body, "")
-	if errMsg != nil {
-		t.Fatalf("ExecuteWithAuthManager(auto) with prefixed-only compat error: %+v", errMsg)
-	}
-	if !reflect.DeepEqual(codexExec.models, []string{"gpt-newer-compat-test"}) {
-		t.Fatalf("codex executor models for prefixed-only fallback = %v, want [gpt-newer-compat-test]", codexExec.models)
-	}
-
-	// Direct Name: "auto" (without alias) passes "auto" through to the downstream provider.
-	cfg.OpenAICompatibility[0].Models = []internalconfig.OpenAICompatibilityModel{
-		{Name: "auto"},
-	}
-	manager.SetConfig(cfg)
-	reg.RegisterClient(compatAuthID, compatProvider, []*registry.ModelInfo{
-		{ID: "auto", Created: now, Type: "openai-compatibility", OwnedBy: "myrouter"},
-	})
-	compatExec.models = nil
-	_, _, errMsg = handler.ExecuteWithAuthManager(context.Background(), "openai", "auto", body, "")
-	if errMsg != nil {
-		t.Fatalf("ExecuteWithAuthManager(auto) direct name error: %+v", errMsg)
-	}
-	if !reflect.DeepEqual(compatExec.models, []string{"auto"}) {
-		t.Fatalf("compat executor models for direct auto = %v, want [auto]", compatExec.models)
-	}
-
-	// Multiple models sharing alias "auto" continue to rotate through the alias pool.
-	cfg.OpenAICompatibility[0].Models = []internalconfig.OpenAICompatibilityModel{
-		{Name: "pool-a", Alias: "auto"},
-		{Name: "pool-b", Alias: "auto"},
-	}
-	manager.SetConfig(cfg)
-	compatExec.models = nil
-	for i := 0; i < 2; i++ {
-		if _, _, errPool := handler.ExecuteWithAuthManager(context.Background(), "openai", "auto", body, ""); errPool != nil {
-			t.Fatalf("ExecuteWithAuthManager(auto) pool call %d error: %+v", i+1, errPool)
-		}
-	}
-	if !reflect.DeepEqual(compatExec.models, []string{"pool-a", "pool-b"}) {
-		t.Fatalf("compat executor models for alias pool = %v, want [pool-a pool-b]", compatExec.models)
-	}
-
-	// Exact suffixed alias "auto(medium)" without bare "auto" must still select the compat auth
-	// and resolve through the alias pool during execution.
-	cfg.OpenAICompatibility[0].Models = []internalconfig.OpenAICompatibilityModel{
-		{Name: "qwen3-medium", Alias: "auto(medium)"},
-	}
-	manager.SetConfig(cfg)
-	reg.RegisterClient(compatAuthID, compatProvider, []*registry.ModelInfo{
-		{ID: "auto(medium)", Created: now, Type: "openai-compatibility", OwnedBy: "myrouter"},
-	})
-	compatExec.models = nil
-	codexExec.models = nil
-	_, _, errMsg = handler.ExecuteWithAuthManager(context.Background(), "openai", "auto(medium)", body, "")
-	if errMsg != nil {
-		t.Fatalf("ExecuteWithAuthManager(auto(medium)) exact suffixed error: %+v", errMsg)
-	}
-	if len(codexExec.models) != 0 {
-		t.Fatalf("codex executor unexpectedly received models %v", codexExec.models)
-	}
-	if !reflect.DeepEqual(compatExec.models, []string{"qwen3-medium(medium)"}) {
-		t.Fatalf("compat executor models for exact suffixed auto(medium) = %v, want [qwen3-medium(medium)]", compatExec.models)
+func TestNativeRequestsNeverReachTheOtherProvider(t *testing.T) {
+	for _, tc := range []struct{ format, provider string }{
+		{"claude", "codex"},
+		{"openai-response", "claude"},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			executor := &interceptorCaptureExecutor{provider: tc.provider}
+			model := "private-model-alias"
+			handler := newInterceptorHandler(t, model, executor, &sdkconfig.SDKConfig{})
+			_, _, errMsg := handler.ExecuteWithAuthManager(t.Context(), tc.format, model, []byte(`{"model":"private-model-alias"}`), "")
+			if req, _ := executor.captured(); req.Model != "" {
+				t.Fatalf("%s request reached %s", tc.format, tc.provider)
+			}
+			if errMsg == nil || errMsg.StatusCode != http.StatusBadRequest {
+				t.Fatalf("expected rejection of %s request for %s, got %v", tc.format, tc.provider, errMsg)
+			}
+		})
 	}
 }

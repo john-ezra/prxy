@@ -232,45 +232,6 @@ func TestSessionAffinityDelayedSuccessDoesNotOverwriteReboundAuth(t *testing.T) 
 	}
 }
 
-func TestSessionAffinityOnResultWithMismatchedNamespaceFailsToUnbind(t *testing.T) {
-	affinity := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
-		Fallback: &RoundRobinSelector{},
-		TTL:      time.Hour,
-	})
-	defer affinity.Stop()
-
-	sessionID := "header:sess-ns-1"
-	model := "test-model"
-	authID := "auth-1"
-
-	// Bind under "mixed" namespace
-	mixedKey := "mixed::" + sessionID + "::" + model
-	affinity.cache.Set(mixedKey, authID)
-
-	// Call OnResult with options carrying the propagated "mixed" namespace
-	res := Result{
-		AuthID:   authID,
-		Provider: "gemini", // actual provider
-		Model:    model,
-		Success:  false,
-		Error:    &Error{HTTPStatus: http.StatusInternalServerError},
-		Options: cliproxyexecutor.Options{
-			Headers: http.Header{"X-Session-Id": []string{"sess-ns-1"}},
-			Metadata: map[string]any{
-				cliproxyexecutor.SessionAffinityProviderMetadataKey: "mixed",
-				cliproxyexecutor.SessionAffinityModelMetadataKey:    model,
-			},
-		},
-	}
-
-	affinity.OnResult(res)
-
-	// Verify mixedKey is cleanly removed
-	if _, ok := affinity.cache.Get(mixedKey); ok {
-		t.Fatalf("expected mixed key to be removed after OnResult with propagated namespace")
-	}
-}
-
 func TestSessionCacheCapacityBounding(t *testing.T) {
 	t.Parallel()
 

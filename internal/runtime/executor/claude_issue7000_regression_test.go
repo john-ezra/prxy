@@ -179,63 +179,6 @@ func TestClaudeExecutor_PrefixedClaude56ToolChoicePreservesThinking(t *testing.T
 	}
 }
 
-func TestKimiExecutor_Issue7000DoesNotRewriteDelegatedToolChoice(t *testing.T) {
-	const choice = `{"type":"tool","name":"lookup_weather","disable_parallel_tool_use":true}`
-	for _, model := range []string{"claude-opus-5-5", "anthropic/claude-opus-5-6"} {
-		auth := &cliproxyauth.Auth{Provider: "kimi", Attributes: map[string]string{"api_key": "kimi-issue7000"}}
-		req := cliproxyexecutor.Request{Model: model, Payload: claudeIssue7000Payload(model, choice)}
-		body, _ := captureClaudeIssue7000(t, NewKimiExecutor(&config.Config{}), auth, req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}, "Execute")
-		if got := ojson.GetBytes(body, "tool_choice").Value(); !reflect.DeepEqual(got, ojson.Parse(choice).Value()) {
-			t.Fatalf("delegated provider tool_choice changed for %s: %s", model, body)
-		}
-	}
-}
-
-func TestClaudeExecutor_Issue7000OpenAITranslation(t *testing.T) {
-	const schema = `{"type":"object","properties":{"issue7000_title":{"type":"string"}},"required":["issue7000_title"],"additionalProperties":false}`
-	for _, source := range []struct {
-		name, prefix, functionChoice, schemaField, method string
-		format                                            sdktranslator.Format
-	}{
-		{name: "chat", format: sdktranslator.FormatOpenAI, prefix: `"messages":[{"role":"user","content":"Weather in Paris?"}],"reasoning_effort":"high","tools":[{"type":"function","function":{"name":"lookup_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]`, functionChoice: `{"type":"function","function":{"name":"lookup_weather"}}`, schemaField: `"response_format":{"type":"json_schema","json_schema":{"name":"weather","strict":true,"schema":` + schema + `}}`, method: "Execute"},
-		{name: "responses", format: sdktranslator.FormatOpenAIResponse, prefix: `"input":[{"role":"user","content":[{"type":"input_text","text":"Weather in Paris?"}]}],"reasoning":{"effort":"high"},"tools":[{"type":"function","name":"lookup_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}]`, functionChoice: `{"type":"function","name":"lookup_weather"}`, schemaField: `"text":{"format":{"type":"json_schema","name":"weather","strict":true,"schema":` + schema + `}}`, method: "ExecuteStream"},
-	} {
-		for _, choice := range []string{`"required"`, source.functionChoice} {
-			for _, withSchema := range []bool{false, true} {
-				name := source.name + "/" + choice + "/plain"
-				if withSchema {
-					name = source.name + "/" + choice + "/schema"
-				}
-				t.Run(name, func(t *testing.T) {
-					payload := `{"model":"claude-sonnet-5-5",` + source.prefix + `,"tool_choice":` + choice + `,"parallel_tool_calls":false`
-					if withSchema {
-						payload += `,` + source.schemaField
-					}
-					body, _ := captureClaudeIssue7000(t, NewClaudeExecutor(&config.Config{}), &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "key-issue7000"}}, cliproxyexecutor.Request{Model: "claude-sonnet-5-5", Payload: []byte(payload + `}`)}, cliproxyexecutor.Options{SourceFormat: source.format}, source.method)
-					for path, want := range map[string]any{"tool_choice.type": "auto", "tool_choice.disable_parallel_tool_use": true, "tools.0.name": "lookup_weather", "tools.0.input_schema.required.0": "city", "thinking.type": "adaptive", "output_config.effort": "high"} {
-						if got := ojson.GetBytes(body, path).Value(); !reflect.DeepEqual(got, want) {
-							t.Errorf("%s = %#v, want %#v; body=%s", path, got, want, body)
-						}
-					}
-					if ojson.GetBytes(body, "tool_choice.name").Exists() {
-						t.Errorf("forced tool name survived: %s", body)
-					}
-					if withSchema {
-						if got := ojson.GetBytes(body, "output_config.format").Value(); !reflect.DeepEqual(got, ojson.Parse(`{"type":"json_schema","schema":`+schema+`}`).Value()) {
-							t.Errorf("translated schema should reach output_config.format unchanged: %s", body)
-						}
-						if strings.Contains(ojson.GetBytes(body, "system").Raw, "conforms strictly") {
-							t.Errorf("schema instruction must not be sent beside output_config.format: %s", body)
-						}
-					} else if ojson.GetBytes(body, "output_config.format").Exists() {
-						t.Errorf("output_config.format without a schema: %s", body)
-					}
-				})
-			}
-		}
-	}
-}
-
 func TestClaudeExecutor_Issue7000KeepsNativeOutputFormat(t *testing.T) {
 	const format = `{"type":"json_schema","schema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}`
 	payloadDoc := ojson.NewDoc(claudeIssue7000Payload("claude-opus-5-5", `{"type":"any"}`))

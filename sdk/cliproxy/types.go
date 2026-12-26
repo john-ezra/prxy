@@ -53,27 +53,11 @@ type APIKeyClientProvider interface {
 
 // APIKeyClientResult is returned by APIKeyClientProvider.Load()
 type APIKeyClientResult struct {
-	// GeminiKeyCount is the number of Gemini-family API keys loaded.
-	// It includes native Interactions API keys.
-	GeminiKeyCount int
-
-	// VertexCompatKeyCount is the number of Vertex-compatible API keys loaded
-	VertexCompatKeyCount int
-
 	// ClaudeKeyCount is the number of Claude API keys loaded
 	ClaudeKeyCount int
 
 	// CodexKeyCount is the number of Codex API keys loaded
 	CodexKeyCount int
-
-	// XAIKeyCount is the number of xAI API keys loaded
-	XAIKeyCount int
-
-	// MetaKeyCount is the number of Meta API keys loaded
-	MetaKeyCount int
-
-	// OpenAICompatCount is the number of OpenAI compatibility API keys loaded
-	OpenAICompatCount int
 }
 
 // WatcherFactory creates a watcher for configuration and token changes.

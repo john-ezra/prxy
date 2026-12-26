@@ -193,7 +193,7 @@ type CodexToolIntegerNormalizationOptions struct {
 	// ShouldSkip skips normalization for any concrete parameter type path where it returns true.
 	ShouldSkip func(typePath string) bool
 	// ResolveToolName optionally maps a wire tool name back to its canonical name
-	// before target-tool matching (for example, flattened Grok function names).
+	// before target-tool matching.
 	ResolveToolName func(toolName string) string
 	// OnChange is invoked with each concrete parameter type path and its previous
 	// raw JSON value right after that path is normalized.
@@ -263,7 +263,7 @@ func normalizeCodexToolFieldTypesDoc(doc *ojson.Doc, paramsPath string, params o
 
 // NormalizeCodexToolIntegerTypes normalizes specified tool parameter declarations
 // from number to integer for Codex clients across supported tool formats (OpenAI,
-// Claude input_schema, Gemini function_declarations, and namespace tools).
+// Claude input_schema, and namespace tools).
 func NormalizeCodexToolIntegerTypes(body []byte, headers http.Header, extraUserAgents ...string) []byte {
 	if len(body) == 0 || !IsCodexUserAgent(headers, extraUserAgents...) {
 		return body
@@ -356,14 +356,6 @@ func normalizeToolIntegerTypesInElementDoc(doc *ojson.Doc, tool ojson.Result, to
 		return false
 	}
 
-	// Handle Gemini function declarations
-	for _, declKey := range []string{"function_declarations", "functionDeclarations"} {
-		decls := tool.Get(declKey)
-		if decls.IsArray() {
-			return normalizeToolIntegerTypesInArrayDoc(doc, decls, toolPath+"."+declKey, namespace, opts)
-		}
-	}
-
 	// Standard function/custom tool or Claude tool
 	toolName := tool.Get("name").String()
 	paramPath := "parameters"
@@ -379,9 +371,6 @@ func normalizeToolIntegerTypesInElementDoc(doc *ojson.Doc, tool ojson.Result, to
 		} else if inputSchema := tool.Get("input_schema"); inputSchema.Exists() && inputSchema.IsObject() {
 			paramPath = "input_schema"
 			params = inputSchema
-		} else if jsonSchema := tool.Get("parametersJsonSchema"); jsonSchema.Exists() && jsonSchema.IsObject() {
-			paramPath = "parametersJsonSchema"
-			params = jsonSchema
 		} else {
 			return false
 		}

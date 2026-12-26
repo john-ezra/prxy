@@ -29,7 +29,6 @@ type modelExecutionOptions struct {
 	ProxyURL                string
 	Path                    string
 	CallerScope             string
-	AllowSpeechModel        bool
 	homeLocalExecutor       *homeLocalExecution
 }
 
@@ -237,10 +236,6 @@ func modelExecutionModeError(message string) *interfaces.ErrorMessage {
 
 func isModelExecutionImageProtocol(protocol string) bool {
 	return strings.EqualFold(strings.TrimSpace(protocol), "openai-image")
-}
-
-func isModelExecutionSpeechProtocol(protocol string) bool {
-	return strings.EqualFold(strings.TrimSpace(protocol), "openai-speech")
 }
 
 func validateModelExecutionProxy(raw string) *interfaces.ErrorMessage {

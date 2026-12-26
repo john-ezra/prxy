@@ -122,7 +122,7 @@ func TestBuildTXTRecords_DraftSchema(t *testing.T) {
 		"path=/",
 		"tls=0",
 		"auth=1",
-		"protocols=chat-completions,responses,messages,generate-content,interactions",
+		"protocols=chat-completions,responses,messages",
 		"auth_type=api_key",
 		"product=cliproxyapi",
 		"id=8F3B",
@@ -131,16 +131,11 @@ func TestBuildTXTRecords_DraftSchema(t *testing.T) {
 	if strings.Join(records, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("records = %q, want %q", records, want)
 	}
-	totalBytes := 0
 	for _, record := range records {
 		key, _, _ := strings.Cut(record, "=")
 		if len(key) > 9 {
 			t.Errorf("key %q exceeds 9 characters", key)
 		}
-		totalBytes += len(record) + 1
-	}
-	if totalBytes != 168 {
-		t.Fatalf("TXT payload = %d bytes, want 168", totalBytes)
 	}
 }
 
@@ -214,13 +209,13 @@ func TestValidateMountPath(t *testing.T) {
 
 func TestApplyTXTMetadata_DraftAndLegacy(t *testing.T) {
 	var draft DiscoveredService
-	if !applyTXTMetadata(&draft, ParseTXTRecords([]string{"txtvers=1", "path=/ai", "tls=1", "auth=0", "protocols=responses,interactions,unknown", "id=8F3B", "role=standalone"})) {
+	if !applyTXTMetadata(&draft, ParseTXTRecords([]string{"txtvers=1", "path=/ai", "tls=1", "auth=0", "protocols=responses,unknown", "id=8F3B", "role=standalone"})) {
 		t.Fatal("draft TXT should be usable")
 	}
 	if !draft.TLS || draft.AuthRequired || draft.Path != "/ai" || draft.InstanceID != "8F3B" || draft.NodeRole != "standalone" {
 		t.Fatalf("draft metadata = %#v", draft)
 	}
-	if draft.Endpoints["responses"] != "/ai/v1/responses" || draft.Endpoints["interactions"] != "/ai/v1beta/interactions" || len(draft.Endpoints) != 2 {
+	if draft.Endpoints["responses"] != "/ai/v1/responses" || len(draft.Endpoints) != 1 {
 		t.Fatalf("draft endpoints = %#v", draft.Endpoints)
 	}
 
@@ -238,13 +233,13 @@ func TestApplyTXTMetadata_DraftAndLegacy(t *testing.T) {
 	}
 
 	var legacy DiscoveredService
-	if !applyTXTMetadata(&legacy, ParseTXTRecords([]string{"version=1", "tls=0", "auth_required=true", "api_openai=/v1", "api_gemini=/v1beta", "protocols=chat-completions,generate-content", "instance_id=AB12", "auth_methods=api_key"})) {
+	if !applyTXTMetadata(&legacy, ParseTXTRecords([]string{"version=1", "tls=0", "auth_required=true", "api_openai=/v1", "protocols=chat-completions", "instance_id=AB12", "auth_methods=api_key"})) {
 		t.Fatal("legacy TXT should be usable")
 	}
 	if !legacy.AuthRequired || legacy.Path != "" || legacy.InstanceID != "AB12" || len(legacy.AuthMethods) != 1 {
 		t.Fatalf("legacy metadata = %#v", legacy)
 	}
-	if legacy.Endpoints["chat-completions"] != "/v1/chat/completions" || legacy.Endpoints["generate-content"] != "/v1beta/models/{model}:generateContent" {
+	if legacy.Endpoints["chat-completions"] != "/v1/chat/completions" {
 		t.Fatalf("legacy endpoints = %#v", legacy.Endpoints)
 	}
 	var legacyMissingAuth DiscoveredService

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"testing"
 
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -236,29 +235,6 @@ func TestIssue7499OnConfigAppliedFiresOnEverySuccessfulApply(t *testing.T) {
 
 	if hookCalls != 2 {
 		t.Fatalf("OnConfigApplied calls = %d, want 2 across two successful applies", hookCalls)
-	}
-}
-
-// TestIssue7499OnConfigAppliedNotCalledOnRejectedUpdate ensures the hook only
-// fires after a successful runtime apply, not for rejected or aborted commits.
-func TestIssue7499OnConfigAppliedNotCalledOnRejectedUpdate(t *testing.T) {
-	hookCalls := 0
-	service := newIssue7499Service(t, &config.Config{}, Hooks{
-		OnConfigApplied: func(*Service, *config.Config) {
-			hookCalls++
-		},
-	})
-
-	invalidWeight := internalconfig.MaxCredentialWeight + 1
-	service.applyConfigUpdate(&internalconfig.Config{
-		VertexCompatAPIKey: []internalconfig.VertexCompatKey{{
-			APIKey: "vertex-key",
-			Weight: &invalidWeight,
-		}},
-	})
-
-	if hookCalls != 0 {
-		t.Fatalf("OnConfigApplied calls = %d, want 0 for rejected config", hookCalls)
 	}
 }
 

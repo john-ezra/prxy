@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 )
 
@@ -44,29 +43,6 @@ func MergeExistingAuthMetadata(target *Auth, existingMap map[string]any) {
 		}
 		if strings.EqualFold(strings.TrimSpace(k), AttributeAuthKind) && target.AuthKind() != AuthKindAPIKey {
 			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(target.Provider), "antigravity") {
-			switch strings.ToLower(strings.TrimSpace(k)) {
-			case "scope", "aicode_scope_granted", "oauth_client", "unified", "client_id", "account_track":
-				// These describe the current OAuth grant, not operator policy.
-				continue
-			case "antigravity_capability_hints":
-				if granted, known := target.Metadata["aicode_scope_granted"].(bool); known && !granted {
-					continue
-				}
-			}
-		}
-		if strings.EqualFold(strings.TrimSpace(target.Provider), "google-ultra") {
-			switch strings.ToLower(strings.TrimSpace(k)) {
-			case "scope":
-				continue
-			}
-		}
-		if strings.EqualFold(strings.TrimSpace(target.Provider), "meta") {
-			switch CanonicalCredentialMetadataKey(k) {
-			case "api_key", "dca_token", "dca_expired", "dca_expires_at":
-				continue
-			}
 		}
 		if strings.EqualFold(strings.TrimSpace(target.Provider), "claude") {
 			switch strings.ToLower(strings.TrimSpace(k)) {
@@ -109,9 +85,6 @@ func MergeRefreshedAuth(base, current, updated *Auth) *Auth {
 	}
 
 	merged.CodexRefreshPatch = updated.CodexRefreshPatch
-	if updated.antigravityOAuthLineage.grant == antigravityOAuthTokenBinding(merged) {
-		merged.antigravityOAuthLineage = updated.antigravityOAuthLineage
-	}
 
 	// 1. Refresh Lifecycle Timestamps
 	applyPreservedRejectedTokens(current, merged, true)
@@ -148,7 +121,7 @@ func MergeRefreshedAuth(base, current, updated *Auth) *Auth {
 
 	now := time.Now()
 	activeForceUntil := effectiveAuthForceUntil(current)
-	hasActiveCredentialQuota := current.Quota.Exceeded && current.Quota.Reason == "credential_quota" && current.Quota.NextRecoverAt.After(now) && !devinQuotaObservationRestored(merged, current, now)
+	hasActiveCredentialQuota := current.Quota.Exceeded && current.Quota.Reason == "credential_quota" && current.Quota.NextRecoverAt.After(now)
 	if finalDisabled {
 		merged.Disabled = true
 		merged.Status = StatusDisabled
@@ -277,7 +250,7 @@ func preserveTOSViolationMetadata(current, target *Auth) {
 	if target.Metadata == nil {
 		target.Metadata = make(map[string]any)
 	}
-	if antigravity.IsTOSViolationReason(authMetadataString(current, antigravityTOSDisabledReasonKey)) {
+	if authMetadataString(current, antigravityTOSDisabledReasonKey) == antigravityTOSDisabledReason {
 		if val, exists := current.Metadata[antigravityTOSDisabledReasonKey]; exists {
 			target.Metadata[antigravityTOSDisabledReasonKey] = cloneMetadataValue(val)
 		}

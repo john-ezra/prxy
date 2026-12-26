@@ -9,114 +9,6 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
-// TestSessionAffinityAntigravitySubagentInheritsParentByDefault reproduces issue #5417:
-// Subagents across all providers (including Antigravity and Gemini) should inherit
-// the parent session's credential by default to maximize prompt and KV cache reuse.
-func TestSessionAffinityAntigravitySubagentInheritsParentByDefault(t *testing.T) {
-	t.Parallel()
-
-	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
-		Fallback: &RoundRobinSelector{},
-		TTL:      time.Minute,
-	})
-	defer selector.Stop()
-
-	auths := []*Auth{
-		{ID: "auth-ag-1", Provider: "antigravity"},
-		{ID: "auth-ag-2", Provider: "antigravity"},
-	}
-
-	// 1. Parent request binds to auth-ag-1.
-	parentOpts := cliproxyexecutor.Options{
-		Headers:         http.Header{"X-Claude-Code-Session-Id": []string{"claude-root-100"}},
-		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"parent task"}]}`),
-		Metadata:        map[string]any{},
-	}
-	parentAuth, errParent := selector.Pick(context.Background(), "antigravity", "gemini-3.7-flash-high", parentOpts, auths)
-	if errParent != nil {
-		t.Fatalf("parent Pick() error = %v", errParent)
-	}
-	if parentAuth.ID != "auth-ag-1" {
-		t.Fatalf("parent auth = %q, want auth-ag-1", parentAuth.ID)
-	}
-
-	// 2. Subagent request carries child agent ID and should inherit parent auth-ag-1 by default.
-	subagentOpts := cliproxyexecutor.Options{
-		Headers: http.Header{
-			"X-Claude-Code-Session-Id": []string{"claude-root-100"},
-			"X-Claude-Code-Agent-Id":   []string{"subagent-001"},
-		},
-		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"subagent task"}]}`),
-		Metadata:        map[string]any{},
-	}
-	subagentAuth, errSub := selector.Pick(context.Background(), "antigravity", "gemini-3.7-flash-high", subagentOpts, auths)
-	if errSub != nil {
-		t.Fatalf("subagent Pick() error = %v", errSub)
-	}
-	if subagentAuth.ID != parentAuth.ID {
-		t.Fatalf("subagent did not inherit parent auth %q, got %q", parentAuth.ID, subagentAuth.ID)
-	}
-
-	// 3. Subsequent turn of subagent must stay sticky to the inherited auth.
-	subagentTurn2Auth, errSub2 := selector.Pick(context.Background(), "antigravity", "gemini-3.7-flash-high", subagentOpts, auths)
-	if errSub2 != nil {
-		t.Fatalf("subagent turn 2 Pick() error = %v", errSub2)
-	}
-	if subagentTurn2Auth.ID != "auth-ag-1" {
-		t.Fatalf("subagent turn 2 did not stay sticky: got %q, want auth-ag-1", subagentTurn2Auth.ID)
-	}
-}
-
-// TestSessionAffinityGeminiSubagentInheritsParentWhenExplicitlyTrue verifies that when
-// SubagentAffinity is explicitly set to true, Gemini subagents inherit the parent's auth.
-func TestSessionAffinityGeminiSubagentInheritsParentWhenExplicitlyTrue(t *testing.T) {
-	t.Parallel()
-
-	enabled := true
-	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
-		Fallback:         &RoundRobinSelector{},
-		TTL:              time.Minute,
-		SubagentAffinity: &enabled,
-	})
-	defer selector.Stop()
-
-	auths := []*Auth{
-		{ID: "auth-gem-1", Provider: "gemini"},
-		{ID: "auth-gem-2", Provider: "gemini"},
-	}
-
-	// 1. Parent request binds to auth-gem-1.
-	parentOpts := cliproxyexecutor.Options{
-		Headers:         http.Header{"X-Claude-Code-Session-Id": []string{"gem-root-200"}},
-		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"parent gemini task"}]}`),
-		Metadata:        map[string]any{},
-	}
-	parentAuth, errParent := selector.Pick(context.Background(), "gemini", "gemini-2.5-pro", parentOpts, auths)
-	if errParent != nil {
-		t.Fatalf("parent Pick() error = %v", errParent)
-	}
-	if parentAuth.ID != "auth-gem-1" {
-		t.Fatalf("parent auth = %q, want auth-gem-1", parentAuth.ID)
-	}
-
-	// 2. Subagent request inherits parent auth-gem-1.
-	subagentOpts := cliproxyexecutor.Options{
-		Headers: http.Header{
-			"X-Claude-Code-Session-Id": []string{"gem-root-200"},
-			"X-Claude-Code-Agent-Id":   []string{"gem-sub-001"},
-		},
-		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"subagent gemini task"}]}`),
-		Metadata:        map[string]any{},
-	}
-	subagentAuth, errSub := selector.Pick(context.Background(), "gemini", "gemini-2.5-pro", subagentOpts, auths)
-	if errSub != nil {
-		t.Fatalf("subagent Pick() error = %v", errSub)
-	}
-	if subagentAuth.ID != parentAuth.ID {
-		t.Fatalf("subagent did not inherit parent auth %q, got %q", parentAuth.ID, subagentAuth.ID)
-	}
-}
-
 // TestSessionAffinitySubagentIsolatesWhenExplicitlyFalse verifies that when
 // SubagentAffinity is false, subagents do not inherit parent credentials and balance across pool.
 func TestSessionAffinitySubagentIsolatesWhenExplicitlyFalse(t *testing.T) {
@@ -334,7 +226,6 @@ func TestMessageHashTurn2NotMisclassifiedAsSubagent(t *testing.T) {
 		{"slot:worker-1", "slot:root-0"},
 		{"codex:child-1", "codex:parent-1"},
 		{"agy:child-1", "agy:parent-1"},
-		{"geminicache:child-1", "geminicache:parent-1"},
 		{"lcp:v1:child-1", "lcp:v1:parent-1"},
 	}
 	for _, tc := range hierarchyCases {
@@ -460,40 +351,82 @@ func TestSessionAffinityMessageHashTurn2AliasesRebindAndResultLifecycle(t *testi
 	}
 }
 
-func TestReadonlyBindingLookupUsesAliasesAndRejectsPending(t *testing.T) {
-	const provider, model = "antigravity", "model"
-	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{TTL: time.Minute})
-	t.Cleanup(selector.Stop)
-	selector.cache.Set("antigravity::session:cascade::model", "bound-auth")
-	opts := cliproxyexecutor.Options{
-		Headers:         http.Header{"X-Http-Session-Id": {"session-header"}},
-		OriginalRequest: []byte(`{"labels":{"cascade_id":"cascade","parent_cascade_id":"parent"}}`),
-		Metadata:        make(map[string]any),
-	}
-	for _, lookup := range []func([]string, string, cliproxyexecutor.Options) (string, bool){selector.boundAuthForRequest, selector.peekBoundAuthForRequest} {
-		if id, found := lookup([]string{provider}, model, opts); !found || id != "bound-auth" {
-			t.Fatalf("lookup = (%q, %v), want the existing cascade alias binding", id, found)
-		}
-	}
-	selector.cache.Set("antigravity::agy:session-header::model", "home-pending")
-	if id, found := selector.boundAuthForRequest([]string{provider}, model, opts); found || id != "" {
-		t.Fatalf("lookup returned an unresolved binding: (%q, %v)", id, found)
-	}
-	if len(opts.Metadata) != 0 {
-		t.Fatalf("read-only lookup mutated metadata: %v", opts.Metadata)
-	}
-}
+func TestSessionAffinityClaudeAndCodexStillInheritParentBinding(t *testing.T) {
+	t.Parallel()
 
-func TestReadonlyBindingLookupHonorsSubagentAffinity(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{TTL: time.Minute, SubagentAffinity: &enabled})
-		t.Cleanup(selector.Stop)
-		selector.cache.Set("antigravity::session:parent::model", "parent-auth")
-		opts := cliproxyexecutor.Options{
-			OriginalRequest: []byte(`{"labels":{"cascade_id":"child","parent_cascade_id":"parent"}}`),
-		}
-		if id, found := selector.peekBoundAuthForRequest([]string{"antigravity"}, "model", opts); found != enabled || (found && id != "parent-auth") {
-			t.Fatalf("subagent affinity=%v: lookup = (%q, %v)", enabled, id, found)
-		}
+	selector := NewSessionAffinitySelectorWithConfig(SessionAffinityConfig{
+		Fallback: &RoundRobinSelector{},
+		TTL:      time.Minute,
+	})
+	defer selector.Stop()
+
+	claudeAuths := []*Auth{
+		{ID: "auth-claude-1", Provider: "claude"},
+		{ID: "auth-claude-2", Provider: "claude"},
+	}
+
+	// 1. Claude parent binds to auth-claude-1
+	claudeParentOpts := cliproxyexecutor.Options{
+		Headers:         http.Header{"X-Claude-Code-Session-Id": []string{"claude-root-300"}},
+		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"claude parent"}]}`),
+		Metadata:        map[string]any{},
+	}
+	claudeParentAuth, errClaudeParent := selector.Pick(context.Background(), "claude", "claude-3-7-sonnet", claudeParentOpts, claudeAuths)
+	if errClaudeParent != nil {
+		t.Fatalf("claude parent Pick() error = %v", errClaudeParent)
+	}
+	if claudeParentAuth.ID != "auth-claude-1" {
+		t.Fatalf("claude parent auth = %q, want auth-claude-1", claudeParentAuth.ID)
+	}
+
+	// 2. Claude subagent MUST inherit parent auth for KV cache reuse
+	claudeSubOpts := cliproxyexecutor.Options{
+		Headers: http.Header{
+			"X-Claude-Code-Session-Id": []string{"claude-root-300"},
+			"X-Claude-Code-Agent-Id":   []string{"subagent-001"},
+		},
+		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"claude subagent"}]}`),
+		Metadata:        map[string]any{},
+	}
+	claudeSubAuth, errClaudeSub := selector.Pick(context.Background(), "claude", "claude-3-7-sonnet", claudeSubOpts, claudeAuths)
+	if errClaudeSub != nil {
+		t.Fatalf("claude sub Pick() error = %v", errClaudeSub)
+	}
+	if claudeSubAuth.ID != "auth-claude-1" {
+		t.Fatalf("claude subagent auth = %q, want inherited parent auth-claude-1", claudeSubAuth.ID)
+	}
+
+	// 3. Codex parent and subagent inheritance
+	codexAuths := []*Auth{
+		{ID: "auth-codex-1", Provider: "codex"},
+		{ID: "auth-codex-2", Provider: "codex"},
+	}
+	codexParentOpts := cliproxyexecutor.Options{
+		Headers:         http.Header{"Session-Id": []string{"codex-parent-400"}},
+		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"codex parent"}]}`),
+		Metadata:        map[string]any{},
+	}
+	codexParentAuth, errCodexParent := selector.Pick(context.Background(), "codex", "gpt-5.4", codexParentOpts, codexAuths)
+	if errCodexParent != nil {
+		t.Fatalf("codex parent Pick() error = %v", errCodexParent)
+	}
+	if codexParentAuth.ID != "auth-codex-1" {
+		t.Fatalf("codex parent auth = %q, want auth-codex-1", codexParentAuth.ID)
+	}
+
+	codexSubOpts := cliproxyexecutor.Options{
+		Headers: http.Header{
+			"Session-Id":               []string{"codex-child-400"},
+			"x-codex-parent-thread-id": []string{"codex-parent-400"},
+		},
+		OriginalRequest: []byte(`{"messages":[{"role":"user","content":"codex subagent"}]}`),
+		Metadata:        map[string]any{},
+	}
+	codexSubAuth, errCodexSub := selector.Pick(context.Background(), "codex", "gpt-5.4", codexSubOpts, codexAuths)
+	if errCodexSub != nil {
+		t.Fatalf("codex sub Pick() error = %v", errCodexSub)
+	}
+	if codexSubAuth.ID != "auth-codex-1" {
+		t.Fatalf("codex subagent auth = %q, want inherited parent auth-codex-1", codexSubAuth.ID)
 	}
 }

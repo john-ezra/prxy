@@ -82,10 +82,8 @@ func TestImagesEndpoints_GlobalDisableAllWithCodexCredentialOverride(t *testing.
 	for _, overrideMode := range []string{"false", "chat", "passthrough"} {
 		t.Run("override_"+overrideMode, func(t *testing.T) {
 			codexExec := &issue5874RecordingImageExecutor{provider: "codex"}
-			xaiExec := &issue5874RecordingImageExecutor{provider: "xai"}
 			manager := coreauth.NewManager(nil, &coreauth.FillFirstSelector{}, nil)
 			manager.RegisterExecutor(codexExec)
-			manager.RegisterExecutor(xaiExec)
 
 			inheritAuth := &coreauth.Auth{
 				ID:       "codex-inherit-5874-" + overrideMode,
@@ -106,24 +104,11 @@ func TestImagesEndpoints_GlobalDisableAllWithCodexCredentialOverride(t *testing.
 					"priority": "1",
 				},
 			}
-			xaiAuth := &coreauth.Auth{
-				ID:       "xai-inherit-5874-" + overrideMode,
-				Provider: "xai",
-				Status:   coreauth.StatusActive,
-				Attributes: map[string]string{
-					coreauth.AttributeAPIKey: "sk-xai",
-				},
-			}
-
 			codexModels := []*registry.ModelInfo{
 				{ID: gptImage15Model, Object: "model", OwnedBy: "codex", Type: "codex"},
 			}
-			xaiModels := []*registry.ModelInfo{
-				{ID: defaultXAIImagesModel, Object: "model", OwnedBy: "xai", Type: "xai"},
-			}
 			registerIssue5874Auth(t, manager, inheritAuth, codexModels)
 			registerIssue5874Auth(t, manager, overrideAuth, codexModels)
-			registerIssue5874Auth(t, manager, xaiAuth, xaiModels)
 
 			base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{
 				DisableImageGeneration: internalconfig.DisableImageGenerationAll,
@@ -162,20 +147,6 @@ func TestImagesEndpoints_GlobalDisableAllWithCodexCredentialOverride(t *testing.
 				t.Fatalf("codex executor calls = %v, want [%s %s]", calls, overrideAuth.ID, overrideAuth.ID)
 			}
 
-			// 3. Models owned only by non-overriding credentials still return 404 when global=true.
-			xaiResp := performImagesEndpointRequest(
-				t,
-				imagesGenerationsPath,
-				"application/json",
-				strings.NewReader(`{"model":"grok-imagine-image","prompt":"blocked"}`),
-				handler.ImagesGenerations,
-			)
-			if xaiResp.Code != http.StatusNotFound {
-				t.Fatalf("xai status = %d, want %d: %s", xaiResp.Code, http.StatusNotFound, xaiResp.Body.String())
-			}
-			if len(xaiExec.recordedCalls()) != 0 {
-				t.Fatalf("xai executor should not have been called under global=true, got %v", xaiExec.recordedCalls())
-			}
 		})
 	}
 

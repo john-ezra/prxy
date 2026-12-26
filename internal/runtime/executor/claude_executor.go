@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -187,16 +186,6 @@ func sanitizeClaudeMessagesForClaudeUpstreamDoc(doc *ojson.Doc, targetModel stri
 					_ = doc.Set(partPath+".signature", decision.NormalizedSignature)
 					modified = true
 				}
-			case sigcompat.SignatureActionReplaceWithGeminiBypass:
-				report.ReplacedSignatures++
-				partPath := fmt.Sprintf("messages.%d.content.%d", i, j)
-				_ = doc.Set(partPath+".signature", decision.ReplacementSignature)
-				modified = true
-			case sigcompat.SignatureActionDropSignature:
-				report.DroppedSignatures++
-				partPath := fmt.Sprintf("messages.%d.content.%d", i, j)
-				_ = doc.Delete(partPath + ".signature")
-				modified = true
 			default:
 				report.DroppedBlocks++
 				droppedParts = append(droppedParts, j)
@@ -347,20 +336,19 @@ func sanitizeClaudeAdvisorToolModelsDoc(doc *ojson.Doc) bool {
 }
 
 func logClaudeSignatureSanitizeReport(ctx context.Context, baseModel string, report sigcompat.SignatureSanitizeReport) {
-	if report.DroppedBlocks == 0 && report.DroppedSignatures == 0 && report.ReplacedSignatures == 0 {
+	if report.DroppedBlocks == 0 && report.DroppedSignatures == 0 {
 		return
 	}
 
 	fields := log.Fields{
-		"component":           "signature_sanitizer",
-		"executor":            "claude",
-		"action":              "sanitize_claude_messages",
-		"target_provider":     string(report.TargetProvider),
-		"target_model":        baseModel,
-		"preserved":           report.Preserved,
-		"dropped_blocks":      report.DroppedBlocks,
-		"dropped_signatures":  report.DroppedSignatures,
-		"replaced_signatures": report.ReplacedSignatures,
+		"component":          "signature_sanitizer",
+		"executor":           "claude",
+		"action":             "sanitize_claude_messages",
+		"target_provider":    string(report.TargetProvider),
+		"target_model":       baseModel,
+		"preserved":          report.Preserved,
+		"dropped_blocks":     report.DroppedBlocks,
+		"dropped_signatures": report.DroppedSignatures,
 	}
 	if len(report.Decisions) > 0 {
 		decision := report.Decisions[0]
@@ -400,18 +388,6 @@ func stripTranslatedDefaultMaxTokens(from sdktranslator.Format, originalPayload,
 	case sdktranslator.FormatOpenAIResponse:
 		if hasExplicitMaxTokens("max_output_tokens") {
 			return originalTranslated
-		}
-	case sdktranslator.FormatGemini:
-		genConfig := ojson.GetBytesNoCopy(originalPayload, "generationConfig")
-		if !genConfig.Exists() || !genConfig.IsObject() {
-			genConfig = ojson.GetBytesNoCopy(originalPayload, "generation_config")
-		}
-		if genConfig.Exists() && genConfig.IsObject() {
-			for _, key := range []string{"maxOutputTokens", "max_output_tokens"} {
-				if v := genConfig.Get(key); v.Exists() && v.Type == ojson.Number && v.Int() > 0 {
-					return originalTranslated
-				}
-			}
 		}
 	default:
 		return originalTranslated
@@ -569,106 +545,6 @@ func (e ClaudeExecutor) WithConfig(cfg *config.Config) *ClaudeExecutor {
 }
 
 func (e *ClaudeExecutor) Identifier() string { return "claude" }
-
-func (e *ClaudeExecutor) claudeWebSearchResultCacheScope(ctx context.Context, auth *cliproxyauth.Auth, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, originalPayload []byte) (string, time.Duration, int) {
-	if e == nil || e.cfg == nil || !e.cfg.Client.Codex.WebSearchResultCache.Enabled {
-		return "", 0, 0
-	}
-	if !sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
-		return "", 0, 0
-	}
-	sessionKey := xaiReasoningReplayIsolateSessionKey(ctx, codexReasoningReplaySessionKey(ctx, from, req, opts, originalPayload))
-	if sessionKey == "" {
-		return "", 0, 0
-	}
-	if credScope := claudeWebSearchResultCacheCredentialScope(auth); credScope != "" {
-		sessionKey = credScope + ":" + sessionKey
-	}
-	cacheCfg := e.cfg.Client.Codex.WebSearchResultCache
-	return sessionKey, cacheCfg.EffectiveTTL(), cacheCfg.EffectiveLimit()
-}
-
-func claudeWebSearchResultCacheCredentialScope(auth *cliproxyauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	identity := strings.TrimSpace(auth.ID)
-	if identity == "" {
-		identity = helps.ClaudeCLIAuthIdentitySeed(auth)
-	}
-	if identity == "" {
-		apiKey, baseURL := claudeCreds(auth)
-		identity = strings.TrimSpace(apiKey)
-		if identity == "" {
-			identity = strings.TrimSpace(baseURL)
-		}
-	}
-	if identity == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(identity))
-	return "claude:" + hex.EncodeToString(sum[:8])
-}
-
-var _ cliproxyauth.NativeToolSearchSupport = (*ClaudeExecutor)(nil)
-
-// SupportsNativeToolSearch reports whether a credential can receive Codex
-// tool_search as Anthropic native tool search (defer_loading tools and
-// tool_reference results) for the given upstream model. Anthropic's own origin
-// qualifies; a custom base URL qualifies only when native-tool-search is
-// enabled for it. Models that predate tool search never qualify, and nothing
-// qualifies while upstream.claude.tool-search is off. That switch is read from
-// the translator so the executor and the translator always agree on it.
-func (e *ClaudeExecutor) SupportsNativeToolSearch(auth *cliproxyauth.Auth, upstreamModel string) bool {
-	return e.supportsNativeToolSearch(responsesclaude.ClientToolSearchEnabled(), auth, upstreamModel)
-}
-
-func (e *ClaudeExecutor) supportsNativeToolSearch(toolSearch bool, auth *cliproxyauth.Auth, upstreamModel string) bool {
-	if !toolSearch || helps.ClaudeModelLacksToolSearch(upstreamModel) {
-		return false
-	}
-	_, baseURL := claudeCreds(auth)
-	if baseURL = strings.TrimSpace(baseURL); baseURL == "" || isAnthropicUpstreamBase(baseURL) {
-		return true
-	}
-	if auth != nil && auth.Attributes != nil && strings.EqualFold(strings.TrimSpace(auth.Attributes["native_tool_search"]), "true") {
-		return true
-	}
-	entry := resolveClaudeKeyConfig(e.cfg, auth)
-	return entry != nil && entry.NativeToolSearch
-}
-
-// applyNativeToolSearchFallback removes Codex tool_search from a Responses
-// request before translation when the credential cannot use native tool
-// search, so the translated body matches the pre-tool-search translation.
-// While upstream.claude.tool-search is off the translator already produces
-// that translation from the unmodified request, so nothing is removed.
-//
-// The returned context pins upstream.claude.tool-search for the rest of the
-// request, so this decision and the request and response translations agree
-// even if the configuration is reloaded mid-request.
-func (e *ClaudeExecutor) applyNativeToolSearchFallback(ctx context.Context, auth *cliproxyauth.Auth, from sdktranslator.Format, upstreamModel string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (context.Context, cliproxyexecutor.Request, cliproxyexecutor.Options) {
-	if from != sdktranslator.FormatOpenAIResponse {
-		return ctx, req, opts
-	}
-	toolSearch := responsesclaude.ClientToolSearchEnabledFor(ctx)
-	ctx = responsesclaude.WithClientToolSearch(ctx, toolSearch)
-	if !toolSearch {
-		return ctx, req, opts
-	}
-	if !helps.ResponsesHasToolSearch(req.Payload) && !helps.ResponsesHasToolSearch(opts.OriginalRequest) {
-		return ctx, req, opts
-	}
-	if e.supportsNativeToolSearch(toolSearch, auth, upstreamModel) {
-		return ctx, req, opts
-	}
-	req.Payload = helps.StripResponsesToolSearch(req.Payload)
-	if len(opts.OriginalRequest) > 0 {
-		opts.OriginalRequest = helps.StripResponsesToolSearch(opts.OriginalRequest)
-	}
-	log.Debugf("claude executor: native tool search unavailable, removed tool_search from request (model=%s)", upstreamModel)
-	return ctx, req, opts
-}
 
 // pinResponsesSystemItemPlacement decides, before translation, whether the
 // OpenAI Responses and Chat Completions translators keep mid-session system

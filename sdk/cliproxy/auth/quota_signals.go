@@ -17,7 +17,7 @@ const (
 // passive credential-level quota snapshot understood by collectQuotaSignals.
 func ProviderSupportsQuotaObservation(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "claude", "codex", "devin":
+	case "claude", "codex":
 		return true
 	default:
 		return false
@@ -219,10 +219,6 @@ func isQuotaSignalHeaderForProvider(provider, name string) bool {
 		return provider == "claude"
 	}
 	if strings.HasPrefix(name, "x-ratelimit-") {
-		// Observed Codex responses do not carry x-ratelimit-* headers; the only
-		// upstream seen emitting them is Grok, which is excluded from quota
-		// observation. The rule is kept so a future Codex rollout is captured
-		// without another change, but it is expected to be inert today.
 		return provider == "codex"
 	}
 	if !strings.HasPrefix(name, "x-codex-") {
@@ -313,8 +309,7 @@ func sameQuotaObservationAccount(existing, incoming *Auth) bool {
 		return false
 	}
 	secretsChanged := secretGrantChanged(existing, incoming) ||
-		authQuotaIdentityField(existing, "session_token") != authQuotaIdentityField(incoming, "session_token") ||
-		(existingProvider == "devin" && DevinSessionToken(existing) != DevinSessionToken(incoming))
+		authQuotaIdentityField(existing, "session_token") != authQuotaIdentityField(incoming, "session_token")
 	matchedIdentity := false
 	for _, key := range quotaObservationIdentityKeys {
 		existingVal := authQuotaIdentityField(existing, key)

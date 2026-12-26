@@ -35,8 +35,6 @@ func TestHomeEmptyModelCatalogResponses(t *testing.T) {
 	server.cfg.Home.Enabled = true
 	engine := gin.New()
 	engine.GET("/v1/models", server.unifiedModelsHandler(nil, nil))
-	engine.GET("/v1beta/models", server.geminiModelsHandler(nil))
-	engine.GET("/v1beta/models/*action", server.geminiGetHandler(nil))
 	client := newHomeCatalogClient(t, "{}")
 	previousHome := home.Current()
 	home.SetCurrent(client)
@@ -54,8 +52,6 @@ func TestHomeEmptyModelCatalogResponses(t *testing.T) {
 		{name: "claude", path: "/v1/models", headers: map[string]string{"Anthropic-Version": "2023-06-01"}, field: "data"},
 		{name: "codex", path: "/v1/models?client_version=0.153.4", field: "models"},
 		{name: "cpa", path: "/v1/models?client_version=cpa", field: "models"},
-		{name: "gemini", path: "/v1beta/models", field: "models"},
-		{name: "grok", path: "/v1/models", headers: map[string]string{"User-Agent": "grok-shell"}, field: "data"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -77,11 +73,6 @@ func TestHomeEmptyModelCatalogResponses(t *testing.T) {
 				t.Fatalf("%s = %s, want []; body=%s", test.field, payload[test.field], recorder.Body.String())
 			}
 		})
-	}
-	recorder := httptest.NewRecorder()
-	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1beta/models/inaccessible-model", nil))
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("inaccessible model status = %d, want 404; body=%s", recorder.Code, recorder.Body.String())
 	}
 }
 

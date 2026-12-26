@@ -12,9 +12,6 @@ func TestDiffOAuthSettingsChanges(t *testing.T) {
 		"codex": {
 			{Name: "gpt-6-sol", MaxContextLength: 272000},
 		},
-		"vertex": {
-			{Name: "gemini-2.5-pro", MaxContextLength: 1048576},
-		},
 	}
 
 	newMap := map[string][]config.OAuthModelSetting{
@@ -28,7 +25,7 @@ func TestDiffOAuthSettingsChanges(t *testing.T) {
 
 	changes, affected := DiffOAuthSettingsChanges(oldMap, newMap)
 
-	// vertex removed, claude added, codex updated
+	// claude added, codex updated
 	expectContains := func(slice []string, expected string) {
 		t.Helper()
 		found := false
@@ -43,11 +40,9 @@ func TestDiffOAuthSettingsChanges(t *testing.T) {
 		}
 	}
 
-	expectContains(changes, "oauth-settings[vertex]: removed")
 	expectContains(changes, "oauth-settings[claude]: added (1 entries)")
 	expectContains(changes, "oauth-settings[codex]: updated (1 -> 1 entries)")
 
-	expectContains(affected, "vertex")
 	expectContains(affected, "claude")
 	expectContains(affected, "codex")
 }

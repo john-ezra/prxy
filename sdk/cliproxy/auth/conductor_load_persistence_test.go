@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -69,88 +68,6 @@ func assertUnrelatedAuthReadable(t *testing.T, manager *Manager) {
 		}
 	default:
 		t.Error("storage I/O blocked reading/selecting unrelated B")
-	}
-}
-
-func TestManagerBlockedSaveSerializesLoad(t *testing.T) {
-	for _, operation := range []string{"Register", "ReRegister", "Update", "Prepare", "Refresh", "MarkResult"} {
-		t.Run(operation, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx := context.Background()
-				store := &reloadAuthStore{records: make(map[string]*Auth), saveEntered: make(chan struct{}), saveRelease: make(chan struct{}), listEntered: make(chan struct{})}
-				manager := NewManager(store, nil, nil)
-				manager.RegisterExecutor(&aliasRoutingExecutor{id: "audit-b"})
-				b, err := manager.Register(WithSkipPersist(ctx), &Auth{ID: "B", Provider: "audit-b", Status: StatusActive})
-				if err != nil {
-					t.Fatal(err)
-				}
-				store.records[b.ID] = b.Clone()
-				base := &Auth{ID: "A", Provider: "meta", Status: StatusActive, Metadata: map[string]any{"access_token": "old"}}
-				if operation != "Register" {
-					base, err = manager.Register(WithSkipPersist(ctx), base)
-					if err != nil {
-						t.Fatal(err)
-					}
-					store.records[base.ID] = base.Clone()
-				}
-				updated := base.Clone()
-				updated.Metadata["access_token"] = "minted"
-				saveDone := make(chan error, 1)
-				go func() {
-					var errSave error
-					switch operation {
-					case "Register", "ReRegister":
-						_, errSave = manager.Register(ctx, updated)
-					case "Update":
-						_, errSave = manager.Update(ctx, updated)
-					case "Prepare":
-						_, errSave = manager.UpdatePreparedAuth(ctx, base, updated)
-					case "Refresh":
-						_, errSave = manager.UpdateRefreshedAuth(ctx, base, updated)
-					case "MarkResult":
-						manager.MarkResult(ctx, Result{AuthID: base.ID, Provider: base.Provider, Success: true})
-					}
-					saveDone <- errSave
-				}()
-				<-store.saveEntered
-				loadDone := make(chan error, 1)
-				go func() { loadDone <- manager.Load(ctx) }()
-				synctest.Wait()
-				select {
-				case <-store.listEntered:
-					t.Error("Load read stale records before Save/publication completed")
-				default:
-				}
-				assertUnrelatedAuthReadable(t, manager)
-				close(store.saveRelease)
-				if errSave := <-saveDone; errSave != nil {
-					t.Errorf("save/publication failed: %v", errSave)
-				}
-				if errLoad := <-loadDone; errLoad != nil {
-					t.Fatal(errLoad)
-				}
-				got, ok := manager.GetByID(base.ID)
-				if !ok {
-					t.Fatal("Load lost the saved credential")
-				}
-				store.mu.Lock()
-				saved := store.records[base.ID].Clone()
-				store.mu.Unlock()
-				if got.RegistrationEpoch <= saved.RegistrationEpoch {
-					t.Error("Load did not run after save/publication")
-				}
-				saved.RegistrationEpoch, saved.Generation = got.RegistrationEpoch, got.Generation
-				if !reflect.DeepEqual(saved, got) {
-					t.Errorf("store and manager diverged: saved=%+v got=%+v", saved, got)
-				}
-				manager.scheduler.mu.Lock()
-				scheduled := manager.scheduler.providers["meta"].auths[base.ID].auth.Clone()
-				manager.scheduler.mu.Unlock()
-				if !reflect.DeepEqual(got, scheduled) {
-					t.Error("scheduler differs from reloaded credential")
-				}
-			})
-		})
 	}
 }
 

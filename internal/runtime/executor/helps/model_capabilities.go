@@ -2,8 +2,6 @@ package helps
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -86,12 +84,6 @@ func ApplyRequestThinkingWithModelInfoContext(ctx context.Context, body []byte, 
 	if err != nil {
 		return out, err
 	}
-	if shouldReconcileClaudeOpenAICompatToolCallReasoning(req, fromFormat, toFormat) && len(out) > 0 {
-		doc := ojson.NewDoc(out)
-		if reconcileClaudeOpenAICompatToolCallReasoningDoc(doc) {
-			out = doc.Bytes()
-		}
-	}
 	return out, nil
 }
 
@@ -139,57 +131,5 @@ func ApplyRequestThinkingWithModelInfoDocWithInputItemsContext(ctx context.Conte
 	if err != nil {
 		return inputItems, err
 	}
-	if shouldReconcileClaudeOpenAICompatToolCallReasoning(req, fromFormat, toFormat) {
-		reconcileClaudeOpenAICompatToolCallReasoningDoc(doc)
-	}
 	return inputItems, nil
-}
-
-func shouldReconcileClaudeOpenAICompatToolCallReasoning(req cliproxyexecutor.Request, fromFormat, toFormat string) bool {
-	return APIKeyModelIsCompat(req) &&
-		strings.EqualFold(strings.TrimSpace(fromFormat), "claude") &&
-		strings.EqualFold(strings.TrimSpace(toFormat), "openai")
-}
-
-func reconcileClaudeOpenAICompatToolCallReasoningDoc(doc *ojson.Doc) bool {
-	if doc == nil || doc.Len() == 0 {
-		return false
-	}
-	messages := doc.Get("messages")
-	if !messages.Exists() || !messages.IsArray() {
-		return false
-	}
-	reasoningActive := false
-	if effortRes := doc.Get("reasoning_effort"); effortRes.Exists() {
-		resolvedEffort := strings.ToLower(strings.TrimSpace(effortRes.String()))
-		if resolvedEffort != "" && resolvedEffort != string(thinking.LevelNone) && resolvedEffort != "0" && resolvedEffort != "false" {
-			reasoningActive = true
-		}
-	}
-
-	modified := false
-	for idx, msg := range messages.Array() {
-		if strings.TrimSpace(msg.Get("role").String()) != "assistant" {
-			continue
-		}
-		toolCalls := msg.Get("tool_calls")
-		if !toolCalls.Exists() || !toolCalls.IsArray() || len(toolCalls.Array()) == 0 {
-			continue
-		}
-		reasoning := msg.Get("reasoning_content")
-		if reasoningActive {
-			if !reasoning.Exists() || (strings.TrimSpace(reasoning.String()) == "" && reasoning.String() != " ") {
-				if doc.Set(fmt.Sprintf("messages.%d.reasoning_content", idx), " ") == nil {
-					modified = true
-				}
-			}
-			continue
-		}
-		if reasoning.Exists() && strings.TrimSpace(reasoning.String()) == "" {
-			if doc.Delete(fmt.Sprintf("messages.%d.reasoning_content", idx)) == nil {
-				modified = true
-			}
-		}
-	}
-	return modified
 }

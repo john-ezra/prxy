@@ -219,11 +219,8 @@ func isCanceledTerminalGrantError(err error) bool {
 	if err == nil || codex.IsRefreshPreSendError(err) {
 		return false
 	}
-	if isAntigravityRevokedGrantError(err) {
-		return true
-	}
 	code := strings.ToLower(strings.TrimSpace(errorCodeFromError(err)))
-	if code == "invalid_grant" || code == antigravityTerminalOAuthGrantCode {
+	if code == "invalid_grant" {
 		return true
 	}
 	status := statusCodeFromError(err)
@@ -493,7 +490,7 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 				chunk.Err = m.AnnotateMidStreamOverloadRetryAfter(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)
 				if okAction && !isRequestTerminatedError(chunk.Err) {
 					if isRequestScopedStop(action, okAction) {
-						if !isRequestStopError(chunk.Err) && !isAntigravityTerminalPolicyStopError(provider, chunk.Err) {
+						if !isRequestStopError(chunk.Err) {
 							chunk.Err = wrapRequestStopError(chunk.Err)
 						}
 					} else if shouldWrapRequestScopedContinueError(provider, chunk.Err, action, okAction) {
@@ -783,53 +780,7 @@ func anthropicStopReasonFlags(stopReason string) (completed, incomplete bool) {
 	return false, false
 }
 
-// geminiCandidatesCompletionFlags inspects a Gemini/Antigravity candidates slice
-// and classifies terminal finishReason values as completed or incomplete.
-func geminiCandidatesCompletionFlags(candidates []any) (completed, incomplete bool) {
-	for _, item := range candidates {
-		cand, okCand := item.(map[string]any)
-		if !okCand {
-			continue
-		}
-		fr, okFR := cand["finishReason"].(string)
-		if !okFR {
-			continue
-		}
-		switch strings.ToUpper(strings.TrimSpace(fr)) {
-		case "MAX_TOKENS",
-			"SAFETY",
-			"RECITATION",
-			"OTHER",
-			"MALFORMED_FUNCTION_CALL",
-			"UNEXPECTED_TOOL_CALL",
-			"MALFORMED_RESPONSE",
-			"PROHIBITED_CONTENT",
-			"BLOCKLIST",
-			"SPII",
-			"IMAGE_SAFETY",
-			"LANGUAGE",
-			"NO_IMAGE":
-			incomplete = true
-		case "STOP":
-			completed = true
-		}
-	}
-	return completed, incomplete
-}
-
-func isInteractionsIncompleteFinishReason(finishReason string) bool {
-	switch strings.ToLower(strings.TrimSpace(finishReason)) {
-	case "length", "max_tokens", "max_output_tokens", "content_filter", "safety", "recitation":
-		return true
-	}
-	return false
-}
-
 func jsonObjectCompletionFlags(rawJSON []byte) (completed, incomplete bool) {
-	return jsonObjectCompletionFlagsWithInteractions(rawJSON, true)
-}
-
-func jsonObjectCompletionFlagsWithInteractions(rawJSON []byte, includeInteractionsSSE bool) (completed, incomplete bool) {
 	var obj map[string]any
 	if err := json.Unmarshal(rawJSON, &obj); err != nil || len(obj) == 0 {
 		return false, false
@@ -839,13 +790,6 @@ func jsonObjectCompletionFlagsWithInteractions(rawJSON []byte, includeInteractio
 	}
 	eventType, _ := obj["type"].(string)
 	eventType = strings.TrimSpace(eventType)
-	usedEventTypeField := false
-	if includeInteractionsSSE && eventType == "" {
-		if interactionEventType, ok := obj["event_type"].(string); ok {
-			eventType = strings.TrimSpace(interactionEventType)
-			usedEventTypeField = eventType != ""
-		}
-	}
 	status, _ := obj["status"].(string)
 	status = strings.ToLower(strings.TrimSpace(status))
 	respObj, hasRespObj := obj["response"].(map[string]any)
@@ -857,66 +801,21 @@ func jsonObjectCompletionFlagsWithInteractions(rawJSON []byte, includeInteractio
 			status = strings.ToLower(strings.TrimSpace(respStatus))
 		}
 	}
-	isInteraction := false
-	if includeInteractionsSSE {
-		if obj["incomplete_details"] != nil {
-			incomplete = true
-		}
-		objectType, _ := obj["object"].(string)
-		objectType = strings.ToLower(strings.TrimSpace(objectType))
-		interactionObj, hasInteractionObj := obj["interaction"].(map[string]any)
-		isInteraction = hasInteractionObj || objectType == "interaction"
-		if hasInteractionObj {
-			if interactionObj["error"] != nil || interactionObj["incomplete_details"] != nil {
-				incomplete = true
-			}
-			if interactionStatus, _ := interactionObj["status"].(string); strings.TrimSpace(interactionStatus) != "" {
-				status = strings.ToLower(strings.TrimSpace(interactionStatus))
-			}
-			if fr, okFR := interactionObj["finish_reason"].(string); okFR && isInteractionsIncompleteFinishReason(fr) {
-				incomplete = true
-			}
-		}
-		if isInteraction || strings.HasPrefix(eventType, "interaction.") || (usedEventTypeField && eventType == "finish") {
-			if fr, okFR := obj["finish_reason"].(string); okFR && isInteractionsIncompleteFinishReason(fr) {
-				incomplete = true
-			}
-		}
+	if obj["incomplete_details"] != nil {
+		incomplete = true
 	}
 	switch status {
 	case "incomplete", "failed", "cancelled", "canceled":
 		return false, true
-	case "completed", "requires_action":
-		if isInteraction {
-			completed = true
-		}
 	}
 	switch eventType {
 	case "response.incomplete", "response.failed", "response.cancelled", "response.canceled", "error":
 		return false, true
-	case "interaction.incomplete", "interaction.failed", "interaction.cancelled", "interaction.canceled":
-		if includeInteractionsSSE {
-			return false, true
-		}
 	case "response.completed", "response.done", "message_stop":
 		if status == "" || status == "completed" {
 			return true, incomplete
 		}
 		return false, true
-	case "interaction.completed", "interaction.complete", "interaction.done":
-		if includeInteractionsSSE {
-			if status == "" || status == "completed" || status == "requires_action" {
-				return true, incomplete
-			}
-			return false, true
-		}
-	case "finish":
-		if includeInteractionsSSE && usedEventTypeField {
-			if status == "" || status == "completed" || status == "requires_action" {
-				return true, incomplete
-			}
-			return false, true
-		}
 	case "message_delta":
 		if deltaObj, ok := obj["delta"].(map[string]any); ok {
 			if sr, okSR := deltaObj["stop_reason"].(string); okSR {
@@ -927,44 +826,6 @@ func jsonObjectCompletionFlagsWithInteractions(rawJSON []byte, includeInteractio
 				if deltaCompleted {
 					completed = true
 				}
-			}
-		}
-	}
-	if choices, ok := obj["choices"].([]any); ok {
-		for _, item := range choices {
-			choice, okChoice := item.(map[string]any)
-			if !okChoice {
-				continue
-			}
-			fr, okFR := choice["finish_reason"].(string)
-			if !okFR {
-				continue
-			}
-			switch strings.ToLower(strings.TrimSpace(fr)) {
-			case "length", "content_filter":
-				incomplete = true
-			case "stop", "tool_calls", "function_call", "end_turn":
-				completed = true
-			}
-		}
-	}
-	if candidates, ok := obj["candidates"].([]any); ok {
-		candCompleted, candIncomplete := geminiCandidatesCompletionFlags(candidates)
-		if candCompleted {
-			completed = true
-		}
-		if candIncomplete {
-			incomplete = true
-		}
-	}
-	if hasRespObj {
-		if candidates, ok := respObj["candidates"].([]any); ok {
-			candCompleted, candIncomplete := geminiCandidatesCompletionFlags(candidates)
-			if candCompleted {
-				completed = true
-			}
-			if candIncomplete {
-				incomplete = true
 			}
 		}
 	}
@@ -983,7 +844,7 @@ func isCompletedExecutionPayload(payload []byte) bool {
 	if obj["error"] != nil || obj["incomplete_details"] != nil {
 		return false
 	}
-	comp, incomp := jsonObjectCompletionFlagsWithInteractions(trimmed, false)
+	comp, incomp := jsonObjectCompletionFlags(trimmed)
 	if incomp {
 		return false
 	}
@@ -1173,9 +1034,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		}
 		syncActiveAuth()
 		errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
-		if errIntercept == nil && !executorReportsAntigravityBusinessAttempt(executor) && (errStream == nil || hasUpstreamExecutionAttempt(errStream)) {
-			recordRequestExecutedAuth(execCtx, auth.ID)
-		}
 		durationStream := time.Since(startStream)
 		if errStream != nil {
 			if isHomeExecutorPluginUnavailableError(errStream) {
@@ -1187,7 +1045,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 				return nil, errCtx
 			}
 			abandonAttempt(streamResult)
-			lockAntigravityRequestAfterUnauthorized(execCtx, provider, errStream)
 			if allowRetry && !ephemeralResult && errIntercept == nil {
 				alreadyTried := didRefreshOnUnauthorized
 				refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(newUpstreamAttemptContext(execCtx), auth, errStream, alreadyTried, execOpts.Headers)
@@ -1209,9 +1066,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					streamResult, errStream = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
 					syncActiveAuth()
 					errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
-					if !executorReportsAntigravityBusinessAttempt(executor) && (errStream == nil || hasUpstreamExecutionAttempt(errStream)) {
-						recordRequestExecutedAuth(execCtx, auth.ID)
-					}
 					durationRetry := time.Since(startRetry)
 					if errStream != nil {
 						if errCtx := execCtx.Err(); errCtx != nil {
@@ -1238,7 +1092,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
 		if errStream != nil {
 			abandonAttempt(streamResult)
-			recordAntigravityAttemptedModelFromAttempt(ctx, execCtx, provider, auth.ID, resultModel, errStream)
 			rerr := resultErrorFromError(errStream)
 			action, okAction := matchRequestScopedErrorAction(auth, errStream, m.requestScopedErrorConfig(execCtx))
 			result := Result{AuthID: auth.ID, AccountID: auth.ConfiguredAccountID(), accountIDCaptured: true, Provider: provider, Model: resultModel, RouteModel: routeModel, Success: false, Error: rerr, Options: execOpts, AccessToken: accessToken, CredentialVersion: auth.CredentialVersion, RegistrationEpoch: auth.RegistrationEpoch, ExecutionSeq: executionSeq}
@@ -1260,9 +1113,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			if isRequestStopError(errStream) {
 				return nil, errStream
 			}
-			if isAntigravityTerminalPolicyStopError(provider, errStream) {
-				return nil, wrapRequestStopError(errStream)
-			}
 			if okAction {
 				if isRequestScopedStop(action, okAction) {
 					return nil, wrapRequestStopError(errStream)
@@ -1271,7 +1121,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errStream
 				}
 				lastErr = errStream
-				if result.CredentialScope || isAntigravityRetryDelayCeilingExceeded(provider, result.RetryAfter) {
+				if result.CredentialScope {
 					return nil, preferredExecutionAttemptError(errStream, upstreamErr)
 				}
 				continue
@@ -1280,7 +1130,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 				return nil, errStream
 			}
 			lastErr = errStream
-			if result.CredentialScope || isAntigravityRetryDelayCeilingExceeded(provider, result.RetryAfter) {
+			if result.CredentialScope {
 				return nil, preferredExecutionAttemptError(errStream, upstreamErr)
 			}
 			continue
@@ -1297,7 +1147,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		}
 		if bootstrapErr != nil {
 			abandonAttempt(streamResult)
-			lockAntigravityRequestAfterUnauthorized(execCtx, provider, bootstrapErr)
 			if allowRetry && !ephemeralResult {
 				alreadyTried := didRefreshOnUnauthorized
 				refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(newUpstreamAttemptContext(execCtx), auth, bootstrapErr, alreadyTried, execOpts.Headers)
@@ -1360,7 +1209,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		}
 		if bootstrapErr != nil {
 			abandonAttempt(streamResult)
-			recordAntigravityAttemptedModelFromAttempt(ctx, execCtx, provider, auth.ID, resultModel, bootstrapErr)
 			if !hasUpstreamExecutionAttempt(bootstrapErr) {
 				if preRefreshBootstrapErr != nil {
 					syncPreferredUpstreamError(&upstreamErr, newStreamBootstrapError(preRefreshBootstrapErr, preRefreshBootstrapHeaders))
@@ -1387,11 +1235,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					syncPreferredUpstreamError(&upstreamErr, headerErr)
 					return nil, headerErr
 				}
-				if isAntigravityTerminalPolicyStopError(provider, bootstrapErr) {
-					headerErr := newStreamHeaderError(bootstrapErr, streamResult.Headers)
-					syncPreferredUpstreamError(&upstreamErr, headerErr)
-					return nil, wrapRequestStopError(headerErr)
-				}
 				if isRequestScopedStop(action, okAction) {
 					headerErr := newStreamHeaderError(bootstrapErr, streamResult.Headers)
 					syncPreferredUpstreamError(&upstreamErr, headerErr)
@@ -1404,7 +1247,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, bootstrapErr
 				}
 				lastErr = bootstrapErr
-				if result.CredentialScope || isAntigravityRetryDelayCeilingExceeded(provider, result.RetryAfter) {
+				if result.CredentialScope {
 					currentErr := bootstrapErr
 					return nil, preferredExecutionAttemptError(currentErr, upstreamErr)
 				}
@@ -1422,9 +1265,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 				bootstrapErr = annotateTrustedRetryAfterByHint(bootstrapErr)
 				syncPreferredUpstreamError(&upstreamErr, bootstrapErr)
 				headerErr := newStreamHeaderError(bootstrapErr, streamResult.Headers)
-				if isAntigravityTerminalPolicyStopError(provider, bootstrapErr) && !isRequestStopError(bootstrapErr) {
-					return nil, wrapRequestStopError(headerErr)
-				}
 				return nil, headerErr
 			}
 			if idx < len(execModels)-1 {
@@ -1439,7 +1279,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 				bootstrapErr = newStreamBootstrapError(bootstrapErr, streamResult.Headers)
 				syncPreferredUpstreamError(&upstreamErr, bootstrapErr)
 				lastErr = bootstrapErr
-				if result.CredentialScope || isAntigravityRetryDelayCeilingExceeded(provider, result.RetryAfter) {
+				if result.CredentialScope {
 					currentErr := bootstrapErr
 					return nil, preferredExecutionAttemptError(currentErr, upstreamErr)
 				}
@@ -1466,7 +1306,6 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 				discardStreamChunks(streamResult.Chunks)
 			}
 			emptyErr := markUpstreamExecutionAttemptFromContext(attemptCtx, &Error{Code: "empty_stream", Message: "upstream stream closed before first payload", Retryable: true})
-			recordAntigravityAttemptedModelFromAttempt(ctx, execCtx, provider, auth.ID, resultModel, emptyErr)
 			currentErr := newStreamBootstrapError(emptyErr, streamResult.Headers)
 			if hasUpstreamExecutionAttempt(emptyErr) {
 				syncPreferredUpstreamError(&upstreamErr, currentErr)

@@ -29,6 +29,9 @@ func ExecutionOptionsFromConfig(provider string, source map[string]any, stored a
 	}
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	entry := credentialSchema(provider)
+	if entry == nil {
+		return nil, fmt.Errorf("unsupported credential provider %q", provider)
+	}
 	var node yaml.Node
 	if err := node.Encode(source); err != nil {
 		return nil, fmt.Errorf("encode credential configuration: %w", err)
@@ -37,31 +40,10 @@ func ExecutionOptionsFromConfig(provider string, source map[string]any, stored a
 		return nil, fmt.Errorf("decode credential configuration: %w", err)
 	}
 	switch key := entry.(type) {
-	case *config.VertexCompatKey:
-		key.NormalizeProviderFields()
 	case *config.ClaudeKey:
 		key.NormalizeProviderFields()
 	case *config.CodexKey:
 		key.NormalizeProviderFields(provider)
-	case *config.GeminiKey:
-		key.AccountID = strings.TrimSpace(key.AccountID)
-	case *config.OpenAICompatibilityAPIKey:
-		key.AccountID = strings.TrimSpace(key.AccountID)
-	}
-	var key *config.OpenAICompatibilityAPIKey
-	var groupAccountID string
-	if group, ok := entry.(*config.OpenAICompatibility); ok {
-		group.AccountID = strings.TrimSpace(group.AccountID)
-		groupAccountID = group.AccountID
-		switch len(group.APIKeyEntries) {
-		case 0:
-		case 1:
-			group.APIKeyEntries[0].AccountID = strings.TrimSpace(group.APIKeyEntries[0].AccountID)
-			key = &group.APIKeyEntries[0]
-		default:
-			return nil, fmt.Errorf("credential configuration contains more than one key")
-		}
-		group.APIKeyEntries = nil
 	}
 	fields, err := executionFields(entry)
 	if err != nil {
@@ -95,60 +77,17 @@ func ExecutionOptionsFromConfig(provider string, source map[string]any, stored a
 			options["models"] = models
 		}
 	}
-	if key != nil {
-		overrides, errKey := executionFields(key)
-		if errKey != nil {
-			return nil, errKey
-		}
-		if _, hasKeyAccountID := overrides["account-id"]; !hasKeyAccountID && groupAccountID == "" && sourceSingleAPIKeyEntryHasField(source, "account-id") {
-			overrides["account-id"] = ""
-		}
-		options = MergeExecutionOptions(options, overrides)
-	}
 	return options, nil
-}
-
-func sourceSingleAPIKeyEntryHasField(source map[string]any, field string) bool {
-	rawEntries, exists := source["api-key-entries"]
-	if !exists || rawEntries == nil {
-		return false
-	}
-	var entry map[string]any
-	switch entries := rawEntries.(type) {
-	case []any:
-		if len(entries) != 1 {
-			return false
-		}
-		entry, _ = entries[0].(map[string]any)
-	case []map[string]any:
-		if len(entries) != 1 {
-			return false
-		}
-		entry = entries[0]
-	default:
-		return false
-	}
-	if entry == nil {
-		return false
-	}
-	_, present := entry[field]
-	return present
 }
 
 func credentialSchema(provider string) any {
 	switch provider {
-	case "gemini", "interactions", "gemini-interactions":
-		return &config.GeminiKey{}
-	case "vertex":
-		return &config.VertexCompatKey{}
-	case "codex", "xai", "meta":
+	case "codex":
 		return &config.CodexKey{}
 	case "claude":
 		return &config.ClaudeKey{}
-	case "openai-compatibility-key":
-		return &config.OpenAICompatibilityAPIKey{}
 	default:
-		return &config.OpenAICompatibility{}
+		return nil
 	}
 }
 

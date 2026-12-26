@@ -1,9 +1,4 @@
 // Package claude provides HTTP handlers for Claude API code-related functionality.
-// This package implements Claude-compatible streaming chat completions with sophisticated
-// client rotation and quota management systems to ensure high availability and optimal
-// resource utilization across multiple backend clients. It handles request translation
-// between Claude API format and the underlying Gemini backend, providing seamless
-// API compatibility while maintaining robust error handling and connection management.
 package claude
 
 import (
@@ -171,7 +166,7 @@ func (h *ClaudeCodeAPIHandler) ClaudeModels(c *gin.Context) {
 //
 // Parameters:
 //   - c: The Gin context for the request
-//   - modelName: The name of the Gemini model to use for content generation
+//   - modelName: The name of the model to use for content generation
 //   - rawJSON: The raw JSON request body containing generation parameters and content
 func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []byte) {
 	c.Header("Content-Type", "application/json")
@@ -215,7 +210,7 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 	cliCancel()
 }
 
-// handleStreamingResponse streams Claude-compatible responses backed by Gemini.
+// handleStreamingResponse streams Claude-compatible responses.
 // It sets up SSE, selects a backend client with rotation/quota logic,
 // forwards chunks, and translates them to Claude CLI format.
 //
@@ -774,45 +769,7 @@ func claudeErrorDetailFromText(status int, errText string) (string, string) {
 		}
 	}
 
-	message = normalizeClaudePromptTooLongMessage(errType, message)
 	return errType, message
-}
-
-// normalizeClaudePromptTooLongMessage adds Anthropic's canonical "prompt is too long: "
-// prefix to Google/Gemini invalid_request_error token-limit messages so Claude clients
-// can recognize context overflow and trigger automatic compaction.
-func normalizeClaudePromptTooLongMessage(errType, message string) string {
-	if errType != "invalid_request_error" {
-		return message
-	}
-	lower := strings.ToLower(message)
-	if strings.HasPrefix(lower, "prompt is too long") {
-		return message
-	}
-	if isGoogleInputTokenExceededMessage(lower) {
-		return "prompt is too long: " + message
-	}
-	return message
-}
-
-func isGoogleInputTokenExceededMessage(lower string) bool {
-	const tokenPhrase = "input token count"
-	for remaining := lower; ; {
-		idx := strings.Index(remaining, tokenPhrase)
-		if idx < 0 {
-			return false
-		}
-		rest := strings.TrimSpace(remaining[idx+len(tokenPhrase):])
-		if strings.HasPrefix(rest, "(") {
-			if end := strings.Index(rest, ")"); end >= 0 {
-				rest = strings.TrimSpace(rest[end+1:])
-			}
-		}
-		if strings.HasPrefix(rest, "exceeds the maximum") {
-			return true
-		}
-		remaining = remaining[idx+len(tokenPhrase):]
-	}
 }
 
 func claudeErrorTypeFromStatus(status int) string {

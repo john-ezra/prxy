@@ -8,7 +8,6 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/MoeForge/moego/regexp"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 const (
@@ -114,15 +113,4 @@ func extractClaudeCodeSessionIDFromPayload(payload []byte) string {
 		return strings.Clone(strings.TrimSpace(ojson.Get(userID, "session_id").String()))
 	}
 	return ""
-}
-
-// ClaudeCodePromptCache derives a deterministic upstream prompt_cache_key for one Claude Code agent.
-func ClaudeCodePromptCache(ctx context.Context, modelName string, payload []byte, headers http.Header) (CodexCache, bool, error) {
-	modelName = strings.TrimSpace(modelName)
-	executionScope, ok := ClaudeCodeExecutionScope(ctx, payload, headers)
-	if modelName == "" || !ok {
-		return CodexCache{}, false, nil
-	}
-	identity := strings.Join([]string{"cli-proxy-api:codex:claude-code", modelName, executionScope}, "\x00")
-	return CodexCache{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(identity)).String()}, true, nil
 }

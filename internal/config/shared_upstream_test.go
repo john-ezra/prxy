@@ -17,7 +17,6 @@ claude: {model-level-cooling: true}
 claude-code: {disable-cloaking-model-list: true}
 disable-claude-cloak-mode: true
 claude-header-defaults: {user-agent: client-agent, min-native-version: ' 2.1.321 ', package-version: 1.2.3, runtime-version: v22.1.0, os: Linux, arch: arm64, timeout: '123', timezone: Asia/Shanghai, stabilize-device-profile: true}
-xai: {inject-x-search: true}
 oauth: {auth-dir: client-auth, auth-auto-refresh-workers: 3, providers: {codex: {header-defaults: {user-agent: oauth-agent, beta-features: oauth-beta}}}}
 api-keys: {codex: [{base-url: https://example.invalid, keys: [{api-key: test-key, disable-codex-cloaking: false}]}]}
 `)
@@ -28,7 +27,6 @@ api-keys: {codex: [{base-url: https://example.invalid, keys: [{api-key: test-key
     disable-cloaking-model-list: true
     disable-claude-cloak-mode: true
     header-defaults: {user-agent: client-agent, min-native-version: ' 2.1.321 ', package-version: 1.2.3, runtime-version: v22.1.0, os: Linux, arch: arm64, timeout: '123', timezone: Asia/Shanghai, stabilize-device-profile: true}
-  xai: {inject-x-search: true}
 oauth: {auth-dir: client-auth, auth-auto-refresh-workers: 3, providers: {codex: {header-defaults: {user-agent: oauth-agent, beta-features: oauth-beta}}}}
 api-keys: {codex: [{base-url: https://example.invalid, keys: [{api-key: test-key, disable-codex-cloaking: false}]}]}
 `)
@@ -42,10 +40,9 @@ api-keys: {codex: [{base-url: https://example.invalid, keys: [{api-key: test-key
       claude-code: {disable-cloaking-model-list: true}
       disable-claude-cloak-mode: true
       header-defaults: {user-agent: client-agent, min-native-version: ' 2.1.321 ', package-version: 1.2.3, runtime-version: v22.1.0, os: Linux, arch: arm64, timeout: '123', timezone: Asia/Shanghai, stabilize-device-profile: true}
-    xai: {inject-x-search: true}
 api-keys: {codex: [{base-url: https://example.invalid, keys: [{api-key: test-key, disable-codex-cloaking: false}]}]}
 `)
-	expected := []any{"client-auth", 3, true, true, "10s", true, true, true, true, true, true, "client-agent", "2.1.321", "1.2.3", "v22.1.0", "Linux", "arm64", "123", "Asia/Shanghai", true, true}
+	expected := []any{"client-auth", 3, true, true, "10s", true, true, true, true, true, true, "client-agent", "2.1.321", "1.2.3", "v22.1.0", "Linux", "arm64", "123", "Asia/Shanghai", true}
 	for _, tc := range []struct {
 		name string
 		raw  []byte
@@ -106,7 +103,6 @@ api-keys: {codex: [{base-url: https://example.invalid, keys: [{api-key: test-key
 							scoped.ClaudeHeaderDefaults.UserAgent, scoped.ClaudeHeaderDefaults.MinNativeVersion, scoped.ClaudeHeaderDefaults.PackageVersion, scoped.ClaudeHeaderDefaults.RuntimeVersion,
 							scoped.ClaudeHeaderDefaults.OS, scoped.ClaudeHeaderDefaults.Arch, scoped.ClaudeHeaderDefaults.Timeout, scoped.ClaudeHeaderDefaults.Timezone,
 							scoped.ClaudeHeaderDefaults.StabilizeDeviceProfile != nil && *scoped.ClaudeHeaderDefaults.StabilizeDeviceProfile,
-							scoped.XAI.InjectXSearch,
 						}
 						if !reflect.DeepEqual(actual, expected) {
 							t.Fatalf("%s changed shared configuration: got %#v, want %#v", name, actual, expected)
@@ -164,7 +160,6 @@ func TestSharedUpstreamEmptyHistoricalContainers(t *testing.T) {
 		{"oauth.providers.claude.header-defaults", "upstream.claude.header-defaults"},
 		{"oauth.providers.claude.claude-code", "upstream.claude"},
 		{"oauth.providers.claude", "upstream.claude"},
-		{"oauth.providers.xai", "upstream.xai"},
 	} {
 		for _, value := range []string{"{}", "null"} {
 			t.Run(tc.historical+"/"+value, func(t *testing.T) {

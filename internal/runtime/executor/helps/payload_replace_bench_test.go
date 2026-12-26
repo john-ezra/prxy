@@ -23,9 +23,6 @@ func BenchmarkPayloadReplace(b *testing.B) {
 		{"ChatLongLast", "openai", 1000, []int{500}, false, true},
 		{"ChatAllMatch", "openai", 256, nil, true, true},
 		{"ChatAllNoMatch", "openai", 1000, nil, true, false},
-		{"GeminiLongFirstTwo", "gemini", 1000, []int{1, 2}, false, true},
-		{"GeminiAllMatch", "gemini", 256, nil, true, true},
-		{"GeminiAllNoMatch", "gemini", 1000, nil, true, false},
 	} {
 		b.Run(scenario.name, func(b *testing.B) {
 			text := "hello " + strings.Repeat("ordinary text ", 32)
@@ -38,19 +35,9 @@ func BenchmarkPayloadReplace(b *testing.B) {
 				if i%2 == 0 {
 					role = "assistant"
 				}
-				if scenario.protocol == "gemini" {
-					if role == "assistant" {
-						role = "model"
-					}
-					messages[i] = map[string]any{"role": role, "parts": []any{map[string]any{"text": text}, map[string]any{"text": text}}}
-				} else {
-					messages[i] = map[string]any{"role": role, "content": text}
-				}
+				messages[i] = map[string]any{"role": role, "content": text}
 			}
 			key := "messages"
-			if scenario.protocol == "gemini" {
-				key = "contents"
-			}
 			body, errMarshal := json.Marshal(map[string]any{key: messages})
 			if errMarshal != nil {
 				b.Fatal(errMarshal)

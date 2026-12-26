@@ -427,12 +427,6 @@ func validateProviderRoutes(cfg *config.Config, report *CheckConfigReport) {
 		}
 	}
 
-	for i := range cfg.GeminiKey {
-		checkRoute(fmt.Sprintf("api-keys.gemini[%d]", i), cfg.GeminiKey[i].BaseURL, cfg.GeminiKey[i].ProxyURL)
-	}
-	for i := range cfg.InteractionsKey {
-		checkRoute(fmt.Sprintf("api-keys.interactions[%d]", i), cfg.InteractionsKey[i].BaseURL, cfg.InteractionsKey[i].ProxyURL)
-	}
 	for i := range cfg.ClaudeKey {
 		prefix := fmt.Sprintf("api-keys.claude[%d]", i)
 		checkRoute(prefix, cfg.ClaudeKey[i].BaseURL, cfg.ClaudeKey[i].ProxyURL)
@@ -465,37 +459,6 @@ func validateProviderRoutes(cfg *config.Config, report *CheckConfigReport) {
 	}
 	for i := range cfg.CodexKey {
 		checkRoute(fmt.Sprintf("api-keys.codex[%d]", i), cfg.CodexKey[i].BaseURL, cfg.CodexKey[i].ProxyURL)
-	}
-	for i := range cfg.XAIKey {
-		checkRoute(fmt.Sprintf("api-keys.xai[%d]", i), cfg.XAIKey[i].BaseURL, cfg.XAIKey[i].ProxyURL)
-	}
-	for i := range cfg.MetaKey {
-		checkRoute(fmt.Sprintf("api-keys.meta[%d]", i), cfg.MetaKey[i].BaseURL, cfg.MetaKey[i].ProxyURL)
-	}
-	for i := range cfg.VertexCompatAPIKey {
-		checkRoute(fmt.Sprintf("api-keys.vertex[%d]", i), cfg.VertexCompatAPIKey[i].BaseURL, cfg.VertexCompatAPIKey[i].ProxyURL)
-	}
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		prefix := fmt.Sprintf("api-keys.openai-compatibility[%d]", i)
-		if errBase := validateUpstreamBaseURL(compat.BaseURL); errBase != nil {
-			report.Errors = append(report.Errors, CheckConfigDiagnostic{
-				Stage:   "routing",
-				Code:    "invalid_base_url",
-				Field:   prefix + ".base-url",
-				Message: errBase.Error(),
-			})
-		}
-		for j := range compat.APIKeyEntries {
-			if errProxy := validateProxySetting(compat.APIKeyEntries[j].ProxyURL); errProxy != nil {
-				report.Errors = append(report.Errors, CheckConfigDiagnostic{
-					Stage:   "routing",
-					Code:    "invalid_proxy_url",
-					Field:   fmt.Sprintf("%s.keys[%d].proxy-url", prefix, j),
-					Message: errProxy.Error(),
-				})
-			}
-		}
 	}
 }
 

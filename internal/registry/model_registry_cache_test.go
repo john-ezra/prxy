@@ -72,70 +72,6 @@ func TestGetAvailableModelsClaudeIncludesTokenLimits(t *testing.T) {
 	}
 }
 
-func TestGetAvailableModelsGeminiIncludesTokenLimits(t *testing.T) {
-	r := newTestModelRegistry()
-	r.RegisterClient("client-1", "gemini", []*ModelInfo{
-		{
-			ID:                  "gemini-3.8-flash",
-			Name:                "models/gemini-3.8-flash",
-			DisplayName:         "Gemini 3.8 Flash",
-			ContextLength:       1048576,
-			MaxCompletionTokens: 65536,
-		},
-		{
-			ID:               "gemini-2.5-pro",
-			Name:             "models/gemini-2.5-pro",
-			DisplayName:      "Gemini 2.5 Pro",
-			InputTokenLimit:  1048576,
-			OutputTokenLimit: 65536,
-		},
-		{
-			ID:   "gemini-no-limits",
-			Name: "models/gemini-no-limits",
-		},
-	})
-
-	models := r.GetAvailableModels("gemini")
-	byName := make(map[string]map[string]any, len(models))
-	for _, m := range models {
-		name, _ := m["name"].(string)
-		byName[name] = m
-	}
-
-	fromContext, ok := byName["models/gemini-3.8-flash"]
-	if !ok {
-		t.Fatalf("expected models/gemini-3.8-flash in available models, got %v", byName)
-	}
-	if got := fromContext["inputTokenLimit"]; got != 1048576 {
-		t.Fatalf("gemini-3.8-flash inputTokenLimit = %v, want 1048576", got)
-	}
-	if got := fromContext["outputTokenLimit"]; got != 65536 {
-		t.Fatalf("gemini-3.8-flash outputTokenLimit = %v, want 65536", got)
-	}
-
-	fromExplicit, ok := byName["models/gemini-2.5-pro"]
-	if !ok {
-		t.Fatalf("expected models/gemini-2.5-pro in available models, got %v", byName)
-	}
-	if got := fromExplicit["inputTokenLimit"]; got != 1048576 {
-		t.Fatalf("gemini-2.5-pro inputTokenLimit = %v, want 1048576", got)
-	}
-	if got := fromExplicit["outputTokenLimit"]; got != 65536 {
-		t.Fatalf("gemini-2.5-pro outputTokenLimit = %v, want 65536", got)
-	}
-
-	noLimits, ok := byName["models/gemini-no-limits"]
-	if !ok {
-		t.Fatalf("expected models/gemini-no-limits in available models, got %v", byName)
-	}
-	if _, exists := noLimits["inputTokenLimit"]; exists {
-		t.Fatalf("expected inputTokenLimit to be omitted when unknown, got %v", noLimits)
-	}
-	if _, exists := noLimits["outputTokenLimit"]; exists {
-		t.Fatalf("expected outputTokenLimit to be omitted when unknown, got %v", noLimits)
-	}
-}
-
 func TestGetAvailableModelsInvalidatesCacheOnRegistryChanges(t *testing.T) {
 	r := newTestModelRegistry()
 	r.RegisterClient("client-1", "OpenAI", []*ModelInfo{{ID: "m1", OwnedBy: "team-a", DisplayName: "Model One"}})
@@ -174,11 +110,6 @@ func TestGetAvailableModelsReturnsDeterministicOrderAcrossCacheRebuilds(t *testi
 	r := newTestModelRegistry()
 	r.nowFunc = func() time.Time { return mockNow }
 
-	geminiModels := []*ModelInfo{
-		{ID: "gemini-helium", Name: "models/gemini-helium", OwnedBy: "google"},
-		{ID: "aistudio-helium", OwnedBy: "google"},
-		{ID: "gemini-2.5-pro", Name: "models/gemini-2.5-pro", OwnedBy: "google"},
-	}
 	codexModels := []*ModelInfo{
 		{ID: "gpt-5.6-terra", OwnedBy: "openai"},
 		{ID: "gpt-image-2.6-flare", OwnedBy: "openai"},
@@ -192,32 +123,15 @@ func TestGetAvailableModelsReturnsDeterministicOrderAcrossCacheRebuilds(t *testi
 		{ID: " beta-model ", OwnedBy: "anthropic"},
 	}
 
-	r.RegisterClient("gemini-client", "gemini", geminiModels)
 	r.RegisterClient("codex-client", "codex", codexModels)
 	r.RegisterClient("claude-client", "claude", claudeModels)
 
 	wantIDs := []string{
-		"aistudio-helium",
 		"alpha-model",
 		" beta-model ",
 		"beta-model",
 		"claude-opus-5.6",
 		"codex-auto-review",
-		"gemini-2.5-pro",
-		"gemini-helium",
-		"gpt-5.6-terra",
-		"gpt-image-2.6-flare",
-		"zeta-model",
-	}
-	wantGeminiNames := []string{
-		"aistudio-helium",
-		"alpha-model",
-		" beta-model ",
-		"beta-model",
-		"claude-opus-5.6",
-		"codex-auto-review",
-		"models/gemini-2.5-pro",
-		"models/gemini-helium",
 		"gpt-5.6-terra",
 		"gpt-image-2.6-flare",
 		"zeta-model",
@@ -235,7 +149,7 @@ func TestGetAvailableModelsReturnsDeterministicOrderAcrossCacheRebuilds(t *testi
 	for iter := 0; iter < 20; iter++ {
 		// Simulate periodic credential refresh with an unchanged model set,
 		// which invalidates availableModelsCache.
-		r.RegisterClient("gemini-client", "gemini", geminiModels)
+		r.RegisterClient("codex-client", "codex", codexModels)
 
 		for _, tc := range []struct {
 			handlerType string
@@ -243,7 +157,6 @@ func TestGetAvailableModelsReturnsDeterministicOrderAcrossCacheRebuilds(t *testi
 			want        []string
 		}{
 			{handlerType: "openai", field: "id", want: wantIDs},
-			{handlerType: "gemini", field: "name", want: wantGeminiNames},
 			{handlerType: "claude", field: "id", want: wantIDs},
 			{handlerType: "custom", field: "id", want: wantIDs},
 		} {
@@ -268,13 +181,10 @@ func TestGetAvailableModelsReturnsDeterministicOrderAcrossCacheRebuilds(t *testi
 
 	duringIDs := extractField(r.GetAvailableModels("openai"), "id")
 	wantDuring := []string{
-		"aistudio-helium",
 		"alpha-model",
 		" beta-model ",
 		"beta-model",
 		"claude-opus-5.6",
-		"gemini-2.5-pro",
-		"gemini-helium",
 		"gpt-5.6-terra",
 		"gpt-image-2.6-flare",
 		"zeta-model",

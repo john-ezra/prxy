@@ -100,7 +100,7 @@ func ResolveCatalogAPIKeyConfig[T APIKeyConfigEntry](entries []T, auth *Auth) *T
 	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
 	for i := range entries {
 		entry := entries[i]
-		if strings.TrimSpace(entry.GetAPIKey()) == key && (provider == "claude" || provider == "vertex" || strings.TrimSpace(entry.GetBaseURL()) == "") {
+		if strings.TrimSpace(entry.GetAPIKey()) == key && (provider == "claude" || strings.TrimSpace(entry.GetBaseURL()) == "") {
 			return &entries[i]
 		}
 	}
@@ -130,96 +130,10 @@ func configBaseURLsEqual(a, b string) bool {
 		parsedA.Fragment == parsedB.Fragment
 }
 
-// OpenAICompatConfigEntry identifies a configured OpenAI-compatible provider.
-type OpenAICompatConfigEntry interface {
-	CompatibilityIdentity() (name, baseURL string, disabled bool)
-}
-
-// ResolveOpenAICompatConfig matches execution settings by configuration index,
-// then by the names advertised by the credential.
-func ResolveOpenAICompatConfig[T OpenAICompatConfigEntry](entries []T, auth *Auth, providerKey, compatName string) *T {
-	if indexed := configEntryForAuthIndex(auth, entries); indexed != nil {
-		if _, _, disabled := (*indexed).CompatibilityIdentity(); !disabled {
-			return indexed
-		}
-	}
-	provider := ""
-	if auth != nil {
-		provider = auth.Provider
-	}
-	return resolveNamedCompatibility(entries, providerKey, compatName, provider)
-}
-
-func resolveNamedCompatibility[T OpenAICompatConfigEntry](entries []T, providerKey, compatName, provider string) *T {
-	names := [...]string{strings.TrimSpace(compatName), strings.TrimSpace(providerKey), strings.TrimSpace(provider)}
-	for i := range entries {
-		name, _, disabled := entries[i].CompatibilityIdentity()
-		if disabled {
-			continue
-		}
-		for _, candidate := range names {
-			if candidate != "" && strings.EqualFold(candidate, name) {
-				return &entries[i]
-			}
-		}
-	}
-	return nil
-}
-
-// ResolveCatalogOpenAICompatConfig rejects stale endpoints before publishing
-// models, including when multiple compatibility groups share a display name.
-func ResolveCatalogOpenAICompatConfig[T OpenAICompatConfigEntry](entries []T, auth *Auth, compatName string) *T {
-	if entry := configEntryForAuthIndex(auth, entries); entry != nil {
-		name, base, disabled := (*entry).CompatibilityIdentity()
-		if !disabled && MatchesCatalogCompatibility(name, base, compatName, auth) {
-			return entry
-		}
-	}
-	hasBase := auth != nil && strings.TrimSpace(auth.Attributes["base_url"]) != ""
-	for i := range entries {
-		name, base, disabled := entries[i].CompatibilityIdentity()
-		if disabled {
-			continue
-		}
-		if hasBase {
-			if MatchesCatalogCompatibility(name, base, compatName, auth) {
-				return &entries[i]
-			}
-		} else if strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(compatName)) {
-			return &entries[i]
-		}
-	}
-	return nil
-}
-
-// MatchesCatalogCompatibility applies the same name and endpoint checks to cached catalog entries.
-func MatchesCatalogCompatibility(entryName, entryBaseURL, expectedName string, auth *Auth) bool {
-	entryName = strings.TrimSpace(entryName)
-	expectedName = strings.TrimSpace(expectedName)
-	var attrBase string
-	if auth != nil && auth.Attributes != nil {
-		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
-	}
-	nameMatches := false
-	if entryName != "" && expectedName != "" {
-		nameMatches = strings.EqualFold(entryName, expectedName)
-	} else if entryName == "" && (expectedName == "" || strings.EqualFold(expectedName, "openai-compatibility")) {
-		nameMatches = attrBase != ""
-	}
-	if !nameMatches {
-		return false
-	}
-	if attrBase != "" {
-		return configBaseURLsEqual(entryBaseURL, attrBase)
-	}
-	return true
-}
-
 // ModelAliasSources adapts typed key lists without duplicating the provider
 // selection and compatibility fallback rules in each host.
 type ModelAliasSources struct {
-	Gemini, Interactions, Claude, Codex, XAI, Vertex, Meta func(*Auth) []ModelAliasEntry
-	Compatibility                                          func(*Auth, string, string) []ModelAliasEntry
+	Claude, Codex func(*Auth) []ModelAliasEntry
 }
 
 // KeyModelSource adapts a provider-specific list and its native model type.
@@ -241,25 +155,10 @@ func (sources ModelAliasSources) ForAuth(auth *Auth) []ModelAliasEntry {
 	var lookup func(*Auth) []ModelAliasEntry
 	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
 	switch provider {
-	case "gemini":
-		lookup = sources.Gemini
-	case "gemini-interactions":
-		lookup = sources.Interactions
 	case "claude":
 		lookup = sources.Claude
 	case "codex":
 		lookup = sources.Codex
-	case "xai":
-		lookup = sources.XAI
-	case "vertex":
-		lookup = sources.Vertex
-	case "meta":
-		lookup = sources.Meta
-	default:
-		name := strings.TrimSpace(auth.Attributes["compat_name"])
-		if sources.Compatibility != nil && (name != "" || provider == "openai-compatibility") {
-			return sources.Compatibility(auth, strings.TrimSpace(auth.Attributes["provider_key"]), name)
-		}
 	}
 	if lookup == nil {
 		return nil

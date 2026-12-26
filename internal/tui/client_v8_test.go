@@ -51,11 +51,6 @@ func newV8OnlyManagementServer(t *testing.T) *v8OnlyManagementServer {
 	mux.HandleFunc("/v8/management/config/access/api-keys", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(t, w, []string{"client-key-1"})
 	})
-	mux.HandleFunc("/v8/management/config/api-keys/gemini", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(t, w, []any{
-			map[string]any{"name": "g1", "keys": []any{map[string]any{"api-key": "AIzaSyTestKey01"}}},
-		})
-	})
 	mux.HandleFunc("/v8/management/credentials", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(t, w, map[string]any{"files": []any{map[string]any{"name": "a.json"}}})
 	})
@@ -126,16 +121,6 @@ func TestClient_V8OnlyServer(t *testing.T) {
 		}
 	})
 
-	t.Run("GetGeminiKeys", func(t *testing.T) {
-		keys, err := client.GetGeminiKeys()
-		if err != nil {
-			t.Fatalf("GetGeminiKeys: %v", err)
-		}
-		if len(keys) == 0 {
-			t.Fatalf("expected gemini keys")
-		}
-	})
-
 	t.Run("GetAuthFiles", func(t *testing.T) {
 		files, err := client.GetAuthFiles()
 		if err != nil {
@@ -199,8 +184,6 @@ func TestClient_V0Fallback(t *testing.T) {
 			writeJSON(t, w, map[string]any{"debug": true, "port": 8317})
 		case r.URL.Path == "/v0/management/api-keys":
 			writeJSON(t, w, map[string]any{"api-keys": []string{"k1"}})
-		case r.URL.Path == "/v0/management/gemini-api-key":
-			writeJSON(t, w, map[string]any{"gemini-api-key": []any{map[string]any{"api-key": "G1"}}})
 		case r.URL.Path == "/v0/management/get-auth-status":
 			writeJSON(t, w, map[string]any{"status": "wait"})
 		case r.URL.Path == "/v0/management/logs":
@@ -222,9 +205,6 @@ func TestClient_V0Fallback(t *testing.T) {
 	}
 	if keys, err := client.GetAPIKeys(); err != nil || len(keys) != 1 {
 		t.Fatalf("GetAPIKeys fallback: keys=%v err=%v", keys, err)
-	}
-	if keys, err := client.GetGeminiKeys(); err != nil || len(keys) != 1 {
-		t.Fatalf("GetGeminiKeys fallback: keys=%v err=%v", keys, err)
 	}
 	if status, _, err := client.GetAuthStatus("s"); err != nil || status != "wait" {
 		t.Fatalf("GetAuthStatus fallback: status=%q err=%v", status, err)
@@ -364,47 +344,6 @@ func TestClient_V8APIKeyConditionalWrite(t *testing.T) {
 	}
 }
 
-// TestClient_V8OpenAICompatPreservesGroups verifies openai-compatibility
-// upstream entries are returned intact (name/base-url/prefix kept), not
-// expanded into per-key rows.
-func TestClient_V8OpenAICompatPreservesGroups(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v0/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	mux.HandleFunc("/v8/management/config", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(t, w, map[string]any{})
-	})
-	mux.HandleFunc("/v8/management/config/api-keys/openai-compatibility", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(t, w, []any{
-			map[string]any{
-				"name":     "custom-upstream",
-				"base-url": "https://api.example.com",
-				"prefix":   "cu",
-				"keys": []any{
-					map[string]any{"api-key": "k1"},
-					map[string]any{"api-key": "k2"},
-				},
-			},
-		})
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	client := NewClientWithBaseURL(srv.URL, "secret")
-
-	entries, err := client.GetOpenAICompat()
-	if err != nil {
-		t.Fatalf("GetOpenAICompat: %v", err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 upstream entry, got %d: %v", len(entries), entries)
-	}
-	if getString(entries[0], "name") != "custom-upstream" {
-		t.Fatalf("name lost: %v", entries[0])
-	}
-	if getString(entries[0], "base-url") != "https://api.example.com" {
-		t.Fatalf("base-url lost: %v", entries[0])
-	}
-}
-
 // TestClient_V8Business404NotFallback ensures a resource-level 404 on a
 // reachable v8 route is surfaced to the caller, not silently retried on v0.
 func TestClient_V8Business404NotFallback(t *testing.T) {
@@ -493,48 +432,6 @@ func TestClient_V8DeleteAuthFileBusiness404(t *testing.T) {
 	}
 	if atomic.LoadInt32(&v0Calls) != 0 {
 		t.Fatalf("business 404 delete was retried on v0 (%d calls)", v0Calls)
-	}
-}
-
-// TestClient_V8ProviderKeyNullInheritsGroup verifies a per-key null field
-// inherits the group value, matching v8 semantics.
-func TestClient_V8ProviderKeyNullInheritsGroup(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v0/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	mux.HandleFunc("/v8/management/config", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(t, w, map[string]any{})
-	})
-	mux.HandleFunc("/v8/management/config/api-keys/gemini", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(t, w, []any{
-			map[string]any{
-				"name":      "g1",
-				"prefix":    "grp",
-				"base-url":  "https://g.example.com",
-				"proxy-url": "socks5://p",
-				"keys": []any{
-					map[string]any{"api-key": "k1", "prefix": nil},
-					map[string]any{"api-key": "k2"},
-				},
-			},
-		})
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	client := NewClientWithBaseURL(srv.URL, "secret")
-
-	keys, err := client.GetGeminiKeys()
-	if err != nil {
-		t.Fatalf("GetGeminiKeys: %v", err)
-	}
-	if len(keys) != 2 {
-		t.Fatalf("expected 2 keys, got %v", keys)
-	}
-	// k1 has explicit null prefix -> inherits "grp"; k2 absent prefix -> inherits too.
-	if getString(keys[0], "prefix") != "grp" {
-		t.Fatalf("null prefix did not inherit group: %v", keys[0])
-	}
-	if getString(keys[0], "base-url") != "https://g.example.com" {
-		t.Fatalf("base-url not inherited: %v", keys[0])
 	}
 }
 

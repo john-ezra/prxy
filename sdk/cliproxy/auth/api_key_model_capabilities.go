@@ -16,7 +16,6 @@ const (
 	resolvedAPIKeyModelInfoMetadataKey     = "cliproxy.resolved_api_key_model_info"
 	resolvedCodexOAuthModelInfoMetadataKey = "cliproxy.resolved_codex_oauth_model_info"
 	resolvedHomeModelInfoMetadataKey       = "cliproxy.resolved_home_model_info"
-	resolvedHomeModelOptionsMetadataKey    = "cliproxy.resolved_home_model_options"
 )
 
 type apiKeyModelCapabilityRoute struct {
@@ -33,13 +32,7 @@ type apiKeyModelRoutingSnapshot struct {
 }
 
 func isConfiguredModelRoutingAuth(auth *Auth) bool {
-	if auth != nil && auth.AuthKind() == AuthKindAPIKey {
-		return true
-	}
-	if auth == nil || auth.AuthSourceKind() != AuthSourceConfig || auth.Attributes == nil {
-		return false
-	}
-	return strings.TrimSpace(auth.Attributes["compat_name"]) != ""
+	return auth != nil && auth.AuthKind() == AuthKindAPIKey
 }
 
 func (m *Manager) loadAPIKeyModelRouting() *apiKeyModelRoutingSnapshot {
@@ -72,13 +65,6 @@ func ResolvedModelInfo(req cliproxyexecutor.Request) (*registry.ModelInfo, bool)
 		return modelInfo, true
 	}
 	return ResolvedAPIKeyModelInfo(req)
-}
-
-// ResolvedHomeModelOptions returns the credential model options selected for this attempt.
-// A present but unmatched or empty models list yields zero-value options.
-func ResolvedHomeModelOptions(req cliproxyexecutor.Request) (internalconfig.OpenAICompatibilityModel, bool) {
-	options, ok := req.Metadata[resolvedHomeModelOptionsMetadataKey].(internalconfig.OpenAICompatibilityModel)
-	return options, ok
 }
 
 // CodexAPIKeyModelIsCompat reports whether the selected codex-api-key model has
@@ -127,8 +113,8 @@ func CodexAPIKeyModelIsCompat(cfg *internalconfig.Config, auth *Auth, model stri
 
 // homeAPIKeyModelOptions reads the selected credential's model configuration.
 // A present models list is authoritative, including empty lists and false defaults.
-func homeAPIKeyModelOptions(auth *Auth, model, routeModel string) (internalconfig.OpenAICompatibilityModel, bool) {
-	var empty internalconfig.OpenAICompatibilityModel
+func homeAPIKeyModelOptions(auth *Auth, model, routeModel string) (internalconfig.CodexModel, bool) {
+	var empty internalconfig.CodexModel
 	if auth == nil {
 		return empty, false
 	}
@@ -146,7 +132,7 @@ func homeAPIKeyModelOptions(auth *Auth, model, routeModel string) (internalconfi
 	if errDecode := json.Unmarshal(data, &options); errDecode != nil || len(options.Models) == 0 {
 		return empty, false
 	}
-	var models []internalconfig.OpenAICompatibilityModel
+	var models []internalconfig.CodexModel
 	if errDecode := json.Unmarshal(options.Models, &models); errDecode != nil {
 		return empty, false
 	}
@@ -290,10 +276,6 @@ func attachResolvedHomeModelInfo(req cliproxyexecutor.Request, auth *Auth, route
 	}
 	metadata := make(map[string]any, len(req.Metadata)+2)
 	maps.Copy(metadata, req.Metadata)
-	delete(metadata, resolvedHomeModelOptionsMetadataKey)
-	if configured {
-		metadata[resolvedHomeModelOptionsMetadataKey] = options
-	}
 	req.Metadata = metadata
 	if modelInfo == nil {
 		return req
@@ -361,14 +343,6 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 	}
 	out := make(map[string][]apiKeyModelCapabilityRoute)
 	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
-	case "gemini":
-		if entry := resolveGeminiAPIKeyConfig(cfg, auth); entry != nil {
-			compileConfiguredModelCapabilities(out, entry.Models, "gemini")
-		}
-	case "gemini-interactions":
-		if entry := resolveInteractionsAPIKeyConfig(cfg, auth); entry != nil {
-			compileConfiguredModelCapabilities(out, entry.Models, "interactions")
-		}
 	case "claude":
 		if entry := resolveClaudeAPIKeyConfig(cfg, auth); entry != nil {
 			compileConfiguredModelCapabilities(out, entry.Models, "claude")
@@ -382,39 +356,6 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 					info.SupportConfigurationUpdate = configured.SupportConfigurationUpdate
 				}
 			}
-		}
-	case "xai":
-		if entry := resolveXAIAPIKeyConfig(cfg, auth); entry != nil {
-			compileConfiguredModelCapabilities(out, entry.Models, "xai")
-		}
-	case "vertex":
-		if entry := resolveVertexAPIKeyConfig(cfg, auth); entry != nil {
-			for _, configured := range entry.Models {
-				support := configured.Thinking
-				openAPI := isVertexOpenAPIConfigModel(configured.Name)
-				if configured.OpenAPI != nil {
-					openAPI = *configured.OpenAPI
-				} else if entry.OpenAPI != nil {
-					openAPI = *entry.OpenAPI
-				}
-				if support == nil && openAPI && modelconfig.ResolveModelInfo(configured.Name, "gemini", nil).Thinking == nil {
-					support = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
-				}
-				addConfiguredModelCapability(out, configured.Name, configured.Alias, "gemini", support, false)
-			}
-		}
-	case "meta":
-		if entry := resolveMetaAPIKeyConfig(cfg, auth); entry != nil {
-			compileConfiguredModelCapabilities(out, entry.Models, "meta")
-		}
-	default:
-		providerKey, compatName := "", ""
-		if auth.Attributes != nil {
-			providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
-			compatName = strings.TrimSpace(auth.Attributes["compat_name"])
-		}
-		if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
-			compileOpenAICompatibleModelCapabilities(out, entry.Models)
 		}
 	}
 	if len(out) == 0 {
@@ -434,16 +375,6 @@ func compileConfiguredModelCapabilities[T interface {
 			isCompat = compatModel.GetIsCompat()
 		}
 		addConfiguredModelCapability(out, models[i].GetName(), models[i].GetAlias(), modelType, models[i].GetThinking(), isCompat)
-	}
-}
-
-func compileOpenAICompatibleModelCapabilities(out map[string][]apiKeyModelCapabilityRoute, models []internalconfig.OpenAICompatibilityModel) {
-	for i := range models {
-		support := models[i].Thinking
-		if support == nil && !models[i].Image {
-			support = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
-		}
-		addConfiguredModelCapability(out, models[i].Name, models[i].Alias, "openai-compatibility", support, models[i].IsCompat)
 	}
 }
 
@@ -487,20 +418,4 @@ func addConfiguredModelCapability(out map[string][]apiKeyModelCapabilityRoute, n
 		}
 	}
 	return modelInfo
-}
-
-// isVertexOpenAPIConfigModel recognizes partner models without depending on executors.
-func isVertexOpenAPIConfigModel(model string) bool {
-	base := strings.TrimSpace(thinking.ParseSuffix(model).ModelName)
-	if strings.HasPrefix(strings.ToLower(base), "publishers/") {
-		publisher, tail, ok := strings.Cut(base[len("publishers/"):], "/")
-		if !ok || !strings.HasPrefix(strings.ToLower(tail), "models/") {
-			return false
-		}
-		base = strings.TrimSpace(publisher) + "/" + strings.TrimSpace(tail[len("models/"):])
-	}
-	publisher, name, ok := strings.Cut(base, "/")
-	publisher, name = strings.TrimSpace(publisher), strings.TrimSpace(name)
-	return ok && publisher != "" && name != "" && !strings.Contains(name, "/") &&
-		!strings.EqualFold(publisher, "google") && !strings.EqualFold(publisher, "models") && !strings.EqualFold(publisher, "publishers")
 }

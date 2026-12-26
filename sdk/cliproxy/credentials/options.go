@@ -13,20 +13,10 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-// ApplyGeminiOptions adds the executor options for a configured Gemini key.
-func ApplyGeminiOptions(entry config.GeminiKey, attrs map[string]string) {
-	if entry.AllowVertexSignatures {
-		attrs["allow_vertex_signatures"] = "true"
-	}
-}
-
 // ApplyClaudeAttributes adds the attributes used by standalone config synthesis.
 func ApplyClaudeAttributes(ck config.ClaudeKey, attrs map[string]string) {
 	if ck.RebuildMidSystemMessage {
 		attrs["rebuild_mid_system_message"] = "true"
-	}
-	if ck.NativeToolSearch {
-		attrs["native_tool_search"] = "true"
 	}
 	if profile := strings.ToLower(strings.TrimSpace(ck.FingerprintProfile)); profile != "" {
 		attrs["fingerprint_profile"] = profile
@@ -61,11 +51,6 @@ func ApplyCodexOptions(provider string, entry config.CodexKey, attrs map[string]
 	}
 }
 
-// ApplyCompatibilityOptions projects the effective OpenAI-compatible provider settings.
-func ApplyCompatibilityOptions(supportPromptCacheKey bool, attrs map[string]string) {
-	attrs["support_prompt_cache_key"] = strconv.FormatBool(supportPromptCacheKey)
-}
-
 // ApplyAccountID projects the optional configured logical account identifier
 // without affecting credential identity or routing.
 func ApplyAccountID(accountID string, attrs map[string]string) {
@@ -78,38 +63,6 @@ func ApplyAccountID(accountID string, attrs map[string]string) {
 func ApplyWeight(weight *int, attrs map[string]string) {
 	if weight != nil {
 		attrs[auth.AttributeWeight] = strconv.Itoa(max(0, *weight))
-	}
-}
-
-// ApplyVertexAttributes sets credential-wide routing options. Standalone model
-// routing reads the full config, including aliases that inherit these defaults.
-func ApplyVertexAttributes(compat config.VertexCompatKey, attrs map[string]string) {
-	if compat.OpenAPI != nil {
-		attrs["openapi"] = strconv.FormatBool(*compat.OpenAPI)
-	}
-	if loc := strings.TrimSpace(compat.OpenAPILocation); loc != "" {
-		attrs["openapi_location"] = loc
-	}
-	if compat.StreamFunctionCallArguments {
-		attrs["stream_function_call_arguments"] = "true"
-	}
-	if compat.Interactions != nil && *compat.Interactions {
-		attrs["interactions"] = "true"
-	}
-}
-
-// ApplyVertexOptions also projects model overrides for hosts without the local config.
-func ApplyVertexOptions(compat config.VertexCompatKey, attrs map[string]string) {
-	ApplyVertexAttributes(compat, attrs)
-	if compat.Models != nil {
-		var rules []VertexExecutionRule
-		for _, m := range compat.Models {
-			if m.OpenAPI != nil {
-				rules = append(rules, VertexExecutionRule{Name: m.Name, Alias: m.Alias, OpenAPI: m.OpenAPI})
-			}
-		}
-		// VertexExecutionRule consists solely of JSON scalar fields.
-		_ = writeVertexRules(attrs, rules)
 	}
 }
 
@@ -191,9 +144,8 @@ func ApplyStoredOptions(provider string, options map[string]any, attrs map[strin
 		return fmt.Errorf("encode credential options: %w", err)
 	}
 	var common struct {
-		AccountID             string `json:"account-id"`
-		Weight                *int   `json:"weight"`
-		SupportPromptCacheKey *bool  `json:"support-prompt-cache-key"`
+		AccountID string `json:"account-id"`
+		Weight    *int   `json:"weight"`
 	}
 	if err = json.Unmarshal(data, &common); err != nil {
 		return err
@@ -206,8 +158,8 @@ func ApplyStoredOptions(provider string, options map[string]any, attrs map[strin
 	for field, value := range options {
 		if enabled, ok := value.(bool); ok && !enabled {
 			switch field {
-			case "websockets", "http-to-websockets", "allow-vertex-signatures", "rebuild-mid-system-message", "native-tool-search",
-				"experimental-cch-signing", "stream-function-call-arguments", "interactions":
+			case "websockets", "http-to-websockets", "rebuild-mid-system-message",
+				"experimental-cch-signing":
 				delete(attrs, strings.ReplaceAll(field, "-", "_"))
 			case "alpha-search":
 				delete(attrs, auth.AttributeCodexAlphaSearch)
@@ -221,16 +173,13 @@ func ApplyStoredOptions(provider string, options map[string]any, attrs map[strin
 			ApplyAccountID(trimmed, attrs)
 		}
 	}
-	if common.SupportPromptCacheKey != nil {
-		ApplyCompatibilityOptions(*common.SupportPromptCacheKey, attrs)
-	}
 	ApplyWeight(common.Weight, attrs)
 	if rules, ok := options["request-scoped-errors"]; ok && rules != nil {
 		metadata["request_scoped_errors"] = rules
 	}
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	switch provider {
-	case "codex", "xai", "meta":
+	case "codex":
 		var key config.CodexKey
 		if err = json.Unmarshal(data, &key); err == nil {
 			ApplyCodexOptions(provider, key, attrs)
@@ -239,19 +188,6 @@ func ApplyStoredOptions(provider string, options map[string]any, attrs map[strin
 		var key config.ClaudeKey
 		if err = json.Unmarshal(data, &key); err == nil {
 			ApplyClaudeOptions(key, attrs, metadata)
-		}
-	case "gemini", "gemini-interactions", "interactions":
-		var key config.GeminiKey
-		if err = json.Unmarshal(data, &key); err == nil {
-			ApplyGeminiOptions(key, attrs)
-		}
-	case "vertex":
-		var key config.VertexCompatKey
-		if err = json.Unmarshal(data, &key); err == nil {
-			ApplyVertexOptions(key, attrs)
-			if models, present := options["models"]; present && models == nil {
-				delete(attrs, "vertex_model_openapi")
-			}
 		}
 	}
 	return err

@@ -297,29 +297,11 @@ func syncAuthFileAuthKindAttributeWithState(auth *coreauth.Auth, authKindTouched
 		}
 	}
 	delete(auth.Attributes, coreauth.AttributeAuthKind)
-	if isMetaDCAAuth(auth) {
-		auth.Attributes[coreauth.AttributeAuthKind] = coreauth.AuthKindOAuth
-		return
-	}
 	if kind := auth.AuthKind(); kind != "" {
 		auth.Attributes[coreauth.AttributeAuthKind] = kind
 		return
 	}
 	auth.Attributes[coreauth.AttributeAuthKind] = coreauth.AuthKindOAuth
-}
-
-func isMetaDCAAuth(auth *coreauth.Auth) bool {
-	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "meta") {
-		return false
-	}
-	if auth.Metadata != nil {
-		for _, key := range []string{"dca_token", "dcaToken", "api_key", "access_token"} {
-			if raw, ok := auth.Metadata[key].(string); ok && strings.HasPrefix(strings.TrimSpace(raw), "dca:") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // mergeCredentialHeaders preserves existing keys and treats empty strings as removals.

@@ -50,8 +50,6 @@ func TestPayloadReplaceRejectsAssistant(t *testing.T) {
 		{"claude", "", `{"system":"hero","messages":[{"role":"assistant","content":[{"type":"text","text":"hero"}]}]}`},
 		{"responses", "", `{"instructions":"hero","input":[{"role":"assistant","content":[{"type":"output_text","text":"hero"}]}]}`},
 		{"codex", "", `{"input":[{"role":"assistant","content":"hero"}]}`},
-		{"gemini", "", `{"contents":[{"role":"model","parts":[{"text":"hero"}]}]}`},
-		{"antigravity", "request", `{"request":{"contents":[{"role":"model","parts":[{"text":"hero"}]}]}}`},
 	} {
 		t.Run(tt.protocol, func(t *testing.T) {
 			rule := config.PayloadReplaceRule{
@@ -82,7 +80,6 @@ func TestPayloadReplaceRegexRoles(t *testing.T) {
 		{"claude system", "claude", "", "system", `{"system":[{"type":"text","text":"User-42 hero"}]}`, "system.0.text"},
 		{"responses system", "responses", "", "system", `{"instructions":"User-42 hero"}`, "instructions"},
 		{"codex developer", "codex", "", "developer", `{"input":[{"role":"developer","content":[{"type":"input_text","text":"User-42 hero"}]}]}`, "input.0.content.0.text"},
-		{"antigravity system", "antigravity", "request", "system", `{"request":{"systemInstruction":{"parts":[{"text":"User-42 hero"}]}}}`, "request.systemInstruction.parts.0.text"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rule := config.PayloadReplaceRule{
@@ -121,14 +118,8 @@ func TestPayloadReplaceNativeRoles(t *testing.T) {
 		{"claude missing second system", "claude", "", "system", `{"system":[{"type":"text","text":"hero"},{"type":"text","text":"hero"}]}`, []int{2}, nil},
 		{"claude assistant rejected", "claude", "", "assistant", `{"messages":[{"role":"assistant","content":[{"type":"text","text":"hero"},{"type":"thinking","thinking":"hero","signature":"hero"},{"type":"tool_use","id":"hero","input":{"text":"hero"}}]},{"role":"user","content":[{"type":"tool_result","content":"hero"}]}]}`, nil, nil},
 		{"claude developer not restored", "claude", "", "developer", `{"system":[{"type":"text","text":"hero"}],"messages":[{"role":"user","content":"hero"}]}`, nil, nil},
-		{"gemini system", "gemini", "", "system", `{"systemInstruction":{"parts":[{"text":"hero"},{"text":"hero"}]},"contents":[{"role":"user","parts":[{"text":"hero"}]}]}`, []int{1}, []string{"systemInstruction.parts.0.text", "systemInstruction.parts.1.text"}},
-		{"gemini snake case system", "gemini", "", "system", `{"system_instruction":{"parts":[{"text":"hero"}]}}`, nil, []string{"system_instruction.parts.0.text"}},
-		{"antigravity rooted system", "antigravity", "request", "system", `{"request":{"systemInstruction":{"parts":[{"text":"hero"}]}},"systemInstruction":{"parts":[{"text":"hero"}]}}`, nil, []string{"request.systemInstruction.parts.0.text"}},
-		{"gemini model is not editable", "gemini", "", "assistant", `{"contents":[{"role":"user","parts":[{"text":"hero"}]},{"role":"model","parts":[{"text":"hero","thought":true,"thoughtSignature":"hero"},{"functionCall":{"name":"hero","args":{"text":"hero"}},"text":"hero"},{"functionResponse":{"response":{"text":"hero"}},"text":"hero"},{"inlineData":{"data":"hero"}},{"text":"hero"}]}]}`, nil, nil},
-		{"gemini developer not restored", "gemini", "", "developer", `{"systemInstruction":{"parts":[{"text":"hero"}]}}`, nil, nil},
 		{"responses instructions first", "responses", "", "system", `{"instructions":"hero","input":[{"role":"system","content":[{"type":"input_text","text":"hero"}]},{"role":"developer","content":"hero"}]}`, []int{1}, []string{"instructions"}},
 		{"responses explicit system second", "responses", "", "system", `{"instructions":"hero","input":[{"role":"system","content":[{"type":"input_text","text":"hero"}]}]}`, []int{2}, []string{"input.0.content.0.text"}},
-		{"responses all systems", "meta", "", "system", `{"instructions":"hero","input":[{"role":"system","content":"hero"}]}`, nil, []string{"instructions", "input.0.content"}},
 		{"responses empty instructions still count", "responses", "", "system", `{"instructions":"","input":[{"role":"system","content":"hero"}]}`, []int{2}, []string{"input.0.content"}},
 		{"responses developer excludes instructions", "codex", "", "developer", `{"instructions":"hero","input":[{"role":"system","content":"hero"},{"role":"developer","content":[{"type":"input_text","text":"hero"}]}]}`, nil, []string{"input.1.content.0.text"}},
 		{"responses assistant output text is not editable", "openai-response", "", "assistant", `{"input":[{"type":"reasoning","role":"assistant","content":"hero","encrypted_content":"hero"},{"type":"function_call","role":"assistant","content":"hero","arguments":"hero"},{"type":"function_call_output","role":"assistant","output":"hero"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hero","annotations":[{"text":"hero"}]},{"type":"input_image","image_url":"hero"},{"type":"refusal","refusal":"hero"}]}]}`, []int{1}, nil},

@@ -251,9 +251,9 @@ func TestExecutorAdapterAppliesModelThinkingMetadataWithoutPluginApplier(t *test
 		identifier: provider,
 		execute: func(_ context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, error) {
 			gotReq = req
-			return pluginapi.ExecutorResponse{Payload: []byte(`{"choices":[{"message":{"content":"ok"}}]}`)}, nil
+			return pluginapi.ExecutorResponse{Payload: []byte(`{"type":"message","content":[{"type":"text","text":"ok"}]}`)}, nil
 		},
-	}, []sdktranslator.Format{sdktranslator.FormatOpenAI}, []sdktranslator.Format{sdktranslator.FormatOpenAI})
+	}, []sdktranslator.Format{sdktranslator.FormatClaude}, []sdktranslator.Format{sdktranslator.FormatClaude})
 	adapter.provider = provider
 
 	_, errExecute := adapter.Execute(context.Background(), nil, coreexecutor.Request{
@@ -262,7 +262,7 @@ func TestExecutorAdapterAppliesModelThinkingMetadataWithoutPluginApplier(t *test
 		Payload: []byte(`{"model":"my-model(high)","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`),
 	}, coreexecutor.Options{
 		SourceFormat:   sdktranslator.FormatClaude,
-		ResponseFormat: sdktranslator.FormatOpenAI,
+		ResponseFormat: sdktranslator.FormatClaude,
 	})
 	if errExecute != nil {
 		t.Fatalf("Execute() error = %v", errExecute)
@@ -273,23 +273,23 @@ func TestExecutorAdapterAppliesModelThinkingMetadataWithoutPluginApplier(t *test
 	if got := ojson.GetBytesNoCopy(gotReq.Payload, "model").String(); got != "my-model" {
 		t.Fatalf("payload model = %q, want %q; payload=%s", got, "my-model", gotReq.Payload)
 	}
-	if got := ojson.GetBytesNoCopy(gotReq.Payload, "reasoning_effort").String(); got != "high" {
-		t.Fatalf("payload reasoning_effort = %q, want high; payload=%s", got, gotReq.Payload)
+	if got := ojson.GetBytesNoCopy(gotReq.Payload, "output_config.effort").String(); got != "high" {
+		t.Fatalf("payload output_config.effort = %q, want high; payload=%s", got, gotReq.Payload)
 	}
 
 	_, errNoThinking := adapter.Execute(context.Background(), nil, coreexecutor.Request{
 		Model:   "no-thinking-model",
-		Format:  sdktranslator.FormatOpenAI,
-		Payload: []byte(`{"model":"no-thinking-model","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
+		Format:  sdktranslator.FormatClaude,
+		Payload: []byte(`{"model":"no-thinking-model","thinking":{"type":"adaptive"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`),
 	}, coreexecutor.Options{
-		SourceFormat:   sdktranslator.FormatOpenAI,
-		ResponseFormat: sdktranslator.FormatOpenAI,
+		SourceFormat:   sdktranslator.FormatClaude,
+		ResponseFormat: sdktranslator.FormatClaude,
 	})
 	if errNoThinking != nil {
 		t.Fatalf("Execute(no-thinking-model) error = %v", errNoThinking)
 	}
-	if ojson.GetBytesNoCopy(gotReq.Payload, "reasoning_effort").Exists() {
-		t.Fatalf("expected reasoning_effort to be stripped for non-thinking model; payload=%s", gotReq.Payload)
+	if ojson.GetBytesNoCopy(gotReq.Payload, "output_config.effort").Exists() {
+		t.Fatalf("expected output_config.effort to be stripped for non-thinking model; payload=%s", gotReq.Payload)
 	}
 }
 

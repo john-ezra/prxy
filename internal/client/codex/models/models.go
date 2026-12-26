@@ -167,7 +167,6 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 			if optimizeMultiAgentV2 {
 				entry["multi_agent_version"] = "v2"
 			}
-			applyCodexClientDevinDisplayName(entry, id, model, providersForModel)
 			templateFreeform := entry["apply_patch_tool_type"] == "freeform"
 			applyCodexClientApplyPatchCapability(entry, id, applyPatchCapabilityForModel)
 			applyCodexClientOpenAIGrammarToolCapability(entry, id, model, templateFreeform, grammarToolProvidersForModel, clientVersion)
@@ -182,7 +181,6 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 		applyCPAWebSearchCapability(entry, id, webSearchCapabilityForModel, clientVersion)
 		sanitizeCodexClientReasoningMetadata(entry, clientVersion)
 		applyCodexClientVisibilityOverride(entry, id)
-		applyCodexClientDevinDisplayName(entry, id, model, providersForModel)
 		applyCodexClientApplyPatchCapability(entry, id, applyPatchCapabilityForModel)
 		applyCodexClientOpenAIGrammarToolCapability(entry, id, model, false, grammarToolProvidersForModel, clientVersion)
 		result = append(result, entry)
@@ -313,94 +311,6 @@ func applyCodexClientDisplayName(entry map[string]any, model map[string]any) {
 	if displayName := stringModelValue(model, "display_name"); displayName != "" {
 		entry["display_name"] = displayName
 	}
-}
-
-func applyCodexClientDevinDisplayName(entry map[string]any, id string, model map[string]any, providersForModel ProvidersForModelFunc) {
-	if !isCodexClientDevinModel(id, model, entry, providersForModel) {
-		return
-	}
-	displayName := stringModelValue(entry, "display_name")
-	if displayName == "" {
-		displayName = id
-	}
-	trimmed := strings.TrimSpace(displayName)
-	if strings.HasSuffix(trimmed, " (Devin)") {
-		return
-	}
-	if strings.HasSuffix(strings.ToLower(trimmed), " (devin)") {
-		entry["display_name"] = trimmed[:len(trimmed)-len(" (devin)")] + " (Devin)"
-		return
-	}
-	if strings.HasSuffix(strings.ToLower(trimmed), "(devin)") {
-		entry["display_name"] = strings.TrimSpace(trimmed[:len(trimmed)-len("(devin)")]) + " (Devin)"
-		return
-	}
-	entry["display_name"] = trimmed + " (Devin)"
-}
-
-func isCodexClientDevinModel(id string, model map[string]any, entry map[string]any, providersForModel ProvidersForModelFunc) bool {
-	idLower := strings.ToLower(strings.TrimSpace(id))
-	if strings.HasPrefix(idLower, "devin/") {
-		return true
-	}
-	if idx := strings.Index(idLower, "/"); idx != -1 {
-		rest := idLower[idx+1:]
-		if strings.HasPrefix(rest, "devin/") {
-			return true
-		}
-	}
-	if entry != nil {
-		slugLower := strings.ToLower(strings.TrimSpace(stringModelValue(entry, "slug")))
-		if strings.HasPrefix(slugLower, "devin/") {
-			return true
-		}
-		if idx := strings.Index(slugLower, "/"); idx != -1 {
-			rest := slugLower[idx+1:]
-			if strings.HasPrefix(rest, "devin/") {
-				return true
-			}
-		}
-		if strings.EqualFold(strings.TrimSpace(stringModelValue(entry, "type")), "devin") {
-			return true
-		}
-		if strings.EqualFold(strings.TrimSpace(stringModelValue(entry, "owned_by")), "cognition") {
-			return true
-		}
-	}
-	if model != nil {
-		if strings.EqualFold(strings.TrimSpace(stringModelValue(model, "type")), "devin") {
-			return true
-		}
-		if strings.EqualFold(strings.TrimSpace(stringModelValue(model, "owned_by")), "cognition") {
-			return true
-		}
-	}
-	if info := registry.LookupModelInfo(id); info != nil {
-		if strings.EqualFold(info.Type, "devin") || strings.EqualFold(info.OwnedBy, "cognition") || strings.HasPrefix(strings.ToLower(info.ID), "devin/") {
-			return true
-		}
-	} else if idx := strings.Index(id, "/"); idx != -1 {
-		base := strings.TrimSpace(id[idx+1:])
-		if info := registry.LookupModelInfo(base); info != nil {
-			if strings.EqualFold(info.Type, "devin") || strings.EqualFold(info.OwnedBy, "cognition") || strings.HasPrefix(strings.ToLower(info.ID), "devin/") {
-				return true
-			}
-		}
-	}
-	if providersForModel != nil {
-		providers := providersForModel(id)
-		if len(providers) == 0 && strings.Contains(id, "/") {
-			idx := strings.Index(id, "/")
-			base := strings.TrimSpace(id[idx+1:])
-			providers = providersForModel(base)
-		}
-		for _, p := range providers {
-			if strings.EqualFold(strings.TrimSpace(p), "devin") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func applyCodexClientDescription(entry map[string]any, model map[string]any) {
@@ -713,10 +623,6 @@ func allCodexClientProvidersAre(providers []string, name string) bool {
 	return true
 }
 
-// applyCodexClientSearchToolSupport keeps supports_search_tool only when every
-// route serving the model can close Codex's client tool_search loop: pure Codex
-// template models, or pure Claude models whose every credential supports
-// Anthropic native tool search. Mixed and unknown routes fail closed.
 func applyCodexClientSearchToolSupport(entry map[string]any, id string, templateModel bool, providersForModel ProvidersForModelFunc, toolSearchCapabilityForModel ToolSearchCapabilityForModelFunc) {
 	supportsSearch, _ := entry["supports_search_tool"].(bool)
 	if !supportsSearch {
@@ -731,9 +637,6 @@ func applyCodexClientSearchToolSupport(entry map[string]any, id string, template
 	}
 
 	providers := codexClientModelProviders(id, providersForModel)
-	if allCodexClientProvidersAre(providers, "claude") && toolSearchCapabilityForModel != nil && toolSearchCapabilityForModel(id) {
-		return
-	}
 	if !templateModel || !allCodexClientProvidersAre(providers, "codex") {
 		entry["supports_search_tool"] = false
 	}
@@ -848,14 +751,13 @@ func applyCodexClientVisibilityOverride(entry map[string]any, id string) {
 }
 
 // isCodexClientImageOrVideoModel reports catalog IDs that are not chat models.
-// Speech IDs are included so the Codex client does not offer them as text models.
 func isCodexClientImageOrVideoModel(id string) bool {
 	target := strings.TrimSpace(id)
 	if idx := strings.Index(target, "/"); idx != -1 {
 		target = strings.TrimSpace(target[idx+1:])
 	}
 	switch target {
-	case "grok-imagine-image-quality", "gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6", "grok-imagine-image", "grok-imagine-image-2.0", "grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-preview", "grok-tts", "grok-voice-tts-1.0":
+	case "gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6":
 		return true
 	default:
 		return false

@@ -7,25 +7,6 @@ import (
 func TestParseConfigOAuthRequestScopedErrors(t *testing.T) {
 	const yamlConfig = `
 oauth-request-scoped-errors:
-  vertex:
-    - status: 400
-      match:
-        - "maximum_context_length"
-        - "context_length_exceeded"
-      match-regexr:
-        - "maximum_context_length$"
-        - "^context_length_exceeded"
-      action: "stop"
-  aistudio:
-    - status: 400
-      match:
-        - "invalid_argument"
-      action: "continue"
-  antigravity:
-    - status: 500
-      match:
-        - "internal_server_error"
-      action: "stop-and-cooldown"
   claude:
     - status: 429
       match:
@@ -36,21 +17,6 @@ oauth-request-scoped-errors:
       match:
         - "context_window_exceeded"
       action: "stop"
-  kimi:
-    - status: 400
-      match:
-        - "length_limit"
-      action: "stop"
-  xai:
-    - status: 400
-      match:
-        - "max_tokens_exceeded"
-      action: "stop"
-  meta:
-    - status: 400
-      match:
-        - "context_length_exceeded"
-      action: "stop"
 `
 
 	cfg, err := ParseConfigBytes([]byte(yamlConfig))
@@ -58,20 +24,8 @@ oauth-request-scoped-errors:
 		t.Fatalf("ParseConfigFromBytes failed: %v", err)
 	}
 
-	if len(cfg.OAuthRequestScopedErrors) != 8 {
-		t.Fatalf("cfg.OAuthRequestScopedErrors len = %d, want 8", len(cfg.OAuthRequestScopedErrors))
-	}
-
-	vertexRules, ok := cfg.OAuthRequestScopedErrors["vertex"]
-	if !ok || len(vertexRules) != 1 {
-		t.Fatalf("vertex rules missing or len != 1: %#v", vertexRules)
-	}
-	rule := vertexRules[0]
-	if rule.Status != 400 || rule.Action != "stop" {
-		t.Errorf("unexpected vertex rule: %+v", rule)
-	}
-	if len(rule.Match) != 2 || len(rule.MatchRegexr) != 2 {
-		t.Errorf("unexpected vertex match len: %+v", rule)
+	if len(cfg.OAuthRequestScopedErrors) != 2 {
+		t.Fatalf("cfg.OAuthRequestScopedErrors len = %d, want 2", len(cfg.OAuthRequestScopedErrors))
 	}
 }
 

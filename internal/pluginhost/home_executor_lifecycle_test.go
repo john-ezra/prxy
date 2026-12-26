@@ -55,7 +55,7 @@ func TestHomeExecutorReadinessDuringReplacement(t *testing.T) {
 				return nil, nil
 			})
 			host, cfg := newHomeLifecycleHost(t, previous, replacement)
-			old, errResolve := host.ResolveHomePluginExecutor(homePluginID, "antigravity")
+			old, errResolve := host.ResolveHomePluginExecutor(homePluginID, homePluginProvider)
 			if errResolve != nil {
 				t.Fatal(errResolve)
 			}
@@ -74,10 +74,10 @@ func TestHomeExecutorReadinessDuringReplacement(t *testing.T) {
 			checkReadiness := func(stage string, wantReady bool) coreauth.ProviderExecutor {
 				t.Helper()
 				ready := host.HomeExecutorPlugins()
-				if gotReady := slices.Equal(ready[homePluginID], []string{"antigravity"}); gotReady != wantReady || !wantReady && len(ready) != 0 {
+				if gotReady := slices.Equal(ready[homePluginID], []string{homePluginProvider}); gotReady != wantReady || !wantReady && len(ready) != 0 {
 					t.Fatalf("%s: advertised plugins = %v, want ready = %v", stage, ready, wantReady)
 				}
-				adapter, err := host.ResolveHomePluginExecutor(homePluginID, "antigravity")
+				adapter, err := host.ResolveHomePluginExecutor(homePluginID, homePluginProvider)
 				if (err == nil) != wantReady {
 					t.Fatalf("%s: resolution error = %v, want ready = %v", stage, err, wantReady)
 				}
@@ -85,8 +85,8 @@ func TestHomeExecutorReadinessDuringReplacement(t *testing.T) {
 			}
 			waitHomeLifecycle(t, quiescing, "quiesce RPC")
 			checkReadiness("quiescing", false)
-			auth := homeExecutorTestAuth("selected-token", "existing-project", time.Now().Add(time.Hour))
-			req := coreexecutor.Request{Model: homePluginModel, Payload: []byte(`{}`)}
+			auth := homeExecutorTestAuth("selected-token", time.Now().Add(time.Hour))
+			req := coreexecutor.Request{Model: homePluginModel, Format: sdktranslator.FormatClaude, Payload: []byte(`{}`)}
 			_, errExecute := old.Execute(t.Context(), &auth, req, coreexecutor.Options{})
 			assertHomeExecutorUnavailable(t, errExecute)
 
@@ -137,7 +137,7 @@ func TestHomeExecutorDispatchLifecycleRejections(t *testing.T) {
 				manager.SetConfig(&config.Config{Home: config.HomeConfig{Enabled: true}})
 				manager.SetHomePluginExecutorResolver(host)
 				manager.SetRetryConfig(2, 0, 2)
-				auth := homeExecutorTestAuth("selected-token", "existing-project", time.Now().Add(time.Hour))
+				auth := homeExecutorTestAuth("selected-token", time.Now().Add(time.Hour))
 				auth.ID = fmt.Sprintf("%s-%d", t.Name(), testUsageBarrierID.Add(1))
 				dispatcher := &homeExecutorTestDispatcher{payload: homeExecutorDispatchJSON(t, auth, homePluginID)}
 				registry := executionregistry.New()
@@ -152,7 +152,7 @@ func TestHomeExecutorDispatchLifecycleRejections(t *testing.T) {
 				capture := newTestUsageCapturePlugin("")
 				registerTestUsagePlugin(t, t.Name(), capture)
 				req := coreexecutor.Request{Model: homePluginAlias, Payload: []byte(`{}`)}
-				opts := coreexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, Stream: operation == "stream"}
+				opts := coreexecutor.Options{SourceFormat: sdktranslator.FormatClaude, Stream: operation == "stream"}
 				intercepted := false
 				opts.RequestAfterAuthInterceptor = func(ctx context.Context, _ coreexecutor.RequestAfterAuthInterceptRequest) coreexecutor.RequestAfterAuthInterceptResponse {
 					intercepted = true
@@ -214,7 +214,7 @@ func TestHomeExecutorDispatchLifecycleRejections(t *testing.T) {
 
 func newHomeLifecycleClient(intercept func(string) ([]byte, error)) *lifecycleTestClient {
 	plugin := validTestPlugin(homePluginID)
-	plugin.Capabilities = homeExecutorRecord(&fakeExecutor{}, "antigravity").plugin.Capabilities
+	plugin.Capabilities = homeExecutorRecord(&fakeExecutor{}, homePluginProvider).plugin.Capabilities
 	return &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 		if response, err := intercept(method); response != nil || err != nil {
 			return response, err

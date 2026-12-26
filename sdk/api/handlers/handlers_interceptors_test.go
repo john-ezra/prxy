@@ -1865,7 +1865,7 @@ func TestResponseInterceptRequest_SetsKindAcrossAuthManagerAndModelListPaths(t *
 
 	t.Run("auth_manager_count_tokens", func(t *testing.T) {
 		model := "handler-interceptor-kind-count"
-		executor := &interceptorCaptureExecutor{}
+		executor := &interceptorCaptureExecutor{provider: "claude"}
 		handler := newInterceptorHandler(t, model, executor, &sdkconfig.SDKConfig{})
 		var capturedReq pluginapi.ResponseInterceptRequest
 		handler.SetPluginHost(&handlerInterceptorTestHost{

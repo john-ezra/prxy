@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,9 +17,8 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
-	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 func (m *Manager) SetPluginScheduler(scheduler PluginScheduler) {
@@ -142,7 +140,6 @@ type requiredAuthKindContextKey struct{}
 type credentialPolicyContextKey struct{}
 
 type authSelectionEligibility struct {
-	decisions                 bool
 	requiredKind              string
 	credentialPolicy          string
 	disallowFreeAuth          bool
@@ -202,7 +199,6 @@ func (m *Manager) HasImageGenerationEnabledOverride() bool {
 
 func authSelectionEligibilityForRequest(ctx context.Context, opts cliproxyexecutor.Options) authSelectionEligibility {
 	eligibility := authSelectionEligibility{
-		decisions:                 opts.SourceFormat == translator.FormatOpenAIDecisions,
 		disallowFreeAuth:          disallowFreeAuthFromMetadata(opts.Metadata),
 		requireImageGeneration:    requireImageGenerationFromMetadata(opts.Metadata),
 		globalImageGenDisabledAll: globalDisableImageGenerationAllFromMetadata(opts.Metadata),
@@ -240,30 +236,7 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 	if e.disallowsForImageGeneration(auth) {
 		return false
 	}
-	return auth.allowsModelProtocol(model, e.decisions)
-}
-
-// DecisionsProvidersForModel resolves the public name against each credential's own routes.
-func (m *Manager) DecisionsProvidersForModel(model string) []string {
-	if m == nil || strings.TrimSpace(model) == "" {
-		return nil
-	}
-	reg := registry.GetGlobalRegistry()
-	eligibility := authSelectionEligibilityForRequest(nil, cliproxyexecutor.Options{SourceFormat: translator.FormatOpenAIDecisions})
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	var providers []string
-	for _, auth := range m.auths {
-		if isAuthDisabled(auth) || !eligibility.allows(auth, model) {
-			continue
-		}
-		provider := executorKeyFromAuth(auth)
-		if _, ok := m.executorLocked(provider); ok && m.authSupportsRouteModel(reg, auth, model) && !slices.Contains(providers, provider) {
-			providers = append(providers, provider)
-		}
-	}
-	slices.Sort(providers)
-	return providers
+	return true
 }
 
 func (e authSelectionEligibility) imageGenerationDisabledError() error {
@@ -275,9 +248,6 @@ func (e authSelectionEligibility) imageGenerationDisabledError() error {
 }
 
 func (e authSelectionEligibility) noCandidateError(tried map[string]struct{}, skippedImageGenDisabled bool) error {
-	if e.decisions && len(tried) == 0 {
-		return &Error{Code: "model_not_found", Message: "no account supports /v1/decisions for the requested model", HTTPStatus: http.StatusNotFound}
-	}
 	if e.requireImageGeneration && len(tried) == 0 && (e.globalImageGenDisabledAll || skippedImageGenDisabled) {
 		return e.imageGenerationDisabledError()
 	}
@@ -412,17 +382,8 @@ func (m *Manager) ReconcileRegistryModelStates(ctx context.Context, authID strin
 			cooldownRecordsBefore = m.cooldownStateRecordsForAuthLocked(auth, now)
 		}
 
-		isCopilot := isCopilotAuth(auth)
 		for retry := 0; retry < 10; retry++ {
 			supportedModels, regEpoch = globalReg.GetModelsAndEpochForClient(authID)
-			// Before the first Copilot publication there is no catalog to reconcile against.
-			if isCopilot && regEpoch == 0 && len(supportedModels) == 0 {
-				if globalReg.ClientRegistrationEpoch(authID) != regEpoch {
-					continue
-				}
-				snapshot = auth.Clone()
-				break
-			}
 			candidateAuth := &Auth{
 				ID:          auth.ID,
 				Prefix:      auth.Prefix,
@@ -532,54 +493,9 @@ func isSameUnderlyingModelSpelling(a, b string) bool {
 	return ca == cb || strings.HasPrefix(ca, cb) || strings.HasPrefix(cb, ca)
 }
 
-func isCopilotAuth(auth *Auth) bool {
-	return auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "copilot")
-}
-
-func (m *Manager) buildPublishedModelMigrationMaps(auth *Auth, supportedModels []*registry.ModelInfo) (authoritativeTargets, routeToTarget map[string]string) {
-	authoritativeTargets = make(map[string]string, len(supportedModels))
-	routeToTarget = make(map[string]string, len(supportedModels))
-	providerPrefix := strings.ToLower(strings.TrimSpace(auth.Provider)) + "/"
-	isCopilot := isCopilotAuth(auth)
-	// Unsuffixed provider-qualified state keys are source IDs, even when a new alias
-	// reuses one. Other legacy keys can still follow exact published routes.
-	isLegacyKey := func(key string) bool {
-		return !strings.HasPrefix(key, providerPrefix) || thinking.ParseSuffix(key).HasSuffix
-	}
-	for _, model := range supportedModels {
-		if model == nil || strings.TrimSpace(model.ID) == "" {
-			continue
-		}
-		routeID := strings.TrimSpace(model.ID)
-		targetKey := publishedSourceModelID(model.SourceModelID, model.MetadataModelID, isCopilot)
-		if targetKey == "" && !isCopilot {
-			targetKey = m.selectionModelKeyForAuth(auth, routeID)
-		}
-		if targetKey == "" {
-			targetKey = routeID
-		}
-		if nativeID, qualified := strings.CutPrefix(targetKey, providerPrefix); qualified {
-			legacyLookup := strings.ToLower(nativeID)
-			if _, exists := routeToTarget[legacyLookup]; !exists {
-				routeToTarget[legacyLookup] = targetKey
-			}
-		}
-		authoritativeTargets[strings.ToLower(targetKey)] = targetKey
-		if routeLookup := strings.ToLower(routeID); isLegacyKey(routeLookup) {
-			routeToTarget[routeLookup] = targetKey
-		}
-	}
-	return authoritativeTargets, routeToTarget
-}
-
 func (m *Manager) buildAliasMigrationMapsLocked(auth *Auth, supportedModels []*registry.ModelInfo, fromExplicitReconcile bool) (map[string]string, map[string]string) {
 	if m == nil || auth == nil {
 		return nil, nil
-	}
-	if isCopilotAuth(auth) || (m.usesPublishedModelRoutes(auth) && slices.ContainsFunc(supportedModels, func(model *registry.ModelInfo) bool {
-		return model != nil && model.SourceModelID != ""
-	})) {
-		return m.buildPublishedModelMigrationMaps(auth, supportedModels)
 	}
 
 	allRegistered := make(map[string]struct{}, len(supportedModels))
@@ -676,14 +592,8 @@ func (m *Manager) resolveMarkResultModelKeyLocked(auth *Auth, modelKey, routeMod
 	if authTarget := authoritativeTargets[lookupKey]; authTarget != "" {
 		return authTarget
 	}
-	if m.usesPublishedModelRoutes(auth) {
-		key := PublishedFeedbackModel(auth.Provider, canonicalModel, auth.ModelStates, supportedModels, func(info *registry.ModelInfo) (string, string) { return info.SourceModelID, info.MetadataModelID })
-		if !sameCanonicalModelKey(key, canonicalModel) {
-			return key
-		}
-	}
 	targetKey := routeToTarget[lookupKey]
-	if targetKey == "" && !isCopilotAuth(auth) && !m.usesPublishedModelRoutes(auth) {
+	if targetKey == "" {
 		targetKey = m.selectionModelKeyForAuth(auth, canonicalModel)
 	}
 	if targetLookup := modelStateLookupKey(auth, targetKey); targetKey != "" && lookupKey != targetLookup {
@@ -701,11 +611,6 @@ func (m *Manager) migrateAuthAliasModelStatesLocked(auth *Auth, supportedModels 
 	}
 	if m != nil && !fromExplicitReconcile && len(supportedModels) == 0 && auth.ID != "" {
 		supportedModels = registry.GetGlobalRegistry().GetModelsForClient(auth.ID)
-	}
-	isCopilot := isCopilotAuth(auth)
-	useConfigFallback := !isCopilot && !m.usesPublishedModelRoutes(auth)
-	if isCopilot && len(supportedModels) == 0 {
-		return false
 	}
 	changed := normalizeModelStates(auth)
 	if m == nil || len(auth.ModelStates) == 0 {
@@ -739,7 +644,7 @@ func (m *Manager) migrateAuthAliasModelStatesLocked(auth *Auth, supportedModels 
 			continue
 		}
 		targetKey := routeToTarget[routeLookup]
-		if targetKey == "" && useConfigFallback {
+		if targetKey == "" {
 			targetKey = m.selectionModelKeyForAuth(auth, stateKey)
 		}
 		targetLookup := modelStateLookupKey(auth, targetKey)
@@ -1264,14 +1169,13 @@ func (m *Manager) transientlyUnavailableSessionAffinityAuthIDs(ctx context.Conte
 	if _, weighted := affinity.fallback.(*WeightedRoundRobinSelector); weighted {
 		affinityCandidates = positiveWeightAuths(affinityCandidates)
 	}
-	cfg := m.runtimeConfigSnapshot()
 	var authIDs map[string]struct{}
 	for _, candidate := range affinityCandidates {
 		if candidate == nil || candidate.ID == "" {
 			continue
 		}
 		checkModel := m.selectionModelForAuth(candidate, routeModel)
-		if !isAuthBlockedByQuotaOrAuthForAntigravityRequest(ctx, candidate, routeModel, checkModel, opts, cfg, now, opts.Headers) {
+		if !isAuthBlockedByQuotaOrAuthForModelForRequest(ctx, candidate, checkModel, now, opts.Headers) {
 			if authIDs == nil {
 				authIDs = make(map[string]struct{}, len(affinityCandidates))
 			}
@@ -1697,10 +1601,6 @@ func (m *Manager) authSupportsRouteModel(registryRef *registry.ModelRegistry, au
 	if registryRef == nil || auth == nil {
 		return true
 	}
-	if m.usesPublishedModelRoutes(auth) {
-		route := publishedModelRouteForAuth(registryRef, auth, routeModel)
-		return strings.TrimSpace(routeModel) == "" || route.ID != ""
-	}
 	exactRouteModel := strings.TrimSpace(routeModel)
 	routeKey := canonicalModelKey(routeModel)
 	if routeKey == "" {
@@ -1716,10 +1616,17 @@ func (m *Manager) authSupportsRouteModel(registryRef *registry.ModelRegistry, au
 	return selectionKey != "" && !sameCanonicalModelKey(selectionKey, routeKey) && registryRef.ClientSupportsModel(auth.ID, selectionKey)
 }
 
-func (m *Manager) normalizeProviders(providers []string) []string {
-	if len(providers) == 0 {
-		return nil
+// Filter mixed model aliases before scheduling. Home resolves the actual provider later.
+func checkProviderFormat(provider string, source sdktranslator.Format) error {
+	if provider == "codex" && source == sdktranslator.FormatClaude ||
+		provider == "claude" && (source == sdktranslator.FormatOpenAIResponse || source == sdktranslator.FormatCodex || source == registry.OpenAIImageModelType) {
+		return &Error{HTTPStatus: http.StatusBadRequest, Code: "invalid_request_error", Message: "model is not available on this endpoint"}
 	}
+	return nil
+}
+
+func (m *Manager) normalizeProviders(providers []string, source sdktranslator.Format) ([]string, error) {
+	var mismatch error
 	result := make([]string, 0, len(providers))
 	seen := make(map[string]struct{}, len(providers))
 	for _, provider := range providers {
@@ -1730,10 +1637,20 @@ func (m *Manager) normalizeProviders(providers []string) []string {
 		if _, ok := seen[p]; ok {
 			continue
 		}
+		if err := checkProviderFormat(p, source); err != nil {
+			mismatch = err
+			continue
+		}
 		seen[p] = struct{}{}
 		result = append(result, p)
 	}
-	return result
+	if len(result) != 0 {
+		return result, nil
+	}
+	if mismatch != nil {
+		return nil, mismatch
+	}
+	return nil, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 }
 
 // AvailableProviders returns the set of provider keys that currently have at least one
@@ -2151,9 +2068,6 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 			return 0, true
 		}
 		if retryAfter := retryAfterFromError(err); retryAfter != nil {
-			if isAntigravityRetryDelayCeilingExceeded(attemptProviderFromError(err), retryAfter) {
-				return 0, false
-			}
 			if *retryAfter < 0 || (*retryAfter > 0 && (maxWait <= 0 || *retryAfter > maxWait)) {
 				return 0, false
 			}
@@ -2168,9 +2082,6 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 			return 0, false
 		}
 		retryAfter := retryAfterFromError(err)
-		if isAntigravityRetryDelayCeilingExceeded(attemptProviderFromError(err), retryAfter) {
-			return 0, false
-		}
 		if retryAfter == nil || *retryAfter <= 0 || (maxWait <= 0 || *retryAfter > maxWait) {
 			return 0, false
 		}
@@ -2178,18 +2089,6 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 	}
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
 	pinnedAuthID := pinnedAuthIDFromMetadata(opts.Metadata)
-	if committedID := committedAntigravityCredentialID(ctx); committedID != "" {
-		if pinnedAuthID != "" && pinnedAuthID != committedID {
-			return 0, false
-		}
-		pinnedAuthID = committedID
-	}
-	if filtered, restricted := m.filterSignedAntigravityFailoverProviders(ctx, providers); restricted {
-		if len(filtered) == 0 {
-			return 0, false
-		}
-		providers = filtered
-	}
 	if affinity, ok := m.Selector().(*SessionAffinitySelector); ok && affinity != nil && affinity.rebindNeverForModel(model) {
 		var authErr *Error
 		if errors.As(err, &authErr) && authErr != nil && authErr.Code == "session_auth_unavailable" {
@@ -2485,14 +2384,7 @@ func (m *Manager) GetExecutionSessionAuthByID(sessionID string, authID string) (
 
 func canonicalSchedulingProvider(key string) string {
 	lower := strings.ToLower(strings.TrimSpace(key))
-	switch lower {
-	case "kimi.com":
-		return "kimi"
-	case "kimi.ai":
-		return "kimi-ai"
-	default:
-		return lower
-	}
+	return lower
 }
 
 func (m *Manager) executorLocked(provider string) (ProviderExecutor, bool) {
@@ -2506,12 +2398,6 @@ func (m *Manager) executorLocked(provider string) (ProviderExecutor, bool) {
 		lowerProvider := strings.ToLower(provider)
 		if lowerProvider != provider {
 			executor, okExecutor = m.executors[lowerProvider]
-		}
-	}
-	if !okExecutor {
-		switch strings.ToLower(provider) {
-		case "kimi-ai", "kimi.ai", "kimi.com":
-			executor, okExecutor = m.executors["kimi"]
 		}
 	}
 	if !okExecutor || executor == nil {
@@ -2646,24 +2532,6 @@ func (m *Manager) routeAwareSelectionRequired(auth *Auth, routeModel string) boo
 	if auth == nil || strings.TrimSpace(routeModel) == "" {
 		return false
 	}
-	if m.usesPublishedModelRoutes(auth) {
-		if isCopilotAuth(auth) {
-			// Copilot's suffix validation and exact plugin routes require per-credential selection.
-			return true
-		}
-		registryRef := registry.GetGlobalRegistry()
-		route := publishedModelRouteForAuth(registryRef, auth, routeModel)
-		if route.ID == "" {
-			// An exact route with a suffix can still put this credential in the base-model shard.
-			return slices.ContainsFunc(registryRef.GetModelsForClient(auth.ID), func(model *registry.ModelInfo) bool {
-				return model != nil && sameCanonicalModelKey(model.ID, routeModel)
-			})
-		}
-		if route.SourceModelID != "" {
-			// The base-model shard can handle routes whose public and state keys agree.
-			return thinking.ParseSuffix(route.ID).HasSuffix || !sameCanonicalModelKey(route.SourceModelID, routeModel)
-		}
-	}
 	return !sameCanonicalModelKey(m.selectionModelForAuth(auth, routeModel), routeModel)
 }
 
@@ -2674,58 +2542,16 @@ func requestAwareCredSelectionRequired(ctx context.Context, auth *Auth, clientHe
 	return !IsCodexUseSIWCForRequest(ctx, auth, clientHeaders...)
 }
 
-func setAntigravityKeepaliveMetadata(opts *cliproxyexecutor.Options, isKeepalive bool) {
-	if opts == nil {
-		return
-	}
-	if isKeepalive {
-		opts.EnsureMetadata()
-		opts.Metadata[antigravityKeepaliveMetadataKey] = true
-		return
-	}
-	if opts.Metadata != nil {
-		delete(opts.Metadata, antigravityKeepaliveMetadataKey)
-	}
-}
-
-func isUnboundKeepaliveError(err error) bool {
-	if err == nil {
-		return false
-	}
-	var authErr *Error
-	return errors.As(err, &authErr) && authErr != nil && authErr.Code == "auth_not_found" && authErr.HTTPStatus == http.StatusNotFound
-}
-
-func (m *Manager) rejectUnboundAntigravityKeepalive(providers []string, opts cliproxyexecutor.Options) error {
-	if isCountTokensOperationMetadata(opts.Metadata) {
-		return nil
-	}
-	if !cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) {
-		return nil
-	}
-	if !hasAntigravityProvider(providers) {
-		return nil
-	}
-	if _, hasAffinity := m.Selector().(*SessionAffinitySelector); hasAffinity {
-		return nil
-	}
-	return unboundKeepaliveError()
-}
-
 func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, opts cliproxyexecutor.Options, tried map[string]struct{}) (*Auth, ProviderExecutor, error) {
 	if m.HomeEnabled() {
 		clearSchedulerSelectionID(opts.Metadata)
 		auth, exec, _, err := m.pickNextViaHome(ctx, model, opts, tried)
 		return auth, exec, err
 	}
-	if errKeepalive := m.rejectUnboundAntigravityKeepalive([]string{provider}, opts); errKeepalive != nil {
-		return nil, nil, errKeepalive
-	}
 
 	opts.EnsureMetadata()
 	clearSchedulerSelectionID(opts.Metadata)
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = provider
-	setAntigravityKeepaliveMetadata(&opts, !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider([]string{provider}))
 
 	pinnedAuthID := pinnedAuthIDFromMetadata(opts.Metadata)
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
@@ -2798,8 +2624,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		}
 		candidates = append(candidates, candidate)
 	}
-	isAntigravityKeepalive := !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider([]string{provider})
-	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (!pluginSchedulerActive || isAntigravityKeepalive)
+	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model)) && (!pluginSchedulerActive)
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
 		m.mu.RUnlock()
 		return nil, nil, eligibility.noCandidateError(tried, skippedImageGenDisabled)
@@ -2836,9 +2661,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		excluded map[string]struct{}
 		errPick  error
 	)
-	if !isAntigravityKeepalive {
-		selected, handled, excluded, errPick = m.pickViaPluginScheduler(ctx, pluginScheduler, provider, []string{provider}, model, opts, tried, available)
-	}
+	selected, handled, excluded, errPick = m.pickViaPluginScheduler(ctx, pluginScheduler, provider, []string{provider}, model, opts, tried, available)
 	effectiveTried := mergeTriedAuthIDs(tried, excluded)
 	if errPick != nil {
 		m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, effectiveTried, errPick)
@@ -2926,7 +2749,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		}
 		selected, errPick = selector.Pick(selectorCtx, provider, selectionArgForSelector(selector, model), opts, selectorAuths)
 		if errPick != nil {
-			if isAuthNotFoundError(errPick) && !isUnboundKeepaliveError(errPick) {
+			if isAuthNotFoundError(errPick) {
 				if errAvailable != nil {
 					errPick = errAvailable
 				} else if len(candidates) == 0 {
@@ -3143,14 +2966,10 @@ func (m *Manager) pickNext(ctx context.Context, provider, model string, opts cli
 		auth, exec, _, err := m.pickNextViaHome(ctx, model, opts, tried)
 		return auth, exec, err
 	}
-	if errKeepalive := m.rejectUnboundAntigravityKeepalive([]string{provider}, opts); errKeepalive != nil {
-		return nil, nil, errKeepalive
-	}
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = provider
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = model
-	setAntigravityKeepaliveMetadata(&opts, !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider([]string{provider}))
 
-	if opts.SourceFormat == translator.FormatOpenAIDecisions || m.hasPluginScheduler() || !m.useSchedulerFastPath() {
+	if m.hasPluginScheduler() || !m.useSchedulerFastPath() {
 		return m.pickNextLegacy(ctx, provider, model, opts, tried)
 	}
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
@@ -3213,7 +3032,7 @@ func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []
 	if m.HomeEnabled() {
 		return m.hasAlternativeHomeTargetForModel(ctx, model, opts, excludedAuthID)
 	}
-	normalized := m.normalizeProviders(providers)
+	normalized, _ := m.normalizeProviders(providers, opts.SourceFormat)
 	providerSet := make(map[string]struct{}, len(normalized))
 	for _, provider := range normalized {
 		p := canonicalSchedulingProvider(provider)
@@ -3273,14 +3092,10 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		clearSchedulerSelectionID(opts.Metadata)
 		return m.pickNextViaHome(ctx, model, opts, tried)
 	}
-	if errKeepalive := m.rejectUnboundAntigravityKeepalive(providers, opts); errKeepalive != nil {
-		return nil, nil, "", errKeepalive
-	}
 
 	opts.EnsureMetadata()
 	clearSchedulerSelectionID(opts.Metadata)
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = "mixed"
-	setAntigravityKeepaliveMetadata(&opts, !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider(providers))
 
 	pinnedAuthID := pinnedAuthIDFromMetadata(opts.Metadata)
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
@@ -3369,8 +3184,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		}
 		candidates = append(candidates, candidate)
 	}
-	isAntigravityKeepalive := !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider(providers)
-	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (!pluginSchedulerActive || isAntigravityKeepalive)
+	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model)) && (!pluginSchedulerActive)
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
 		m.mu.RUnlock()
 		return nil, nil, "", eligibility.noCandidateError(tried, skippedImageGenDisabled)
@@ -3407,9 +3221,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		excluded map[string]struct{}
 		errPick  error
 	)
-	if !isAntigravityKeepalive {
-		selected, handled, excluded, errPick = m.pickViaPluginScheduler(ctx, pluginScheduler, "mixed", providers, model, opts, tried, available)
-	}
+	selected, handled, excluded, errPick = m.pickViaPluginScheduler(ctx, pluginScheduler, "mixed", providers, model, opts, tried, available)
 	effectiveTried := mergeTriedAuthIDs(tried, excluded)
 	if errPick != nil {
 		m.warnLogAuthUnavailable(ctx, providers, model, opts, effectiveTried, errPick)
@@ -3522,7 +3334,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		}
 		selected, errPick = selector.Pick(selectorCtx, "mixed", selectionArgForSelector(selector, model), opts, selectorAuths)
 		if errPick != nil {
-			if isAuthNotFoundError(errPick) && !isUnboundKeepaliveError(errPick) {
+			if isAuthNotFoundError(errPick) {
 				if errAvailable != nil {
 					errPick = errAvailable
 				} else if len(candidates) == 0 {
@@ -3540,9 +3352,6 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		return nil, nil, "", &Error{Code: "auth_not_found", Message: "selector returned no auth"}
 	}
 	providerKey := canonicalSchedulingProvider(executorKeyFromAuth(selected))
-	if isAntigravityKeepalive && providerKey != "antigravity" {
-		return nil, nil, "", unboundKeepaliveError()
-	}
 	executor, okExecutor := m.Executor(providerKey)
 	if !okExecutor {
 		return nil, nil, "", &Error{Code: "executor_not_found", Message: "executor not registered"}
@@ -3565,14 +3374,10 @@ func (m *Manager) pickNextMixed(ctx context.Context, providers []string, model s
 	if m.HomeEnabled() {
 		return m.pickNextViaHome(ctx, model, opts, tried)
 	}
-	if errKeepalive := m.rejectUnboundAntigravityKeepalive(providers, opts); errKeepalive != nil {
-		return nil, nil, "", errKeepalive
-	}
 	opts.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey] = "mixed"
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = model
-	setAntigravityKeepaliveMetadata(&opts, !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider(providers))
 
-	if opts.SourceFormat == translator.FormatOpenAIDecisions || m.hasPluginScheduler() || !m.useSchedulerFastPath() {
+	if m.hasPluginScheduler() || !m.useSchedulerFastPath() {
 		return m.pickNextMixedLegacy(ctx, providers, model, opts, tried)
 	}
 

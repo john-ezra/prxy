@@ -86,61 +86,6 @@ func extractSummaryConfigFromGetter(get func(string) ojson.Result, normalized st
 		if config, ok := claudeSummaryConfigFromGetter(get, "thinking.display"); ok {
 			return config
 		}
-	case "gemini":
-		if config, ok := firstSummaryBoolConfigFromGetter(get, []string{
-			"generationConfig.thinkingConfig.includeThoughts",
-			"generationConfig.thinkingConfig.include_thoughts",
-			"generationConfig.thinking_config.include_thoughts",
-			"generationConfig.thinking_config.includeThoughts",
-			"generation_config.thinking_config.include_thoughts",
-			"generation_config.thinking_config.includeThoughts",
-			"generation_config.thinkingConfig.include_thoughts",
-			"generation_config.thinkingConfig.includeThoughts",
-		}); ok {
-			return config
-		}
-	case "antigravity":
-		if config, ok := firstSummaryBoolConfigFromGetter(get, []string{
-			"request.generationConfig.thinkingConfig.includeThoughts",
-			"request.generationConfig.thinkingConfig.include_thoughts",
-			"request.generationConfig.thinking_config.includeThoughts",
-			"request.generationConfig.thinking_config.include_thoughts",
-			"request.generation_config.thinkingConfig.includeThoughts",
-			"request.generation_config.thinkingConfig.include_thoughts",
-			"request.generation_config.thinking_config.includeThoughts",
-			"request.generation_config.thinking_config.include_thoughts",
-		}); ok {
-			return config
-		}
-	case "interactions":
-		for _, path := range []string{
-			"generation_config.thinking_summaries",
-			"generation_config.thinkingSummaries",
-			"generationConfig.thinking_summaries",
-			"generationConfig.thinkingSummaries",
-		} {
-			if config, ok := interactionsSummaryConfigFromGetter(get, path); ok {
-				return config
-			}
-		}
-		// Existing Interactions translators accept the OpenAI-style top-level
-		// compatibility object. Keep the official generation_config selector
-		// authoritative when both are present.
-		if config, ok := interactionsSummaryConfigFromGetter(get, "reasoning.summary"); ok {
-			return config
-		}
-		if config, ok := firstSummaryBoolConfigFromGetter(get, []string{
-			"generation_config.thinking_config.include_thoughts",
-			"generation_config.thinking_config.includeThoughts",
-			"generation_config.thinkingConfig.include_thoughts",
-			"generation_config.thinkingConfig.includeThoughts",
-			"generationConfig.thinking_config.include_thoughts",
-			"generationConfig.thinking_config.includeThoughts",
-			"generationConfig.thinkingConfig.include_thoughts",
-			"generationConfig.thinkingConfig.includeThoughts",
-		}); ok {
-			return config
-		}
 	}
 
 	return SummaryConfig{}
@@ -226,13 +171,8 @@ func CanRepresentSummaryConfigForModelDoc(doc *ojson.Doc, format, model string, 
 	}
 	enabled := config.Mode == SummaryEnabled
 	switch normalized {
-	case "gemini", "antigravity", "interactions":
-		return true
 	case "openai-response", "codex":
 		return enabled
-	case "openai":
-		return doc.Get("reasoning.exclude").IsBool() || doc.Get("include_reasoning").IsBool() ||
-			doc.Get("reasoning.enabled").IsBool() || extractExplicitSummaryNonBoolOpenAIFromGetter(doc.Get)
 	case "claude":
 		if claudeThinkingAcceptsDisplayFromGetter(doc.Get) {
 			return true
@@ -264,37 +204,6 @@ func CanRepresentSummaryConfigForModelDoc(doc *ojson.Doc, format, model string, 
 	}
 }
 
-func extractExplicitSummaryNonBoolOpenAIFromGetter(get func(string) ojson.Result) bool {
-	for _, path := range []string{
-		"extra_body.google.thinking_config.include_thoughts",
-		"extra_body.google.thinking_config.includeThoughts",
-		"extra_body.google.thinkingConfig.include_thoughts",
-		"extra_body.google.thinkingConfig.includeThoughts",
-		"extra_body.extra_body.google.thinking_config.include_thoughts",
-		"extra_body.extra_body.google.thinking_config.includeThoughts",
-		"google.thinking_config.include_thoughts",
-		"google.thinking_config.includeThoughts",
-		"thinking.includeThoughts",
-		"thinking.include_thoughts",
-		"reasoning.includeThoughts",
-		"reasoning.include_thoughts",
-		"generationConfig.thinkingConfig.includeThoughts",
-		"generationConfig.thinkingConfig.include_thoughts",
-		"generation_config.thinking_config.include_thoughts",
-		"generation_config.thinking_config.includeThoughts",
-	} {
-		if _, ok := summaryBoolConfigFromGetter(get, path); ok {
-			return true
-		}
-	}
-	for _, path := range []string{"reasoning.summary", "reasoning.generate_summary"} {
-		if _, ok := responsesSummaryConfigFromGetter(get, path); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // applySummaryConfigForModel uses the resolved model definition when execution
 // selected a configured API-key model whose capability is not globally visible.
 func applySummaryConfigForModel(body []byte, format, model string, modelInfo *registry.ModelInfo, config SummaryConfig) []byte {
@@ -324,8 +233,6 @@ func applySummaryConfigForProviderDoc(doc *ojson.Doc, docValid bool, format, mod
 	enabled := config.Mode == SummaryEnabled
 	modified := false
 	switch normalized {
-	case "openai":
-		return applyOpenAIChatSummaryConfigDoc(doc, provider, enabled)
 	case "claude":
 		if enabled && !doc.Get("thinking.type").Exists() {
 			if enableClaudeThinkingForSummaryDoc(doc, model, modelInfo) {
@@ -343,77 +250,6 @@ func applySummaryConfigForProviderDoc(doc *ojson.Doc, docValid bool, format, mod
 			}
 		}
 		if doc.Set("thinking.display", value) == nil {
-			modified = true
-		}
-	case "gemini":
-		if doc.Set("generationConfig.thinkingConfig.includeThoughts", enabled) == nil {
-			modified = true
-		}
-		if cleanupSummaryAliasFieldsDoc(doc, []string{
-			"generationConfig.thinkingConfig.include_thoughts",
-			"generationConfig.thinking_config.include_thoughts",
-			"generationConfig.thinking_config.includeThoughts",
-			"generation_config.thinking_config.include_thoughts",
-			"generation_config.thinking_config.includeThoughts",
-			"generation_config.thinkingConfig.include_thoughts",
-			"generation_config.thinkingConfig.includeThoughts",
-		}, []string{
-			"generationConfig.thinking_config",
-			"generation_config.thinking_config",
-			"generation_config.thinkingConfig",
-			"generation_config",
-		}) {
-			modified = true
-		}
-	case "antigravity":
-		if doc.Set("request.generationConfig.thinkingConfig.includeThoughts", enabled) == nil {
-			modified = true
-		}
-		if cleanupSummaryAliasFieldsDoc(doc, []string{
-			"request.generationConfig.thinkingConfig.include_thoughts",
-			"request.generationConfig.thinking_config.includeThoughts",
-			"request.generationConfig.thinking_config.include_thoughts",
-			"request.generation_config.thinkingConfig.includeThoughts",
-			"request.generation_config.thinkingConfig.include_thoughts",
-			"request.generation_config.thinking_config.includeThoughts",
-			"request.generation_config.thinking_config.include_thoughts",
-		}, []string{
-			"request.generationConfig.thinking_config",
-			"request.generation_config.thinkingConfig",
-			"request.generation_config.thinking_config",
-			"request.generation_config",
-		}) {
-			modified = true
-		}
-	case "interactions":
-		// Google Interactions only accepts auto or none. OpenAI's concise and
-		// detailed selectors therefore collapse to the supported enabled value.
-		value := "none"
-		if enabled {
-			value = "auto"
-		}
-		if doc.Set("generation_config.thinking_summaries", value) == nil {
-			modified = true
-		}
-		if cleanupSummaryAliasFieldsDoc(doc, []string{
-			"generation_config.thinkingSummaries",
-			"generationConfig.thinking_summaries",
-			"generationConfig.thinkingSummaries",
-			"generation_config.thinking_config.include_thoughts",
-			"generation_config.thinking_config.includeThoughts",
-			"generation_config.thinkingConfig.include_thoughts",
-			"generation_config.thinkingConfig.includeThoughts",
-			"generationConfig.thinking_config.include_thoughts",
-			"generationConfig.thinking_config.includeThoughts",
-			"generationConfig.thinkingConfig.include_thoughts",
-			"generationConfig.thinkingConfig.includeThoughts",
-		}, []string{
-			"generation_config.thinking_config",
-			"generation_config.thinkingConfig",
-			"generationConfig.thinking_config",
-			"generationConfig.thinkingConfig",
-			"generationConfig",
-		}) {
 			modified = true
 		}
 	case "openai-response", "codex":
@@ -443,44 +279,11 @@ func applySummaryConfigForProviderDoc(doc *ojson.Doc, docValid bool, format, mod
 	return modified
 }
 
-func cleanupSummaryAliasFieldsDoc(doc *ojson.Doc, fieldPaths []string, containers []string) bool {
-	modified := false
-	deletedPaths := make([]string, 0, len(fieldPaths))
-	for _, path := range fieldPaths {
-		if doc.Get(path).Exists() && doc.Delete(path) == nil {
-			modified = true
-			deletedPaths = append(deletedPaths, path)
-		}
-	}
-	if len(deletedPaths) == 0 {
-		return false
-	}
-	for _, container := range containers {
-		prefix := container + "."
-		touched := false
-		for _, deleted := range deletedPaths {
-			if strings.HasPrefix(deleted, prefix) {
-				touched = true
-				break
-			}
-		}
-		if !touched {
-			continue
-		}
-		if node := doc.Get(container); node.Exists() && node.IsObject() && len(node.Map()) == 0 {
-			if doc.Delete(container) == nil {
-				modified = true
-			}
-		}
-	}
-	return modified
-}
-
 // summaryFormatSupported reports whether a protocol carries summary visibility
 // intent that this package can read or write.
 func summaryFormatSupported(format string) bool {
 	switch format {
-	case "openai", "openai-response", "codex", "claude", "gemini", "antigravity", "interactions":
+	case "openai", "openai-response", "codex", "claude":
 		return true
 	default:
 		return false
@@ -501,36 +304,6 @@ func claudeThinkingAcceptsDisplayFromGetter(get func(string) ojson.Result) bool 
 	default:
 		return false
 	}
-}
-
-func applyOpenAIChatSummaryConfigDoc(doc *ojson.Doc, provider string, enabled bool) bool {
-	modified := false
-	if isOpenRouterProvider(provider) || doc.Get("reasoning.exclude").IsBool() {
-		if doc.Set("reasoning.exclude", !enabled) == nil {
-			modified = true
-		}
-	}
-	if doc.Get("include_reasoning").IsBool() {
-		if doc.Set("include_reasoning", enabled) == nil {
-			modified = true
-		}
-	}
-	return modified
-}
-
-func isOpenRouterProvider(provider string) bool {
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider == "openrouter" {
-		return true
-	}
-	for _, part := range strings.FieldsFunc(provider, func(r rune) bool {
-		return r == '-' || r == '_' || r == '/' || r == '.' || r == ':'
-	}) {
-		if part == "openrouter" {
-			return true
-		}
-	}
-	return false
 }
 
 func extractOpenAIExplicitSummaryConfigFromGetter(get func(string) ojson.Result) (SummaryConfig, bool) {
@@ -587,15 +360,6 @@ func extractOpenAIExplicitSummaryConfigFromGetter(get func(string) ojson.Result)
 	return SummaryConfig{}, false
 }
 
-func firstSummaryBoolConfigFromGetter(get func(string) ojson.Result, paths []string) (SummaryConfig, bool) {
-	for _, path := range paths {
-		if config, ok := summaryBoolConfigFromGetter(get, path); ok {
-			return config, true
-		}
-	}
-	return SummaryConfig{}, false
-}
-
 func summaryBoolConfigFromGetter(get func(string) ojson.Result, path string) (SummaryConfig, bool) {
 	switch value := get(path); value.Type {
 	case ojson.True:
@@ -639,21 +403,6 @@ func claudeSummaryConfigFromGetter(get func(string) ojson.Result, path string) (
 	case "summarized", "updates":
 		return SummaryConfig{Mode: SummaryEnabled, Detail: "auto"}, true
 	case "omitted":
-		return SummaryConfig{Mode: SummaryDisabled}, true
-	default:
-		return SummaryConfig{}, false
-	}
-}
-
-func interactionsSummaryConfigFromGetter(get func(string) ojson.Result, path string) (SummaryConfig, bool) {
-	value := get(path)
-	if value.Type != ojson.String {
-		return SummaryConfig{}, false
-	}
-	switch strings.ToLower(strings.TrimSpace(value.String())) {
-	case "auto":
-		return SummaryConfig{Mode: SummaryEnabled, Detail: "auto"}, true
-	case "none":
 		return SummaryConfig{Mode: SummaryDisabled}, true
 	default:
 		return SummaryConfig{}, false

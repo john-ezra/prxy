@@ -114,18 +114,18 @@ func (e *compactionCaptureExecutor) HttpRequest(_ context.Context, _ *coreauth.A
 
 func TestModelRouterReceivesAltAndCompactionHooksTrackScopedNestedExecution(t *testing.T) {
 	manager := coreauth.NewManager(nil, nil, nil)
-	execStub := &compactionCaptureExecutor{provider: "claude"}
+	execStub := &compactionCaptureExecutor{provider: "codex"}
 	manager.RegisterExecutor(execStub)
 	auth := &coreauth.Auth{
-		ID:       "compaction-hooks-claude-auth-1",
-		Provider: "claude",
+		ID:       "compaction-hooks-codex-auth-1",
+		Provider: "codex",
 		Status:   coreauth.StatusActive,
 		Metadata: map[string]any{"email": "compaction@example.com"},
 	}
 	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 		t.Fatalf("Register() error = %v", errRegister)
 	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "claude-sonnet-5"}})
+	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "gpt-5.5"}})
 	t.Cleanup(func() {
 		registry.GetGlobalRegistry().UnregisterClient(auth.ID)
 	})
@@ -139,7 +139,7 @@ func TestModelRouterReceivesAltAndCompactionHooksTrackScopedNestedExecution(t *t
 		return pluginapi.ModelRouteResponse{
 			Handled:    true,
 			TargetKind: pluginapi.ModelRouteTargetProvider,
-			Target:     "claude",
+			Target:     "codex",
 		}, true
 	}
 	handler.SetModelRouterHost(host)
@@ -158,7 +158,7 @@ func TestModelRouterReceivesAltAndCompactionHooksTrackScopedNestedExecution(t *t
 		}, true
 	}
 
-	_, _, errMsg := handler.ExecuteWithAuthManager(outerCtx, "openai-response", "claude-sonnet-5", []byte(`{"model":"claude-sonnet-5","input":"hi"}`), "responses/compact")
+	_, _, errMsg := handler.ExecuteWithAuthManager(outerCtx, "openai-response", "gpt-5.5", []byte(`{"model":"gpt-5.5","input":"hi"}`), "responses/compact")
 	if errMsg != nil {
 		t.Fatalf("ExecuteWithAuthManager() err = %+v", errMsg)
 	}
@@ -177,8 +177,8 @@ func TestModelRouterReceivesAltAndCompactionHooksTrackScopedNestedExecution(t *t
 	host.compactFn = func(callCtx context.Context, req pluginapi.CompactionRequest, _ string) (pluginapi.CompactionResponse, bool) {
 		_, nestedErr := handler.ExecuteModel(callCtx, ModelExecutionRequest{
 			EntryProtocol:           "openai-response",
-			Model:                   "claude-sonnet-5",
-			Body:                    []byte(`{"model":"claude-sonnet-5","input":"summarize"}`),
+			Model:                   "gpt-5.5",
+			Body:                    []byte(`{"model":"gpt-5.5","input":"summarize"}`),
 			SkipInterceptorPluginID: "only-compaction-plugin",
 		})
 		if nestedErr != nil {
@@ -191,7 +191,7 @@ func TestModelRouterReceivesAltAndCompactionHooksTrackScopedNestedExecution(t *t
 		}, true
 	}
 
-	_, _, errMsg2 := handler.ExecuteWithAuthManager(context.Background(), "openai-response", "claude-sonnet-5", []byte(`{"model":"claude-sonnet-5","input":"hi"}`), "responses/compact")
+	_, _, errMsg2 := handler.ExecuteWithAuthManager(context.Background(), "openai-response", "gpt-5.5", []byte(`{"model":"gpt-5.5","input":"hi"}`), "responses/compact")
 	if errMsg2 != nil {
 		t.Fatalf("ExecuteWithAuthManager(nested) err = %+v", errMsg2)
 	}
@@ -204,7 +204,7 @@ func TestModelRouterReceivesAltAndCompactionHooksTrackScopedNestedExecution(t *t
 	}
 
 	// Case 3: Streaming path attaches CompactionHooks and cloneExecutionPoolOptions clears it.
-	streamCh, _, errCh := handler.ExecuteStreamWithAuthManager(context.Background(), "openai-response", "claude-sonnet-5", []byte(`{"model":"claude-sonnet-5","stream":true,"input":"hi"}`), "")
+	streamCh, _, errCh := handler.ExecuteStreamWithAuthManager(context.Background(), "openai-response", "gpt-5.5", []byte(`{"model":"gpt-5.5","stream":true,"input":"hi"}`), "")
 	for range streamCh {
 	}
 	for range errCh {

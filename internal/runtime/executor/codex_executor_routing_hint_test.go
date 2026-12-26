@@ -57,83 +57,6 @@ func codexAPIKeyTestAuth(baseURL string) *cliproxyauth.Auth {
 	}
 }
 
-// A Claude Messages request with speed=fast (Claude Code Fast Mode) must reach
-// the ChatGPT Codex backend the way native Codex 0.155 sends Fast: the body
-// carries service_tier=priority and the routing hint names the same tier.
-func TestCodexExecutorRoutingHintCarriesRequestedTier(t *testing.T) {
-	const fastClaude = `{"model":"gpt-5.5","max_tokens":64,"speed":"fast","messages":[{"role":"user","content":"hi"}]}`
-	const plainClaude = `{"model":"gpt-5.5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`
-	const aliasedClaude = `{"model":"client-alias","max_tokens":64,"speed":"fast","messages":[{"role":"user","content":"hi"}]}`
-
-	cases := []struct {
-		name     string
-		apiKey   bool
-		stream   bool
-		model    string
-		payload  string
-		wantHint string
-		wantTier string
-	}{
-		{name: "oauth stream fast", stream: true, payload: fastClaude, wantHint: "model=gpt-5.5;tier=priority", wantTier: "priority"},
-		{name: "oauth non-stream fast", stream: false, payload: fastClaude, wantHint: "model=gpt-5.5;tier=priority", wantTier: "priority"},
-		{name: "oauth stream alias and thinking suffix", stream: true, model: "gpt-5.5(low)", payload: aliasedClaude, wantHint: "model=gpt-5.5;tier=priority", wantTier: "priority"},
-		{name: "oauth non-stream alias and thinking suffix", model: "gpt-5.5(low)", payload: aliasedClaude, wantHint: "model=gpt-5.5;tier=priority", wantTier: "priority"},
-		{name: "oauth stream standard", stream: true, payload: plainClaude, wantHint: "model=gpt-5.5"},
-		{name: "api key keeps body tier without hint", apiKey: true, stream: true, payload: fastClaude, wantTier: "priority"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var captured capturedCodexRequest
-			server := newCodexRoutingHintServer(t, &captured)
-			defer server.Close()
-
-			auth := codexOAuthTestAuth(server.URL)
-			if tc.apiKey {
-				auth = codexAPIKeyTestAuth(server.URL)
-			}
-			executor := NewCodexExecutor(&config.Config{})
-			model := tc.model
-			if model == "" {
-				model = "gpt-5.5"
-			}
-			req := cliproxyexecutor.Request{Model: model, Payload: []byte(tc.payload)}
-			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude"), Stream: tc.stream}
-
-			if tc.stream {
-				result, err := executor.ExecuteStream(context.Background(), auth, req, opts)
-				if err != nil {
-					t.Fatalf("ExecuteStream error: %v", err)
-				}
-				for chunk := range result.Chunks {
-					if chunk.Err != nil {
-						t.Fatalf("stream chunk error: %v", chunk.Err)
-					}
-				}
-			} else if _, err := executor.Execute(context.Background(), auth, req, opts); err != nil {
-				t.Fatalf("Execute error: %v", err)
-			}
-
-			if captured.model.Type != ojson.String || captured.model.String() != "gpt-5.5" {
-				t.Fatalf("body model = %s, want gpt-5.5", captured.model.Raw)
-			}
-			if tc.wantHint == "" {
-				if captured.hasHint {
-					t.Fatalf("routing hint = %q, want header absent", captured.routingHint)
-				}
-			} else if captured.routingHint != tc.wantHint {
-				t.Fatalf("routing hint = %q, want %q", captured.routingHint, tc.wantHint)
-			}
-			if tc.wantTier == "" {
-				if captured.serviceTier.Exists() {
-					t.Fatalf("body service_tier = %s, want absent", captured.serviceTier.Raw)
-				}
-			} else if captured.serviceTier.String() != tc.wantTier {
-				t.Fatalf("body service_tier = %q, want %q", captured.serviceTier.String(), tc.wantTier)
-			}
-		})
-	}
-}
-
 func TestCodexExecutorCompactRoutingHintCarriesRequestedTier(t *testing.T) {
 	var captured capturedCodexRequest
 	server := newCodexRoutingHintServer(t, &captured)
@@ -161,33 +84,6 @@ func TestCodexExecutorCompactRoutingHintCarriesRequestedTier(t *testing.T) {
 	}
 	if captured.routingHint != "model="+captured.model.String()+";tier="+captured.serviceTier.String() {
 		t.Fatalf("routing hint = %q, does not match body model %q and tier %q", captured.routingHint, captured.model.String(), captured.serviceTier.String())
-	}
-}
-
-func TestCodexExecutorOperatorRoutingHintRuleWins(t *testing.T) {
-	var captured capturedCodexRequest
-	server := newCodexRoutingHintServer(t, &captured)
-	defer server.Close()
-
-	auth := codexOAuthTestAuth(server.URL)
-	auth.Attributes["header:X-Codex-Routing-Hint"] = "model=operator-pinned"
-	clientHeaders := http.Header{}
-	clientHeaders.Set(codexRoutingHintHeader, "model=gpt-5.4-client")
-	executor := NewCodexExecutor(&config.Config{})
-	result, err := executor.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
-		Model:   "gpt-5.5",
-		Payload: []byte(`{"model":"gpt-5.5","max_tokens":64,"speed":"fast","messages":[{"role":"user","content":"hi"}]}`),
-	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("claude"), Stream: true, Headers: clientHeaders})
-	if err != nil {
-		t.Fatalf("ExecuteStream error: %v", err)
-	}
-	for chunk := range result.Chunks {
-		if chunk.Err != nil {
-			t.Fatalf("stream chunk error: %v", chunk.Err)
-		}
-	}
-	if captured.routingHint != "model=operator-pinned" {
-		t.Fatalf("routing hint = %q, want operator rule value", captured.routingHint)
 	}
 }
 

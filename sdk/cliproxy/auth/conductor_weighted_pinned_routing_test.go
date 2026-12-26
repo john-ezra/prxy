@@ -12,16 +12,13 @@ import (
 )
 
 func TestManagerWeightedPinsShareCreditsWithoutAffinity(t *testing.T) {
-	for _, scenario := range []string{"single", "mixed-single", "mixed-providers", "lower-priority", "websocket", "http-pin", "mixed-single-websocket", "xai-websocket", "mixed-single-xai"} {
+	for _, scenario := range []string{"single", "mixed-single", "mixed-providers", "lower-priority", "websocket", "http-pin", "mixed-single-websocket"} {
 		t.Run(scenario, func(t *testing.T) {
 			weighted := &WeightedRoundRobinSelector{}
 			manager := NewManager(nil, weighted, nil)
 			const model = "weighted-pin-routing"
 			providers := []string{"codex"}
-			if scenario == "xai-websocket" || scenario == "mixed-single-xai" {
-				providers[0] = "xai"
-			}
-			mixed := scenario == "mixed-single" || scenario == "mixed-providers" || scenario == "mixed-single-websocket" || scenario == "mixed-single-xai"
+			mixed := scenario == "mixed-single" || scenario == "mixed-providers" || scenario == "mixed-single-websocket"
 			if scenario == "mixed-providers" {
 				providers = append(providers, "openai")
 			}
@@ -37,7 +34,7 @@ func TestManagerWeightedPinsShareCreditsWithoutAffinity(t *testing.T) {
 				auths = append(auths, &Auth{ID: t.Name() + "-higher", Provider: providers[0], Attributes: map[string]string{"priority": "1"}})
 			}
 			ctx := t.Context()
-			if scenario == "websocket" || scenario == "http-pin" || scenario == "mixed-single-websocket" || scenario == "xai-websocket" || scenario == "mixed-single-xai" {
+			if scenario == "websocket" || scenario == "http-pin" || scenario == "mixed-single-websocket" {
 				ctx = cliproxyexecutor.WithDownstreamWebsocket(ctx)
 				a.Attributes["websockets"] = "true"
 				b.Attributes["websockets"] = "true"

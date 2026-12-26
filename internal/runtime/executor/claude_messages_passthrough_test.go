@@ -220,14 +220,6 @@ func TestClaudeExecutor_AnthropicEmptyTextBlocks(t *testing.T) {
 		}
 	})
 
-	t.Run("translated content", func(t *testing.T) {
-		req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"contents":[{"role":"user","parts":[{"text":""},{"text":"hello"}]}]}`)}
-		body, _ := captureClaudeIssue7000(t, NewClaudeExecutor(&config.Config{}), directClaudeAPIKeyAuth(), req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}, "Execute")
-		if ojson.GetBytes(body, "messages.0.content.#").Int() != 1 || ojson.GetBytes(body, "messages.0.content.0.text").String() != "hello" {
-			t.Fatalf("translated content = %s", ojson.GetBytes(body, "messages").Raw)
-		}
-	})
-
 	t.Run("third-party gateway", func(t *testing.T) {
 		auth := directClaudeAPIKeyAuth()
 		auth.Attributes["base_url"] = "https://gateway.example.com"

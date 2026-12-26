@@ -3,13 +3,11 @@ package registry
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,7 +24,6 @@ func TestCatalogFetcherSources(t *testing.T) {
 	}{
 		{"general", embeddedModelsJSON, validateCatalogBytes},
 		{"codex", embeddedCodexClientModelsJSON, ValidateCodexClientModelsJSON},
-		{"devin", embeddedDevinModelsJSON, validateDevinCatalogBytes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var officialHits atomic.Int32
@@ -135,11 +132,9 @@ func TestCatalogRefreshKeepsLastValidData(t *testing.T) {
 func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	oldModels := getModels()
 	oldCodex, _ := GetCodexClientModelsSnapshot()
-	oldDevin, _ := GetDevinModelsSnapshot()
 	oldModelsURLs := modelsURLs
 	oldGeneralPublish := generalCatalogUpdater.publish
 	oldCodexPublish := codexCatalogUpdater.publish
-	oldDevinPublish := devinCatalogUpdater.publish
 	catalogRuntime.Lock()
 	oldCtx, oldLocal, oldSources, oldHome := catalogRuntime.ctx, catalogRuntime.local, catalogRuntime.sources, catalogRuntime.home
 	catalogRuntime.Unlock()
@@ -162,7 +157,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 		modelsCatalogStore.data = oldModels
 		modelsCatalogStore.mu.Unlock()
 		_, _ = loadCodexClientModelsFromBytes(oldCodex, "restore")
-		_, _ = loadDevinModelsFromBytes(oldDevin, "restore")
 		SetLocalModelCatalogs(oldLocal)
 		generalCatalogUpdater.mu.Lock()
 		if generalCatalogUpdater.cancel != nil {
@@ -182,15 +176,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 		codexCatalogUpdater.source = ""
 		codexCatalogUpdater.publish = oldCodexPublish
 		codexCatalogUpdater.mu.Unlock()
-		devinCatalogUpdater.mu.Lock()
-		if devinCatalogUpdater.cancel != nil {
-			devinCatalogUpdater.cancel()
-		}
-		devinCatalogUpdater.cancel = nil
-		devinCatalogUpdater.ctx = nil
-		devinCatalogUpdater.source = ""
-		devinCatalogUpdater.publish = oldDevinPublish
-		devinCatalogUpdater.mu.Unlock()
 		modelsURLs = oldModelsURLs
 		catalogRuntime.Lock()
 		catalogRuntime.ctx = oldCtx
@@ -204,7 +189,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 
 	generalPublished := make(chan struct{}, 8)
 	codexPublished := make(chan struct{}, 8)
-	devinPublished := make(chan struct{}, 8)
 	generalCatalogUpdater.mu.Lock()
 	generalCatalogUpdater.publish = func(data []byte) ([]string, error) {
 		changed, errPub := oldGeneralPublish(data)
@@ -229,18 +213,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 		return changed, errPub
 	}
 	codexCatalogUpdater.mu.Unlock()
-	devinCatalogUpdater.mu.Lock()
-	devinCatalogUpdater.publish = func(data []byte) ([]string, error) {
-		changed, errPub := oldDevinPublish(data)
-		if errPub == nil {
-			select {
-			case devinPublished <- struct{}{}:
-			default:
-			}
-		}
-		return changed, errPub
-	}
-	devinCatalogUpdater.mu.Unlock()
 
 	var generalPayload atomic.Value
 	generalPayload.Store(embeddedModelsJSON)
@@ -258,23 +230,13 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	}))
 	defer codexSrv.Close()
 
-	var devinPayload atomic.Value
-	devinPayload.Store(embeddedDevinModelsJSON)
-	var devinHits atomic.Int32
-	devinSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		devinHits.Add(1)
-		_, _ = w.Write(devinPayload.Load().([]byte))
-	}))
-	defer devinSrv.Close()
-
 	SetLocalModelCatalogs(false)
 	sources := CatalogSources{
 		Catalog:      generalSrv.URL,
 		CodexCatalog: codexSrv.URL,
-		DevinCatalog: devinSrv.URL,
 	}
 	StartModelCatalogUpdaters(ctx, sources, false)
-	for _, ch := range []<-chan struct{}{generalPublished, codexPublished, devinPublished} {
+	for _, ch := range []<-chan struct{}{generalPublished, codexPublished} {
 		select {
 		case <-ch:
 		case <-time.After(5 * time.Second):
@@ -304,7 +266,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	generalPayload.Store(mutatedGeneralBytes)
-	devinPayload.Store([]byte(`{"devin":[{"id":"devin/on-demand-7039","display_name":"Devin On-Demand 7039"}]}`))
 
 	cbMu.Lock()
 	notified = nil
@@ -314,11 +275,11 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	if errRefresh != nil {
 		t.Fatalf("RefreshModelCatalogs failed: %v", errRefresh)
 	}
-	if res.Catalog != generalSrv.URL || res.CodexCatalog != codexSrv.URL || res.DevinCatalog != devinSrv.URL {
+	if res.Catalog != generalSrv.URL || res.CodexCatalog != codexSrv.URL {
 		t.Fatalf("unexpected sources in result: %+v", res)
 	}
-	if !slices.Contains(res.ChangedProviders, "claude") || !slices.Contains(res.ChangedProviders, "devin") {
-		t.Fatalf("changed_providers = %v, want claude and devin", res.ChangedProviders)
+	if !slices.Contains(res.ChangedProviders, "claude") {
+		t.Fatalf("changed_providers = %v, want claude", res.ChangedProviders)
 	}
 	foundClaude := false
 	for _, m := range GetStaticModelDefinitionsByChannel("claude") {
@@ -329,9 +290,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	}
 	if !foundClaude {
 		t.Fatal("expected claude-on-demand-7039 to be present after on-demand refresh")
-	}
-	if LookupDevinModel("devin/on-demand-7039") == nil {
-		t.Fatal("expected devin/on-demand-7039 to be present after on-demand refresh")
 	}
 	cbMu.Lock()
 	gotNotified := append([][]string(nil), notified...)
@@ -345,15 +303,14 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	UpdateModelCatalogSources(CatalogSources{}, true)
 	generalBefore := generalHits.Load()
 	codexBefore := codexHits.Load()
-	devinBefore := devinHits.Load()
 	policyRes, errPolicy := RefreshModelCatalogs(ctx)
 	if errPolicy != nil {
 		t.Fatalf("RefreshModelCatalogs under local+Home policy failed: %v", errPolicy)
 	}
-	if policyRes.Catalog != "disabled" || policyRes.CodexCatalog != embeddedCatalogSource || policyRes.DevinCatalog != "disabled" {
+	if policyRes.Catalog != "disabled" || policyRes.CodexCatalog != embeddedCatalogSource {
 		t.Fatalf("unexpected policy sources: %+v", policyRes)
 	}
-	if generalHits.Load() != generalBefore || codexHits.Load() != codexBefore || devinHits.Load() != devinBefore {
+	if generalHits.Load() != generalBefore || codexHits.Load() != codexBefore {
 		t.Fatal("RefreshModelCatalogs performed remote fetch for disabled or embedded catalogs")
 	}
 
@@ -437,80 +394,14 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 		t.Fatalf("slow periodic refresh overwrote fresh on-demand catalog: got %q", currentPublished)
 	}
 
-	// Verify credential notification fires immediately when one catalog publishes even if another is still fetching.
-	for _, ch := range []chan struct{}{generalPublished, codexPublished, devinPublished} {
-		for len(ch) > 0 {
-			<-ch
-		}
-	}
-	blockCodex, releaseCodex := make(chan struct{}), make(chan struct{})
-	var releaseCodexOnce sync.Once
-	releaseCodexFn := func() {
-		releaseCodexOnce.Do(func() {
-			close(releaseCodex)
-		})
-	}
-	var blockCodexActive atomic.Bool
-	codexBlockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if blockCodexActive.CompareAndSwap(true, false) {
-			close(blockCodex)
-			<-releaseCodex
-		}
-		_, _ = w.Write(embeddedCodexClientModelsJSON)
-	}))
-	defer codexBlockSrv.Close()
-	defer releaseCodexFn()
-
 	SetLocalModelCatalogs(false)
-	UpdateModelCatalogSources(CatalogSources{
-		Catalog:      generalSrv.URL,
-		CodexCatalog: codexBlockSrv.URL,
-		DevinCatalog: devinSrv.URL,
-	}, false)
-	for _, ch := range []<-chan struct{}{generalPublished, codexPublished, devinPublished} {
-		select {
-		case <-ch:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for updated catalog publication")
-		}
-	}
-
-	devinNotified := make(chan struct{}, 1)
-	refreshCallbackMu.Lock()
-	refreshCallback = func(providers []string) {
-		if slices.Contains(providers, "devin") {
-			select {
-			case devinNotified <- struct{}{}:
-			default:
-			}
-		}
-	}
-	refreshCallbackMu.Unlock()
-
-	devinPayload.Store([]byte(`{"devin":[{"id":"devin/immediate-notify-7039","display_name":"Devin Immediate Notify 7039"}]}`))
-	blockCodexActive.Store(true)
-	refreshDone := make(chan error, 1)
-	go func() {
-		_, errAll := RefreshModelCatalogs(ctx)
-		refreshDone <- errAll
-	}()
-	<-blockCodex
-	select {
-	case <-devinNotified:
-	case <-time.After(5 * time.Second):
-		t.Fatal("credential notification was blocked by another catalog's in-flight fetch")
-	}
-	releaseCodexFn()
-	if errAll := <-refreshDone; errAll != nil {
-		t.Fatalf("RefreshModelCatalogs failed: %v", errAll)
-	}
 
 	// Verify default source fallback reports the actual candidate URL that succeeded.
 	brokenPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer brokenPrimary.Close()
-	for _, ch := range []chan struct{}{generalPublished, codexPublished, devinPublished} {
+	for _, ch := range []chan struct{}{generalPublished, codexPublished} {
 		for len(ch) > 0 {
 			<-ch
 		}
@@ -519,7 +410,6 @@ func TestRefreshModelCatalogsOnDemand(t *testing.T) {
 	UpdateModelCatalogSources(CatalogSources{
 		Catalog:      "",
 		CodexCatalog: codexSrv.URL,
-		DevinCatalog: devinSrv.URL,
 	}, false)
 	for _, ch := range []<-chan struct{}{generalPublished, codexPublished} {
 		select {
@@ -681,342 +571,4 @@ func TestCatalogFetcherTimesOutStalledPrimaryAndFailsOver(t *testing.T) {
 			t.Fatal("fetch did not abort promptly when parent context was canceled")
 		}
 	})
-}
-
-func TestReadCatalogSourceProxyHandling(t *testing.T) {
-	t.Run("configured_http_proxy", func(t *testing.T) {
-		targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write(embeddedDevinModelsJSON)
-		}))
-		defer targetSrv.Close()
-
-		var proxied atomic.Bool
-		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			proxied.Store(true)
-			outbound, errReq := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), nil)
-			if errReq != nil {
-				http.Error(w, errReq.Error(), http.StatusBadGateway)
-				return
-			}
-			outbound.Header = r.Header.Clone()
-			direct := &http.Client{Transport: &http.Transport{Proxy: nil}}
-			resp, errDo := direct.Do(outbound)
-			if errDo != nil {
-				http.Error(w, errDo.Error(), http.StatusBadGateway)
-				return
-			}
-			defer func() {
-				if errClose := resp.Body.Close(); errClose != nil {
-					t.Errorf("proxy upstream response body close error: %v", errClose)
-				}
-			}()
-			for key, values := range resp.Header {
-				for _, value := range values {
-					w.Header().Add(key, value)
-				}
-			}
-			w.WriteHeader(resp.StatusCode)
-			_, _ = io.Copy(w, resp.Body)
-		}))
-		defer proxySrv.Close()
-
-		ctx := withCatalogProxyURL(context.Background(), proxySrv.URL)
-		data, errRead := readCatalogSource(ctx, targetSrv.URL)
-		if errRead != nil {
-			t.Fatalf("readCatalogSource() error = %v", errRead)
-		}
-		if !proxied.Load() {
-			t.Fatal("expected readCatalogSource to route through configured proxy")
-		}
-		if string(data) != string(embeddedDevinModelsJSON) {
-			t.Fatal("readCatalogSource returned unexpected payload")
-		}
-	})
-
-	t.Run("direct_mode_disables_env_proxy", func(t *testing.T) {
-		for _, mode := range []string{"direct", "none"} {
-			client, closeTransport, errClient := catalogHTTPClient(mode)
-			if errClient != nil {
-				t.Fatalf("catalogHTTPClient(%q) error = %v", mode, errClient)
-			}
-			if closeTransport != nil {
-				defer closeTransport()
-			}
-			transport, ok := client.Transport.(*http.Transport)
-			if !ok || transport == nil {
-				t.Fatalf("client.Transport = %T, want non-nil *http.Transport for %q", client.Transport, mode)
-			}
-			if transport.Proxy != nil {
-				t.Fatalf("expected transport.Proxy == nil for %q mode", mode)
-			}
-		}
-	})
-
-	t.Run("invalid_proxy_rejects_without_direct_fallback", func(t *testing.T) {
-		var targetHits atomic.Int32
-		targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			targetHits.Add(1)
-			_, _ = w.Write(embeddedDevinModelsJSON)
-		}))
-		defer targetSrv.Close()
-
-		ctx := withCatalogProxyURL(context.Background(), "ftp://secret-user:secret-pass@127.0.0.1:21")
-		_, errRead := readCatalogSource(ctx, targetSrv.URL)
-		if errRead == nil {
-			t.Fatal("readCatalogSource() error = nil, want error for invalid proxy")
-		}
-		if strings.Contains(errRead.Error(), "secret-user") || strings.Contains(errRead.Error(), "secret-pass") {
-			t.Fatalf("error leaked proxy credentials: %v", errRead)
-		}
-		if hits := targetHits.Load(); hits != 0 {
-			t.Fatalf("target server received %d direct requests on invalid proxy, want 0", hits)
-		}
-	})
-
-	t.Run("local_file_ignores_invalid_proxy", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "devin.json")
-		if errWrite := os.WriteFile(path, embeddedDevinModelsJSON, 0600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		ctx := withCatalogProxyURL(context.Background(), "ftp://bad-proxy:21")
-		data, errRead := readCatalogSource(ctx, path)
-		if errRead != nil {
-			t.Fatalf("readCatalogSource(local) error = %v", errRead)
-		}
-		if string(data) != string(embeddedDevinModelsJSON) {
-			t.Fatal("readCatalogSource(local) returned unexpected payload")
-		}
-	})
-}
-
-func TestRefreshModelCatalogsUsesActiveUpdaterProxyAtomicallyOnConcurrentReload(t *testing.T) {
-	oldModels := getModels()
-	oldCodex, _ := GetCodexClientModelsSnapshot()
-	oldDevin, _ := GetDevinModelsSnapshot()
-	oldDevinPublish := devinCatalogUpdater.publish
-	catalogRuntime.Lock()
-	oldCtx, oldLocal, oldSources, oldHome, oldProvider := catalogRuntime.ctx, catalogRuntime.local, catalogRuntime.sources, catalogRuntime.home, catalogRuntime.proxyProvider
-	catalogRuntime.Unlock()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() {
-		cancel()
-		modelsCatalogStore.mu.Lock()
-		modelsCatalogStore.data = oldModels
-		modelsCatalogStore.mu.Unlock()
-		_, _ = loadCodexClientModelsFromBytes(oldCodex, "restore")
-		_, _ = loadDevinModelsFromBytes(oldDevin, "restore")
-		SetLocalModelCatalogs(oldLocal)
-		for _, u := range []*catalogUpdater{generalCatalogUpdater, codexCatalogUpdater, devinCatalogUpdater} {
-			u.mu.Lock()
-			if u.cancel != nil {
-				u.cancel()
-			}
-			u.cancel = nil
-			u.ctx = nil
-			u.source = ""
-			u.proxyURL = ""
-			u.mu.Unlock()
-		}
-		devinCatalogUpdater.mu.Lock()
-		devinCatalogUpdater.publish = oldDevinPublish
-		devinCatalogUpdater.mu.Unlock()
-		catalogRuntime.Lock()
-		catalogRuntime.ctx = oldCtx
-		catalogRuntime.sources = oldSources
-		catalogRuntime.home = oldHome
-		catalogRuntime.proxyProvider = oldProvider
-		catalogRuntime.proxyProviderSeq++
-		catalogRuntime.Unlock()
-	})
-
-	devinPublished := make(chan struct{}, 8)
-	devinCatalogUpdater.mu.Lock()
-	devinCatalogUpdater.publish = func(data []byte) ([]string, error) {
-		changed, errPub := oldDevinPublish(data)
-		if errPub == nil {
-			select {
-			case devinPublished <- struct{}{}:
-			default:
-			}
-		}
-		return changed, errPub
-	}
-	devinCatalogUpdater.mu.Unlock()
-
-	writeLocal := func(name string, data []byte) string {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), name)
-		if errWrite := os.WriteFile(path, data, 0600); errWrite != nil {
-			t.Fatal(errWrite)
-		}
-		return path
-	}
-	generalPath := writeLocal("models.json", embeddedModelsJSON)
-	codexPath := writeLocal("codex.json", embeddedCodexClientModelsJSON)
-
-	payloadA := []byte(`{"devin":[{"id":"devin/atomic-a-8776","display_name":"Atomic A"}]}`)
-	payloadB := []byte(`{"devin":[{"id":"devin/atomic-b-8776","display_name":"Atomic B"}]}`)
-
-	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(payloadA)
-	}))
-	defer srvA.Close()
-
-	var srvBDirectHits atomic.Int32
-	var srvBProxiedHits atomic.Int32
-	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Test-Via-Proxy") == "1" {
-			srvBProxiedHits.Add(1)
-		} else {
-			srvBDirectHits.Add(1)
-		}
-		_, _ = w.Write(payloadB)
-	}))
-	defer srvB.Close()
-
-	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		outbound, errReq := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), nil)
-		if errReq != nil {
-			http.Error(w, errReq.Error(), http.StatusBadGateway)
-			return
-		}
-		outbound.Header = r.Header.Clone()
-		outbound.Header.Set("X-Test-Via-Proxy", "1")
-		direct := &http.Client{Transport: &http.Transport{Proxy: nil}}
-		resp, errDo := direct.Do(outbound)
-		if errDo != nil {
-			http.Error(w, errDo.Error(), http.StatusBadGateway)
-			return
-		}
-		defer func() {
-			if errClose := resp.Body.Close(); errClose != nil {
-				t.Errorf("proxy upstream response body close error: %v", errClose)
-			}
-		}()
-		for key, values := range resp.Header {
-			for _, value := range values {
-				w.Header().Add(key, value)
-			}
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	defer proxySrv.Close()
-
-	var currentProxy atomic.Value
-	currentProxy.Store("direct")
-
-	inRefreshSnapshot := make(chan struct{})
-	releaseRefreshSnapshot := make(chan struct{})
-	var trapNextProviderCall atomic.Bool
-
-	proxyProvider := func() string {
-		if trapNextProviderCall.CompareAndSwap(true, false) {
-			close(inRefreshSnapshot)
-			<-releaseRefreshSnapshot
-			return "direct"
-		}
-		return currentProxy.Load().(string)
-	}
-
-	SetLocalModelCatalogs(false)
-	StartModelCatalogUpdatersWithProxyProvider(ctx, CatalogSources{
-		Catalog:      generalPath,
-		CodexCatalog: codexPath,
-		DevinCatalog: srvA.URL,
-	}, false, proxyProvider)
-
-	select {
-	case <-devinPublished:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for initial srvA publication")
-	}
-
-	// Pause RefreshModelCatalogs right after it captures the pre-reload proxy snapshot
-	// and before refreshOnDemandWithProxy acquires devinCatalogUpdater.mu.
-	trapNextProviderCall.Store(true)
-	type refreshOut struct {
-		res CatalogRefreshResult
-		err error
-	}
-	refreshDone := make(chan refreshOut, 1)
-	go func() {
-		res, errRefresh := RefreshModelCatalogs(ctx)
-		refreshDone <- refreshOut{res: res, err: errRefresh}
-	}()
-
-	select {
-	case <-inRefreshSnapshot:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for RefreshModelCatalogs proxy snapshot barrier")
-	}
-
-	// While RefreshModelCatalogs is paused with a stale "direct" snapshot, hot-reload
-	// both proxy-url and DevinCatalog to proxySrv + srvB.
-	currentProxy.Store(proxySrv.URL)
-	UpdateModelCatalogSources(CatalogSources{
-		Catalog:      generalPath,
-		CodexCatalog: codexPath,
-		DevinCatalog: srvB.URL,
-	}, false)
-
-	select {
-	case <-devinPublished:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for hot-reloaded srvB publication")
-	}
-	srvBDirectHits.Store(0)
-	srvBProxiedHits.Store(0)
-
-	// Resume RefreshModelCatalogs; it must atomically read srvB and proxySrv.URL
-	// under devinCatalogUpdater.mu instead of fetching srvB directly with the stale snapshot.
-	close(releaseRefreshSnapshot)
-
-	select {
-	case out := <-refreshDone:
-		if out.err != nil {
-			t.Fatalf("RefreshModelCatalogs() error = %v", out.err)
-		}
-		if out.res.DevinCatalog != srvB.URL {
-			t.Fatalf("DevinCatalog = %q, want %q", out.res.DevinCatalog, srvB.URL)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for RefreshModelCatalogs completion")
-	}
-
-	if gotDirect := srvBDirectHits.Load(); gotDirect != 0 {
-		t.Fatalf("srvB received %d direct request(s) bypassing hot-reloaded proxy, want 0", gotDirect)
-	}
-	if gotProxied := srvBProxiedHits.Load(); gotProxied == 0 {
-		t.Fatal("expected RefreshModelCatalogs to fetch hot-reloaded srvB through configured proxy")
-	}
-}
-
-func TestCopilotCatalogOmissionAndEmptySection(t *testing.T) {
-	original := getModels()
-	t.Cleanup(func() {
-		modelsCatalogStore.mu.Lock()
-		modelsCatalogStore.data = original
-		modelsCatalogStore.mu.Unlock()
-	})
-	for _, tc := range []struct {
-		name, raw string
-	}{
-		{"omitted", `{}`},
-		{"empty", `{"copilot":[]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := publishCatalogBytes([]byte(`{"copilot":[{"id":"custom"}]}`)); err != nil {
-				t.Fatal(err)
-			}
-			changed, err := publishCatalogBytes([]byte(tc.raw))
-			if err != nil || !slices.Contains(changed, "copilot") {
-				t.Fatalf("publish: changed=%v err=%v", changed, err)
-			}
-			if got := len(GetStaticModelDefinitionsByChannel("copilot")); got != 0 {
-				t.Fatalf("got %d presets, want none", got)
-			}
-		})
-	}
 }

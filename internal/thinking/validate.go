@@ -118,7 +118,7 @@ func validateConfig(ctx context.Context, config ThinkingConfig, modelInfo *regis
 	case CapabilityLevelOnly, CapabilityHybrid:
 		// Interactions sends levels on the wire. Claude hybrid models still
 		// accept native budgets, but translated budgets use adaptive effort.
-		if config.Mode == ModeBudget && (capability == CapabilityLevelOnly || toFormat == "interactions" || (toFormat == "claude" && fromFormat != "claude")) {
+		if config.Mode == ModeBudget && (capability == CapabilityLevelOnly || (toFormat == "claude" && fromFormat != "claude")) {
 			level, ok := ConvertBudgetToLevel(config.Budget)
 			if !ok {
 				return nil, NewThinkingError(ErrUnknownLevel, fmt.Sprintf("budget %d cannot be converted to a valid level", config.Budget))
@@ -428,16 +428,7 @@ func normalizeLevels(levels []string) []string {
 // These providers may also support level-based thinking (hybrid models).
 func isBudgetCapableProvider(provider string) bool {
 	switch provider {
-	case "gemini", "antigravity", "claude":
-		return true
-	default:
-		return false
-	}
-}
-
-func isGeminiFamily(provider string) bool {
-	switch provider {
-	case "gemini", "antigravity":
+	case "claude":
 		return true
 	default:
 		return false
@@ -455,7 +446,7 @@ func isOpenAIFamily(provider string) bool {
 
 func isKnownProviderFamily(provider string) bool {
 	switch provider {
-	case "gemini", "antigravity", "claude", "openai", "openai-response", "codex", "kimi", "kimi-ai", "kimi.ai", "kimi.com", "xai", "interactions", "devin":
+	case "claude", "openai", "openai-response", "codex":
 		return true
 	default:
 		return false
@@ -466,8 +457,7 @@ func isSameProviderFamily(from, to string) bool {
 	if from == to {
 		return true
 	}
-	return (isGeminiFamily(from) && isGeminiFamily(to)) ||
-		(isOpenAIFamily(from) && isOpenAIFamily(to))
+	return (isOpenAIFamily(from) && isOpenAIFamily(to))
 }
 
 func abs(x int) int {

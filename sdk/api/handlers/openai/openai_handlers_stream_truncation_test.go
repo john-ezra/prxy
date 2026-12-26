@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -207,94 +206,6 @@ func TestChatCompletionsStreamSingleChunkWithFinishReasonStillCompletes(t *testi
 	}
 }
 
-// Issue #6371: Legacy /v1/completions stream that ends without finish_reason must also be flagged as error.
-func TestCompletionsStreamWithoutFinishReasonIsReportedAsError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	chunks := []string{
-		`{"choices":[{"index":0,"delta":{"role":"assistant"}}]}`,
-		`{"choices":[{"index":0,"delta":{"content":"trunc"}}]}`,
-	}
-	executor := &mockStreamExecutor{chunks: chunks}
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "truncated-legacy-auth-missing", Provider: executor.Identifier(), Status: coreauth.StatusActive}
-	if _, err := manager.Register(context.Background(), auth); err != nil {
-		t.Fatalf("register auth: %v", err)
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "legacy-model"}})
-	defer registry.GetGlobalRegistry().UnregisterClient(auth.ID)
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	h := NewOpenAIAPIHandler(base)
-	router := gin.New()
-	router.POST("/v1/completions", h.Completions)
-
-	body := `{"model":"legacy-model","prompt":"hi","stream":true}`
-	request := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request)
-	out := recorder.Body.String()
-
-	if strings.Contains(out, "data: [DONE]") {
-		t.Errorf("truncated legacy completions stream was terminated with [DONE]: %q", out)
-	}
-	foundErrorMsg := false
-	for _, line := range strings.Split(out, "\n") {
-		payload, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
-		if !ok {
-			continue
-		}
-		msg := ojson.GetBytes([]byte(strings.TrimSpace(payload)), "error.message")
-		if msg.Type == ojson.String && strings.Contains(msg.String(), "upstream stream closed before any chunk carried finish_reason") {
-			foundErrorMsg = true
-			break
-		}
-	}
-	if !foundErrorMsg {
-		t.Errorf("truncated legacy completions stream did not surface SSE error.message: %q", out)
-	}
-}
-
-// Control: Legacy /v1/completions stream that carries finish_reason completes with [DONE].
-func TestCompletionsStreamWithFinishReasonStillCompletes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	chunks := []string{
-		`{"choices":[{"index":0,"delta":{"role":"assistant"}}]}`,
-		`{"choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}`,
-	}
-	executor := &mockStreamExecutor{chunks: chunks}
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "truncated-legacy-auth-present", Provider: executor.Identifier(), Status: coreauth.StatusActive}
-	if _, err := manager.Register(context.Background(), auth); err != nil {
-		t.Fatalf("register auth: %v", err)
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "legacy-model-ok"}})
-	defer registry.GetGlobalRegistry().UnregisterClient(auth.ID)
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	h := NewOpenAIAPIHandler(base)
-	router := gin.New()
-	router.POST("/v1/completions", h.Completions)
-
-	body := `{"model":"legacy-model-ok","prompt":"hi","stream":true}`
-	request := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request)
-	out := recorder.Body.String()
-
-	if !strings.Contains(out, "data: [DONE]") {
-		t.Errorf("complete legacy completions stream was not terminated with [DONE]: %q", out)
-	}
-	if strings.Contains(out, "upstream stream closed before") {
-		t.Errorf("complete legacy completions stream was wrongly flagged as truncated: %q", out)
-	}
-}
-
 // Control: A stream with usage chunk arriving after finish_reason chunk must complete with [DONE].
 func TestChatCompletionsStreamUsageAfterFinishReasonStillCompletes(t *testing.T) {
 	chunks := []string{
@@ -308,42 +219,5 @@ func TestChatCompletionsStreamUsageAfterFinishReasonStillCompletes(t *testing.T)
 	}
 	if strings.Contains(out, "upstream stream closed before") {
 		t.Errorf("stream with usage after finish_reason was wrongly flagged as truncated: %q", out)
-	}
-}
-
-// Control: Legacy /v1/completions single-chunk stream with finish_reason completes with [DONE].
-func TestCompletionsStreamSingleChunkWithFinishReasonStillCompletes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	chunks := []string{
-		`{"choices":[{"index":0,"delta":{"content":"single"},"finish_reason":"stop"}]}`,
-	}
-	executor := &mockStreamExecutor{chunks: chunks}
-	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(executor)
-	auth := &coreauth.Auth{ID: "truncated-legacy-auth-single-present", Provider: executor.Identifier(), Status: coreauth.StatusActive}
-	if _, err := manager.Register(context.Background(), auth); err != nil {
-		t.Fatalf("register auth: %v", err)
-	}
-	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "legacy-model-single-ok"}})
-	defer registry.GetGlobalRegistry().UnregisterClient(auth.ID)
-
-	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
-	h := NewOpenAIAPIHandler(base)
-	router := gin.New()
-	router.POST("/v1/completions", h.Completions)
-
-	body := `{"model":"legacy-model-single-ok","prompt":"hi","stream":true}`
-	request := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request)
-	out := recorder.Body.String()
-
-	if !strings.Contains(out, "data: [DONE]") {
-		t.Errorf("single chunk legacy completions stream was not terminated with [DONE]: %q", out)
-	}
-	if strings.Contains(out, "upstream stream closed before") {
-		t.Errorf("single chunk legacy completions stream was wrongly flagged as truncated: %q", out)
 	}
 }

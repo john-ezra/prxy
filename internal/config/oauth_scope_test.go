@@ -14,11 +14,9 @@ func TestV8OAuthScopeSurvivesSnapshotsAndSaves(t *testing.T) {
 oauth:
   providers:
     codex: {disable-codex-cloaking: true, model-level-cooling: true}
-    aistudio: {ws-auth: true}
     claude:
       disable-claude-cloak-mode: true
       header-defaults: {user-agent: oauth-agent}
-    xai: {inject-x-search: true}
 api-keys:
   codex:
     - name: api
@@ -40,16 +38,13 @@ api-keys:
 	for name, value := range map[string]*Config{"parsed": cfg, "cloned": cfg.CloneForRuntime(), "snapshot": decoded} {
 		t.Run(name, func(t *testing.T) {
 			api := value.ForAPIKey()
-			if api.WebsocketAuth {
-				t.Fatal("API-key view inherited OAuth-only relay settings")
-			}
-			if !api.Codex.DisableCodexCloaking || !api.Codex.ModelLevelCooling || !api.DisableClaudeCloakMode || api.ClaudeHeaderDefaults.UserAgent != "oauth-agent" || !api.XAI.InjectXSearch {
+			if !api.Codex.DisableCodexCloaking || !api.Codex.ModelLevelCooling || !api.DisableClaudeCloakMode || api.ClaudeHeaderDefaults.UserAgent != "oauth-agent" {
 				t.Fatal("API-key view lost shared upstream settings")
 			}
 			if !api.Codex.StreamBootstrapBuffering || api.CodexKey[0].DisableCodexCloaking == nil || !*api.CodexKey[0].DisableCodexCloaking {
 				t.Fatal("API-key view lost a legacy setting or explicit key override")
 			}
-			if !value.Codex.DisableCodexCloaking || !value.XAI.InjectXSearch || value.ClaudeHeaderDefaults.UserAgent != "oauth-agent" {
+			if !value.Codex.DisableCodexCloaking || value.ClaudeHeaderDefaults.UserAgent != "oauth-agent" {
 				t.Fatal("API-key view mutated the shared OAuth configuration")
 			}
 		})
@@ -66,7 +61,7 @@ api-keys:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reloaded.ForAPIKey().Codex.DisableCodexCloaking || !reloaded.Codex.DisableCodexCloaking || reloaded.ForAPIKey().WebsocketAuth {
+	if !reloaded.ForAPIKey().Codex.DisableCodexCloaking || !reloaded.Codex.DisableCodexCloaking {
 		t.Fatal("save/reload lost OAuth scope")
 	}
 }
@@ -88,7 +83,7 @@ func TestV8MigrationUpdatesScopeAfterSaving(t *testing.T) {
 			name = "v8"
 		}
 		t.Run(name, func(t *testing.T) {
-			raw := []byte("codex: {disable-codex-cloaking: true, response-steering: true}\nxai: {inject-x-search: true}\n")
+			raw := []byte("codex: {disable-codex-cloaking: true, response-steering: true}\n")
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			if err := os.WriteFile(path, raw, 0600); err != nil {
 				t.Fatal(err)
@@ -110,7 +105,7 @@ func TestV8MigrationUpdatesScopeAfterSaving(t *testing.T) {
 			if !reflect.DeepEqual(cfg.OAuthOnlyFields, disk.OAuthOnlyFields) {
 				t.Fatal("saved config and runtime have different OAuth scopes")
 			}
-			if !cfg.ForAPIKey().Codex.DisableCodexCloaking || !cfg.ForAPIKey().XAI.InjectXSearch {
+			if !cfg.ForAPIKey().Codex.DisableCodexCloaking {
 				t.Fatal("migration lost shared API-key settings")
 			}
 			after := cfg.CloneForRuntime()
