@@ -27,13 +27,11 @@ import (
 )
 
 const (
-	defaultManagementReleaseURL  = "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest"
-	defaultManagementFallbackURL = "https://cpamc.router-for.me/"
-	managementAssetName          = "management.html"
-	httpUserAgent                = "CLIProxyAPI-management-updater"
-	managementSyncMinInterval    = 30 * time.Second
-	updateCheckInterval          = 3 * time.Hour
-	maxAssetDownloadSize         = 50 << 20 // 10 MB safety limit for management asset downloads
+	managementAssetName       = "management.html"
+	httpUserAgent             = "CLIProxyAPI-management-updater"
+	managementSyncMinInterval = 30 * time.Second
+	updateCheckInterval       = 3 * time.Hour
+	maxAssetDownloadSize      = 50 << 20 // 10 MB safety limit for management asset downloads
 )
 
 // ManagementFileName exposes the control panel asset filename.
@@ -118,6 +116,9 @@ func autoUpdateSkipReason(cfg *config.Config) (string, bool) {
 	if cfg.RemoteManagement.DisableAutoUpdatePanel {
 		return "disable-auto-update-panel is enabled", true
 	}
+	if resolveReleaseURL(cfg.RemoteManagement.PanelGitHubRepository) == "" {
+		return "no custom panel repository", true
+	}
 	return "", false
 }
 
@@ -140,14 +141,22 @@ type releaseResponse struct {
 	Assets []releaseAsset `json:"assets"`
 }
 
+func overridePath() string {
+	path := strings.TrimSpace(os.Getenv("MANAGEMENT_STATIC_PATH"))
+	if path == "" {
+		return ""
+	}
+	path = filepath.Clean(path)
+	if strings.EqualFold(filepath.Base(path), managementAssetName) {
+		return path
+	}
+	return filepath.Join(path, managementAssetName)
+}
+
 // StaticDir resolves the directory that stores the management control panel asset.
 func StaticDir(configFilePath string) string {
-	if override := strings.TrimSpace(os.Getenv("MANAGEMENT_STATIC_PATH")); override != "" {
-		cleaned := filepath.Clean(override)
-		if strings.EqualFold(filepath.Base(cleaned), managementAssetName) {
-			return filepath.Dir(cleaned)
-		}
-		return cleaned
+	if override := overridePath(); override != "" {
+		return filepath.Dir(override)
 	}
 
 	if writable := util.WritablePath(); writable != "" {
@@ -172,12 +181,8 @@ func StaticDir(configFilePath string) string {
 
 // FilePath resolves the absolute path to the management control panel asset.
 func FilePath(configFilePath string) string {
-	if override := strings.TrimSpace(os.Getenv("MANAGEMENT_STATIC_PATH")); override != "" {
-		cleaned := filepath.Clean(override)
-		if strings.EqualFold(filepath.Base(cleaned), managementAssetName) {
-			return cleaned
-		}
-		return filepath.Join(cleaned, ManagementFileName)
+	if override := overridePath(); override != "" {
+		return override
 	}
 
 	dir := StaticDir(configFilePath)
@@ -187,9 +192,13 @@ func FilePath(configFilePath string) string {
 	return filepath.Join(dir, ManagementFileName)
 }
 
-// EnsureLatestManagementHTML checks the latest management.html asset and updates the local copy when needed.
-// It coalesces concurrent sync attempts and returns whether the asset exists after the sync attempt.
+// EnsureLatestManagementHTML syncs a custom repository and reports whether its asset is available.
+// A bundled dashboard never needs a sync, even if an old asset exists on disk.
 func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL string, panelRepository string) bool {
+	releaseURL := resolveReleaseURL(panelRepository)
+	if releaseURL == "" {
+		return false
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -217,21 +226,11 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 		lastUpdateCheckTime = now
 		lastUpdateCheckMu.Unlock()
 
-		localFileMissing := false
-		if _, errStat := os.Stat(localPath); errStat != nil {
-			if errors.Is(errStat, os.ErrNotExist) {
-				localFileMissing = true
-			} else {
-				log.WithError(errStat).Debug("failed to stat local management asset")
-			}
-		}
-
 		if errMkdirAll := os.MkdirAll(staticDir, 0o755); errMkdirAll != nil {
 			log.WithError(errMkdirAll).Warn("failed to prepare static directory for management asset")
 			return nil, nil
 		}
 
-		releaseURL := resolveReleaseURL(panelRepository)
 		client := newHTTPClient(proxyURL)
 
 		localHash, err := fileSHA256(localPath)
@@ -244,13 +243,6 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 
 		asset, remoteHash, err := fetchLatestAsset(ctx, client, releaseURL)
 		if err != nil {
-			if localFileMissing {
-				log.WithError(err).Warn("failed to fetch latest management release information, trying fallback page")
-				if ensureFallbackManagementHTML(ctx, client, localPath) {
-					return nil, nil
-				}
-				return nil, nil
-			}
 			log.WithError(err).Warn("failed to fetch latest management release information")
 			return nil, nil
 		}
@@ -262,13 +254,6 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 
 		data, downloadedHash, err := downloadAsset(ctx, client, asset.BrowserDownloadURL)
 		if err != nil {
-			if localFileMissing {
-				log.WithError(err).Warn("failed to download management asset, trying fallback page")
-				if ensureFallbackManagementHTML(ctx, client, localPath) {
-					return nil, nil
-				}
-				return nil, nil
-			}
 			log.WithError(err).Warn("failed to download management asset")
 			return nil, nil
 		}
@@ -291,62 +276,40 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 	return err == nil
 }
 
-func ensureFallbackManagementHTML(ctx context.Context, client *http.Client, localPath string) bool {
-	data, downloadedHash, err := downloadAsset(ctx, client, defaultManagementFallbackURL)
-	if err != nil {
-		log.WithError(err).Warn("failed to download fallback management control panel page")
-		return false
-	}
-
-	log.Warnf("management asset downloaded from fallback URL without digest verification (hash=%s) — "+
-		"enable verified GitHub updates by keeping disable-auto-update-panel set to false", downloadedHash)
-
-	if err = atomicWriteFile(localPath, data); err != nil {
-		log.WithError(err).Warn("failed to persist fallback management control panel page")
-		return false
-	}
-
-	log.Infof("management asset updated from fallback page successfully (hash=%s)", downloadedHash)
-	return true
-}
-
+// resolveReleaseURL returns a release URL only for a custom GitHub repository.
+// Older configs explicitly name the upstream panel even when using the default.
 func resolveReleaseURL(repo string) string {
-	repo = strings.TrimSpace(repo)
-	if repo == "" {
-		return defaultManagementReleaseURL
+	parsed, err := url.Parse(strings.TrimSpace(repo))
+	if err != nil {
+		return ""
 	}
 
-	parsed, err := url.Parse(repo)
-	if err != nil || parsed.Host == "" {
-		return defaultManagementReleaseURL
-	}
-
-	host := strings.ToLower(parsed.Host)
-	parsed.Path = strings.TrimSuffix(parsed.Path, "/")
-
-	if host == "api.github.com" {
-		if !strings.HasSuffix(strings.ToLower(parsed.Path), "/releases/latest") {
-			parsed.Path = parsed.Path + "/releases/latest"
+	path := strings.Trim(parsed.Path, "/")
+	switch strings.ToLower(parsed.Host) {
+	case "github.com":
+		parsed = &url.URL{Scheme: "https", Host: "api.github.com"}
+	case "api.github.com":
+		var ok bool
+		if path, ok = strings.CutPrefix(path, "repos/"); !ok {
+			return ""
 		}
-		return parsed.String()
+	default:
+		return ""
 	}
 
-	if host == "github.com" {
-		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
-			repoName := strings.TrimSuffix(parts[1], ".git")
-			return fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", parts[0], repoName)
-		}
+	parts := strings.SplitN(path, "/", 3)
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return ""
 	}
-
-	return defaultManagementReleaseURL
+	name := parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
+	if strings.EqualFold("https://github.com/"+name, config.DefaultPanelGitHubRepository) {
+		return ""
+	}
+	parsed.Path = "/repos/" + name + "/releases/latest"
+	return parsed.String()
 }
 
 func fetchLatestAsset(ctx context.Context, client *http.Client, releaseURL string) (*releaseAsset, string, error) {
-	if strings.TrimSpace(releaseURL) == "" {
-		releaseURL = defaultManagementReleaseURL
-	}
-
 	headers := map[string]string{
 		"Accept":     "application/vnd.github+json",
 		"User-Agent": httpUserAgent,
