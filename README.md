@@ -1,31 +1,36 @@
-# CLI Proxy API
+# Prxy
 
-CLIProxyAPI is a proxy server that provides Claude/Codex compatible API interfaces for CLI.
+Prxy is my stripped-down fork of [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). It gives me one local proxy for Claude Code and Codex, with OAuth login and routing across multiple accounts.
 
-## Overview
+I cut the parts I don't use, including the other providers, direct translation between the Claude and Codex APIs, and the Docker setup.
 
-- OpenAI Codex support (GPT models) via OAuth login
-- Claude Code support via OAuth login
-- Streaming, non-streaming, and WebSocket responses where supported
-- Function calling/tools support
-- Multimodal input support (text and images)
-- Multiple accounts with round-robin load balancing
-- Simple CLI authentication flows
-- Claude Code multi-account load balancing
-- OpenAI Codex multi-account load balancing
+Claude uses `/v1/messages`. Codex uses `/v1/responses` over HTTP or WebSocket. Both support `/v1/chat/completions`, streaming, tool calls, and image input.
 
-## Getting Started
+## Run locally
 
-CLIProxyAPI Guides: [https://help.router-for.me/](https://help.router-for.me/)
+Build Prxy from the repository root with Go 1.26.10 or later.
 
-## Management API
+```sh
+go build -o cli-proxy-api ./cmd/server
+```
 
-see [MANAGEMENT_API.md](https://help.router-for.me/management/api)
+Copy [config.example.yaml](config.example.yaml) to `config.yaml`. Set `server.host` to `127.0.0.1` to keep the proxy local. Replace all three examples under `access.api-keys` with a single key of your own. Your client uses this key to connect to Prxy.
 
-## Maintaining prxy
+Run the matching login command once for each account you want to use.
 
-See [upstream updates and provider comparisons](test/parity/README.md).
+```sh
+./cli-proxy-api --claude-login
+./cli-proxy-api --codex-login
+```
 
-## License
+Start the proxy with `./cli-proxy-api`. It listens at `http://127.0.0.1:8317` with the settings above.
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+## Account routing
+
+Prxy rotates through eligible accounts by default (`round-robin`). You can also set `routing.strategy` to `weighted-round-robin` or `fill-first`.
+
+## Reference
+
+- [Management API](docs/management-api-v8.md)
+- [Upstream updates and provider comparisons](test/parity/README.md)
+- [MIT license](LICENSE)
