@@ -1,22 +1,28 @@
-# Updating prxy
+# Updating Prxy
 
-A Lithium task on the maintainer’s machine checks the latest stable [CLIProxyAPI release](https://github.com/router-for-me/CLIProxyAPI/releases/latest) every six hours. Run the same check locally with Git and an authenticated GitHub CLI.
+A scheduled task checks the latest stable [CLIProxyAPI release](https://github.com/router-for-me/CLIProxyAPI/releases/latest) every six hours. To run the same check locally, use Git and an authenticated GitHub CLI. In a fresh clone of `john-ezra/prxy`, add the upstream remote once.
+
+```bash
+git remote add upstream https://github.com/router-for-me/CLIProxyAPI.git
+```
+
+Run the check from the Prxy repository root.
 
 ```bash
 bash .github/scripts/check-upstream.sh
 ```
 
-The check reports `current` when the release commit is already part of `origin/prxy`, or `available` with the new tag. It checks the private branch on GitHub independently of the installed version. Runtime model refreshes from [router-for-me/models](https://github.com/router-for-me/models) continue separately.
+The check fetches `origin/main` and reports `current` if that branch contains the release commit. Otherwise it reports `available` with the new tag. The local checkout and installed version don't affect the result. Runtime model refreshes from [router-for-me/models](https://github.com/router-for-me/models) continue separately.
 
 ## Preparing a release for review
 
-1. Confirm `origin` is the private `john-ezra/prxy` repository and `upstream` is `router-for-me/CLIProxyAPI`. Check for an existing update PR. Start a separate worktree on a new `upstream/vX.Y.Z` branch from `origin/prxy`.
-2. Run `git merge --no-ff --no-commit refs/tags/vX.Y.Z`. Keep upstream Claude, Codex, shared account handling and supported protocol changes intact. Preserve prxy’s exclusions, including other providers, direct translation between Claude and Codex, and Docker. Keep the fork’s agent instructions.
+1. Confirm `origin` is the public `john-ezra/prxy` repository and `upstream` is `router-for-me/CLIProxyAPI`. Check for an existing update PR. Start a separate worktree on a new `upstream/vX.Y.Z` branch from `origin/main`.
+2. Run `git merge --no-ff --no-commit refs/tags/vX.Y.Z`. Keep upstream Claude, Codex, shared account handling and supported protocol changes intact. Preserve Prxy's exclusions, including other providers, direct translation between Claude and Codex, and Docker. Keep the fork's agent instructions.
 3. Review the entire diff, including clean merges. Use `git diff --cached --no-renames --diff-filter=A --name-only` to catch new files for removed providers. Check shared registration, workflows, dependencies, model data and request paths. Stop for review if a conflict would require redesigning proxy behavior.
-4. Commit the merge locally. Run `git diff --check origin/prxy...HEAD` and `bash test/parity/verify.sh vX.Y.Z` with the actual tag. The script tests the committed tree, builds both servers with the same upstream version and model snapshot in temporary directories, and runs the comparison below. Go dependencies and the toolchain must already be cached.
-5. Once the checks pass, push only the update branch and open a private PR against `prxy`. Include the release, catalog commit, relevant changes, exclusions, conflict decisions and results. Use a **merge commit** when accepting the PR. Squashing or rebasing loses the upstream ancestry that the next check needs.
+4. Commit the merge locally. Run `git diff --check origin/main...HEAD` and `bash test/parity/verify.sh vX.Y.Z` with the actual tag. The script tests the committed tree, builds both servers with the same upstream version and model snapshot in temporary directories, and runs the comparison below. Go dependencies and the toolchain must already be cached.
+5. Once the checks pass, push only the update branch and open a PR against `main` in `john-ezra/prxy`. Include the release, catalog commit, relevant changes, exclusions, conflict decisions and results. Use a **merge commit** when accepting the PR. Squashing or rebasing loses the upstream ancestry that the next check needs.
 
-The task never merges a PR or changes the running server. Deployment requires a separate decision. For a deployment, keep the upstream version in `main.Version` because Claude can use it in outbound headers. Identify the prxy build through `main.Commit`.
+The scheduled task never merges a PR or changes the running server. Deployment requires a separate decision. For a deployment, keep the upstream version in `main.Version` because Claude can use it in outbound headers. Identify the Prxy build through `main.Commit`.
 
 ## Comparing provider requests
 
