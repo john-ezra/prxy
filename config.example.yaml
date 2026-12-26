@@ -193,7 +193,12 @@ access:
 
 # Routing strategy for selecting credentials when multiple match.
 routing:
-  strategy: "round-robin" # round-robin (default), weighted-round-robin, fill-first
+  strategy: "round-robin" # round-robin (default), weighted-round-robin, fill-first, soonest-reset-first
+  # soonest-reset-first favors the earliest weekly quota reset among eligible
+  # Claude or Codex accounts of equal priority and transport preference.
+  # Ties and accounts with unknown or expired resets rotate together until
+  # normal responses reveal the next reset. No extra requests are sent.
+  # Enable session-affinity below to keep existing conversations on their account.
   # weighted-round-robin uses each credential's integer weight (default 1, maximum 1,000,000).
   # Non-positive weights exclude the credential while this strategy is active.
   # Sticky requests (including inherited and LCP bindings) also consume weighted credits
