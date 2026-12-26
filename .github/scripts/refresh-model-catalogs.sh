@@ -9,6 +9,7 @@ codex_candidate="$(mktemp)"
 trap 'rm -f "$codex_candidate"' EXIT
 
 git fetch --depth 1 "$models_repository" "$models_ref"
+git show FETCH_HEAD:models.json > "$catalog_dir/models.json"
 
 if git show FETCH_HEAD:codex_client_models.json > "$codex_candidate" &&
   go run ./cmd/validate_codex_models --file "$codex_candidate"; then
