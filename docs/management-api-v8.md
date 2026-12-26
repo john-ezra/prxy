@@ -189,6 +189,7 @@ retain the corresponding business operation's fields.
 | `/credentials/status` | PATCH | Change credential status. |
 | `/credentials/fields` | PATCH | Change credential fields. |
 | `/credentials/refresh` | POST | Refresh credentials. |
+| `/credentials/usage` | POST | Send `{"auth_index":"…"}` to fetch usage for one enabled Claude or Codex OAuth account. Returns the same `quota` object as `GET /credentials` and updates the in-memory reading used for reset-based routing. No inference runs. Attempts, cooldowns and session bindings stay unchanged. |
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
 | `/oauth/auth-url?provider=<provider>` | GET, POST | Start built-in or plugin OAuth (supports `name`/`auth_index` for targeted credential recovery and optional `verify` opt-in). |
 | `/oauth/siwc/bind` | POST | Start SIWC binding to an existing file-backed Codex OAuth credential. |

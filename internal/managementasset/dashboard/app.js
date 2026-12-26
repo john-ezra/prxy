@@ -12,6 +12,8 @@ let managementKey = "";
 let accounts = [];
 let filter = "";
 let update = 0;
+const refreshingUsage = new Set();
+const usageErrors = new Map();
 
 function element(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -28,6 +30,10 @@ async function request(path, method = "GET", body, etag) {
     method, headers, body: JSON.stringify(body), cache: "no-store", redirect: "error", mode: "same-origin",
   });
   if (!response.ok) {
+    if (path === "credentials/usage" && [409, 502].includes(response.status)) {
+      const error = await response.json().catch(() => null);
+      if (error?.error) throw new Error(error.error);
+    }
     const messages = {
       401: "Check your management key and try again.",
       403: "Access denied. Check local access settings or wait if sign-in is temporarily blocked.",
@@ -67,14 +73,9 @@ async function refresh() {
     accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
       .filter(file => Object.hasOwn(providers, file.provider));
     const focused = document.activeElement;
-    const account = focused.closest(".account")?.dataset.id;
     const interval = focused.closest(".bucket")?.dataset.time;
     showActivity(flight?.data);
     showAccounts();
-    if (account) {
-      const rows = [...$("#accounts").children];
-      rows.find(row => row.dataset.id === account)?.focus({ preventScroll: true });
-    }
     if (interval) {
       const bars = [...document.querySelectorAll(".bucket")];
       const next = bars.find(bar => bar.dataset.time === interval) || bars.at(-1);
@@ -95,6 +96,7 @@ async function refresh() {
       managementKey = "";
       dialog.close();
       accounts = [];
+      usageErrors.clear();
       $("#accounts").replaceChildren();
       $("#chart").replaceChildren();
       $("#dashboard").hidden = true;
@@ -197,7 +199,7 @@ $("#chart").onkeydown = event => {
   }
 };
 
-// Quotas are passive snapshots. A missing or elapsed window cannot tell us the new balance.
+// A missing or elapsed window cannot tell us the new balance.
 function resetTime(raw) {
   if (!raw) return NaN;
   const n = Number(raw);
@@ -266,11 +268,44 @@ function status(file) {
   }
 }
 
+function canRefreshUsage(file) {
+  return file.auth_index && file.account_type === "oauth" && !file.disabled && file.status !== "disabled" && !file.requires_sign_in;
+}
+
+// Only an explicit action contacts providers. The activity timer reads local state.
+async function refreshUsage(files) {
+  for (const file of files) {
+    refreshingUsage.add(file.auth_index);
+    usageErrors.delete(file.auth_index);
+  }
+  showAccounts();
+  await Promise.all(files.map(async file => {
+    const id = file.auth_index;
+    try {
+      const { data } = await request("credentials/usage", "POST", { auth_index: id });
+      const current = accounts.find(item => item.auth_index === id);
+      if (current) current.quota = data.quota;
+    } catch (error) {
+      usageErrors.set(id, errorText(error));
+    } finally {
+      refreshingUsage.delete(id);
+      showAccounts();
+    }
+  }));
+}
+
 function showAccounts() {
   const list = $("#accounts");
+  const focused = document.activeElement;
+  const account = focused.closest(".account-row")?.dataset.id;
+  const visible = accounts.filter(file => !filter || filter === file.provider);
+  const targets = visible.filter(canRefreshUsage);
+  const batch = $("#refresh-all");
+  batch.disabled = !targets.length || targets.some(file => refreshingUsage.has(file.auth_index));
+  batch.querySelector("span").textContent = filter ? "Refresh " + providers[filter] : "Refresh all";
+  batch.onclick = () => refreshUsage(targets);
   list.replaceChildren();
-  for (const file of accounts) {
-    if (filter && filter !== file.provider) continue;
+  for (const file of visible) {
     const row = clone("#row");
     row.dataset.id = file.auth_index || file.name;
     const provider = row.querySelector(".provider");
@@ -288,8 +323,25 @@ function showAccounts() {
     const attempts = row.querySelector(".attempts");
     attempts.append(count(file.attempts));
     if (file.failures) attempts.append(element("small", count(file.failures) + " failed", "bad"));
-    row.onclick = () => accountDetails(file, row);
+    const details = row.querySelector(".account");
+    details.onclick = () => accountDetails(file, row);
+    const button = row.querySelector(".refresh-usage");
+    button.hidden = !canRefreshUsage(file);
+    button.disabled = refreshingUsage.has(file.auth_index);
+    button.title = button.disabled ? "Refreshing usage…" : "Refresh usage";
+    button.setAttribute("aria-label", button.title + " for " + (file.email || file.name));
+    button.onclick = () => refreshUsage([file]);
+    const error = usageErrors.get(file.auth_index);
+    if (error && !button.hidden) {
+      const message = element("small", "Usage refresh failed. " + error, "bad");
+      message.setAttribute("role", "alert");
+      row.append(message);
+    }
     list.append(row);
+    if (row.dataset.id === account) {
+      const target = focused.matches(".refresh-usage") && !button.hidden && !button.disabled ? button : details;
+      target.focus({ preventScroll: true });
+    }
   }
   $("#account-note").hidden = !list.childElementCount;
   if (!list.childElementCount) {

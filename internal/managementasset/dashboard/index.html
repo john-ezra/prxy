@@ -89,29 +89,33 @@
             <button aria-pressed="false" data-provider="claude">Claude</button>
             <button aria-pressed="false" data-provider="codex">Codex</button>
           </div>
+          <button id="refresh-all"><svg aria-hidden="true"><use href="#refresh"/></svg><span>Refresh all</span></button>
           <button class="primary" id="add"><svg aria-hidden="true"><use href="#plus"/></svg>Add account</button>
         </div>
         <div class="columns labels" aria-hidden="true">
           <span>Account</span><span>Status</span><span>5-hour usage</span><span>Weekly usage</span><span>Attempts</span>
         </div>
         <div id="accounts"></div>
-        <p class="note" id="account-note">Usage comes from the latest provider response. Reset times are local. Attempts include retries and failovers.</p>
+        <p class="note" id="account-note">Refresh usage directly from the provider without sending a prompt. Reset times are local. Attempts include retries and failovers.</p>
       </section>
     </main>
   </div>
 
   <template id="row">
-    <button class="columns account" aria-haspopup="dialog">
-      <span class="identity">
-        <svg class="provider" aria-hidden="true"><use/></svg>
-        <span><strong></strong><small></small></span>
-      </span>
-      <span class="status"></span>
-      <span class="quota"><span class="mobile">5-hour usage</span></span>
-      <span class="quota"><span class="mobile">Weekly usage</span></span>
-      <span class="attempts"><span class="mobile">Attempts</span></span>
-      <svg class="chevron" aria-hidden="true"><use href="#chevron"/></svg>
-    </button>
+    <div class="account-row">
+      <button class="columns account" aria-haspopup="dialog">
+        <span class="identity">
+          <svg class="provider" aria-hidden="true"><use/></svg>
+          <span><strong></strong><small></small></span>
+        </span>
+        <span class="status"></span>
+        <span class="quota"><span class="mobile">5-hour usage</span></span>
+        <span class="quota"><span class="mobile">Weekly usage</span></span>
+        <span class="attempts"><span class="mobile">Attempts</span></span>
+        <svg class="chevron" aria-hidden="true"><use href="#chevron"/></svg>
+      </button>
+      <button class="icon refresh-usage"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+    </div>
   </template>
 
   <dialog aria-labelledby="dialog-title">

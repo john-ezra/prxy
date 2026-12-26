@@ -3,6 +3,8 @@ package config
 import "time"
 
 const (
+	DefaultCodexUserAgent        = "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+	DefaultClaudeUserAgent       = "claude-cli/2.1.354 (external, cli)"
 	DefaultPanelGitHubRepository = "https://github.com/router-for-me/Cli-Proxy-API-Management-Center"
 	DefaultPprofAddr             = "127.0.0.1:8316"
 	DefaultAuthDir               = "~/.cli-proxy-api"

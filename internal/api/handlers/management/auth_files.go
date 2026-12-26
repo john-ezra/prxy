@@ -897,9 +897,8 @@ func authFileRequestRetryFromJSON(data []byte) (int, bool) {
 	return (&coreauth.Auth{Metadata: metadata}).RequestRetryOverride()
 }
 
-// quotaObservationPayload exposes only passive provider observations. Cooldown
-// fields are intentionally excluded so this management response cannot be
-// mistaken for scheduler state or influence scheduling behavior.
+// quotaObservationPayload exposes provider readings without the separate
+// cooldown state that determines whether an account is available.
 func quotaObservationPayloadForProvider(provider string, quota coreauth.QuotaState) gin.H {
 	if !coreauth.ProviderSupportsQuotaObservation(provider) {
 		return quotaObservationPayload(coreauth.QuotaState{})
