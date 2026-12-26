@@ -377,7 +377,9 @@ Authorization: Bearer <management-key>
 `auth_index` and `provider` match the entry in `GET /credentials`. A conversation
 has a separate binding for each model and each client API key it uses, and those
 bindings can sit on different credentials. `bindings` lists all of them, most
-recently used first:
+recently used first. A request that Prxy selects a credential for by one provider
+alone, as it does for a Codex web search, is bound apart from the conversation's
+turns and is not listed:
 
 - `model` is the model the client requested, without a thinking suffix.
 - `caller` is a short label derived one-way from the client API key. It is the
@@ -407,10 +409,14 @@ Response semantics:
   longer than 256 bytes, or contains control characters.
 - When `routing.session-affinity` is disabled, the endpoint returns `200 OK`
   with `"active": false` and `"bindings": []`.
-- A binding says where the next request goes first. If a request fails over
-  without moving the binding, as `session-affinity-rebind-on: quota` allows, the
-  answer still names the bound credential. A credential that was disabled stays
-  listed until the next request moves the binding; a deleted one is not listed.
+- A binding names the credential the conversation last ran on, which its next
+  request returns to while that credential can serve it. If the credential has
+  reached a limit or is otherwise unavailable by then, the next request goes to
+  another one, and the answer names the old credential until that request has
+  moved the binding. If a request fails over without moving the binding, as
+  `session-affinity-rebind-on: quota` allows, the answer still names the bound
+  credential. A credential that was disabled stays listed until the next request
+  moves the binding; a deleted one is not listed.
 - Conversations that Prxy recognizes by content, because the client sends no ID,
   have no ID to look up.
 

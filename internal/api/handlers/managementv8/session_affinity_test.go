@@ -168,6 +168,15 @@ func TestGetSessionAffinityNamesEachBoundCredential(t *testing.T) {
 	request("caller-two", "conversation", "", "claude-opus-5-5", authB)
 	request("caller-one", "conversation", "child", "claude-opus-5-5", authB, authA)
 	request("caller-one", "other", "", "claude-opus-5-5", authB)
+	// A request routed for one provider alone, as a Codex web search is, binds the same
+	// session, model and caller apart from the conversation's turns.
+	side := cliproxyexecutor.Options{
+		Headers:  http.Header{"X-Claude-Code-Session-Id": {"conversation"}},
+		Metadata: map[string]any{cliproxyexecutor.CallerScopeMetadataKey: "caller-one"},
+	}
+	if _, errPick := selector.Pick(context.Background(), "claude", "claude-opus-5-5", side, []*coreauth.Auth{authB}); errPick != nil {
+		t.Fatalf("Pick failed: %v", errPick)
+	}
 
 	for sessionID, want := range map[string]map[string]string{
 		"conversation": {

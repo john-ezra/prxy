@@ -592,8 +592,8 @@ func (c *SessionCache) peekWithAffinityOnly(cacheKey, querySessionID string) (st
 	return entry.authID, entry.crossAccount, isBindingAffinityOnlyAlias(&entry.binding, querySessionID), true
 }
 
-// SessionAffinityBinding is one credential a session is bound to. A session holds
-// a separate binding for each model and each downstream caller that used it.
+// SessionAffinityBinding is one credential a session's turns are bound to. A session
+// holds a separate binding for each model and each downstream caller that used it.
 type SessionAffinityBinding struct {
 	AuthID      string
 	Model       string
@@ -601,9 +601,16 @@ type SessionAffinityBinding struct {
 	ExpiresAt   time.Time
 }
 
-// peekSessionBindings returns every live binding that a request carrying one of
-// sessionIDs would find, most recently used first, strictly read-only under RLock
-// without mutating TTL, eviction order, or expired entries.
+// conversationRoute is the provider a conversation's turns are bound under, whichever
+// provider serves them. A request selected for one provider alone, as a Codex web
+// search is, binds the same session under that provider's name instead.
+const conversationRoute = "mixed"
+
+// peekSessionBindings returns every live binding that a turn of a conversation
+// carrying one of sessionIDs would find, most recently used first, strictly
+// read-only under RLock without mutating TTL, eviction order, or expired entries.
+// Bindings of the session's single-provider requests are left out: they share the
+// conversation's model and caller, so nothing would tell them from its own.
 func (c *SessionCache) peekSessionBindings(sessionIDs []string) []SessionAffinityBinding {
 	if c == nil || len(sessionIDs) == 0 {
 		return nil
@@ -612,15 +619,16 @@ func (c *SessionCache) peekSessionBindings(sessionIDs []string) []SessionAffinit
 	for _, sessionID := range sessionIDs {
 		targets[sessionID] = struct{}{}
 	}
-	matches := func(cacheKey string) bool {
-		return untypedCacheKeyMatchesAnySessionID(cacheKey, targets)
-	}
 
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	now := c.now()
 	var bindings []SessionAffinityBinding
 	for _, group := range c.groups {
+		matches := func(cacheKey string) bool {
+			return untypedCacheKeyMatchesAnySessionID(cacheKey, targets) &&
+				sessionAffinityCacheKeyProvider(cacheKey, group.binding.callerScope) == conversationRoute
+		}
 		if !now.Before(group.expiresAt) || !slices.ContainsFunc(group.aliases, matches) {
 			continue
 		}
