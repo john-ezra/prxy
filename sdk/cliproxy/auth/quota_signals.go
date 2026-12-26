@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"maps"
 	"net/http"
 	"sort"
@@ -25,7 +26,33 @@ func ProviderSupportsQuotaObservation(provider string) bool {
 	}
 }
 
-// ObserveResponseHeadersForProvider replaces the passive quota snapshot with the
+// ObserveAccountQuota records a usage lookup without counting an inference or
+// changing cooldowns. Keep a newer observation if traffic arrived during the lookup.
+func (m *Manager) ObserveAccountQuota(ctx context.Context, base *Auth, headers http.Header) (QuotaState, bool) {
+	if base == nil || !ProviderSupportsQuotaObservation(base.Provider) {
+		return QuotaState{}, false
+	}
+	unlock, err := m.lockAuthMutationContext(ctx, base.ID)
+	if err != nil {
+		return QuotaState{}, false
+	}
+	defer unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.auths[base.ID]
+	if current == nil || current.Disabled || current.Status == StatusDisabled ||
+		current.RegistrationEpoch != base.RegistrationEpoch || !sameQuotaObservationAccount(current, base) {
+		return QuotaState{}, false
+	}
+	if !current.Quota.ObservedAt.After(base.Quota.ObservedAt) {
+		if !current.Quota.ObserveResponseHeadersForProvider(current.Provider, headers, time.Now()) {
+			return QuotaState{}, false
+		}
+	}
+	return current.Quota.Clone(), true
+}
+
+// ObserveResponseHeadersForProvider replaces the quota snapshot with the
 // signals carried by the current upstream response.
 //
 // The snapshot is replaced rather than merged: a watermark such as Retry-After

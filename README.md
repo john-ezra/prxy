@@ -29,7 +29,9 @@ Start the proxy with `./cli-proxy-api`. It listens at `http://127.0.0.1:8317` wi
 
 Set `management.secret-key` in `config.yaml` to a separate management key and restart Prxy. Keep `management.allow-remote` off for local use. Open [the dashboard](http://127.0.0.1:8317/management.html) and enter the original key. Prxy hashes the key in the file on startup. The dashboard keeps it in memory until you disconnect or reload the page.
 
-The chart shows ten-minute intervals of Claude and Codex activity. Each retry or failover counts as another attempt. Account rows show usage and reset times reported by the providers during normal requests. A missing reading means Prxy has no current data for that window.
+The chart shows ten-minute intervals of Claude and Codex activity. Each retry or failover counts as another attempt. Account rows show usage and reset times reported by the providers. A missing reading means Prxy has no current data for that window.
+
+Use the refresh icon on an account row to check its usage, or **Refresh all** to check the enabled OAuth accounts in view. Select Claude or Codex to limit the batch to one provider. These checks send no prompts and do not count as attempts. If a check fails, the row keeps its last reading and shows the error. The Activity refresh button and the automatic update every 30 seconds only read local data.
 
 Choose an account to see its models, sign in again, or disable it. **Add account** starts a new sign-in. **Routing** sets the account selection strategy and session affinity. **Client keys** manages the keys clients use to reach the proxy. Saving either setting uses the [v8 management API](docs/management-api-v8.md) and migrates legacy configuration files to the v8 layout.
 
@@ -49,7 +51,7 @@ routing:
   session-affinity: true
 ```
 
-Prxy picks the earliest weekly reset among eligible Claude or Codex accounts with the same priority and transport preference. It learns reset times from normal responses. Accounts with unknown or expired reset times take turns with those tied for the earliest reset, so routing starts with round-robin after a restart. Five-hour limits still affect availability.
+Prxy picks the earliest weekly reset among eligible Claude or Codex accounts with the same priority and transport preference. It learns reset times from normal responses and manual usage checks. Readings stay in memory, so you can use **Refresh all** after a restart to load them before the next session. Accounts with unknown or expired reset times take turns with those tied for the earliest reset. Five-hour limits still affect availability.
 
 An existing session stays on its account even when another account resets sooner. The default binding lasts one hour after the last use. If the account becomes unavailable, normal failover rules apply. Restarting Prxy or switching routing strategies clears the in-memory bindings.
 
