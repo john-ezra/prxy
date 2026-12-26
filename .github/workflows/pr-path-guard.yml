@@ -10,7 +10,7 @@ on:
 jobs:
   ensure-no-translator-changes:
     # Stable upstream merges can include fixes to the retained translators.
-    if: ${{ !(github.base_ref == 'prxy' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'upstream/v')) }}
+    if: ${{ !(github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'upstream/v')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
