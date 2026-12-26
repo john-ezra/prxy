@@ -3695,6 +3695,21 @@ func (s *SessionAffinitySelector) LookupAffinity(provider, model, sessionID stri
 	return "", "unbound"
 }
 
+// SessionBindings observes every credential sessionID is bound to now, most
+// recently used first, without side effects. sessionID takes the same forms as in
+// InvalidateSession. Conversations matched by content carry no client session ID
+// and are not reported.
+func (s *SessionAffinitySelector) SessionBindings(sessionID string) []SessionAffinityBinding {
+	if s == nil {
+		return nil
+	}
+	candidates := sessionAffinityCandidateIDs(sessionID)
+	for i, candidate := range candidates {
+		candidates[i] = cliproxysession.BoundSessionIdentity(candidate)
+	}
+	return s.cache.peekSessionBindings(candidates)
+}
+
 // OnResult handles session affinity binding or release based on execution outcome.
 func (s *SessionAffinitySelector) OnResult(res Result) {
 	_, _ = s.onResultWithExplicitBinding(res)
