@@ -1151,7 +1151,11 @@ func selectionArgForSelector(selector Selector, routeModel string) string {
 func selectorContextForAvailableAuths(ctx context.Context, selector Selector, routeModel string) context.Context {
 	ctx = withWeightedSelectorStateModel(ctx, selector, routeModel)
 	if !isBuiltInSelector(selector) {
-		if _, sessionAffinity := selector.(*SessionAffinitySelector); !sessionAffinity {
+		// These selectors need the manager's live candidates, including account-wide
+		// observations that can change on requests for a different model.
+		switch selector.(type) {
+		case *SessionAffinitySelector, *SoonestResetFirstSelector:
+		default:
 			return ctx
 		}
 	}

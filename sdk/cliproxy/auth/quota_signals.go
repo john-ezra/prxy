@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -63,6 +64,37 @@ func (q *QuotaState) ClearObservationSignals() bool {
 	q.Signals = nil
 	q.ObservedAt = time.Time{}
 	return true
+}
+
+// weeklyQuotaReset reads the account-wide seven-day window. Shorter windows,
+// model-specific limits and retry cooldowns can all reset independently.
+func (a *Auth) weeklyQuotaReset() time.Time {
+	signals := a.Quota.Signals
+	switch canonicalSchedulingProvider(a.Provider) {
+	case "claude":
+		raw := signals["Anthropic-Ratelimit-Unified-7d-Reset"]
+		if raw == "" && signals["Anthropic-Ratelimit-Unified-Representative-Claim"] == "seven_day" {
+			raw = signals["Anthropic-Ratelimit-Unified-Reset"]
+		}
+		reset, _ := parseTimeValue(raw)
+		return reset
+	case "codex":
+		// Some plans put the weekly limit in the primary slot, others in the secondary.
+		for _, prefix := range []string{"X-Codex-Primary-", "X-Codex-Secondary-"} {
+			if signals[prefix+"Window-Minutes"] != "10080" {
+				continue
+			}
+			if reset, ok := parseTimeValue(signals[prefix+"Reset-At"]); ok && !reset.IsZero() {
+				return reset
+			}
+			seconds, err := strconv.ParseInt(signals[prefix+"Reset-After-Seconds"], 10, 64)
+			if err == nil && seconds > 0 && seconds <= 7*24*60*60 && !a.Quota.ObservedAt.IsZero() {
+				// Keep the same precision as Reset-At so receipt jitter cannot break ties.
+				return time.Unix(a.Quota.ObservedAt.Unix()+seconds, 0)
+			}
+		}
+	}
+	return time.Time{}
 }
 
 // cooldownFieldsOf copies only scheduler cooldown fields. Observation data is
