@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Prxy</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ec5428' d='M1 30 12 2h11c13 0 9 20-4 20h-6l3-7h3c4 0 5-6 2-6h-4L9 30Z'/%3E%3C/svg%3E">
+  <style></style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="mark" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M1 30 12 2h11c13 0 9 20-4 20h-6l3-7h3c4 0 5-6 2-6h-4L9 30Z"/></symbol>
+    <symbol id="route" viewBox="0 0 24 24"><path d="M3 18h3c5 0 7-12 12-12h3m-4-4 4 4-4 4M3 6h3c1.4 0 2.6 1 3.7 2.4M14.3 15.6C15.4 17 16.6 18 18 18h3m-4-4 4 4-4 4"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><path d="M10.5 12a6 6 0 1 1 3.5 3.5L11 18H8v3H3v-4Z"/><circle cx="17" cy="7" r="1"/></symbol>
+    <symbol id="logout" viewBox="0 0 24 24"><path d="M10 4H4v16h6m0-8h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="claude" viewBox="0 0 24 24"><path stroke-width="2.4" d="M2 12h20M12 2v20M3.34 7l17.32 10M7 3.34l10 17.32M3.34 17 20.66 7M7 20.66 17 3.34"/></symbol>
+    <symbol id="codex" viewBox="0 0 24 24"><path stroke-width="2" d="m4 5 7 7-7 7m9-1h7"/></symbol>
+  </svg>
+
+  <main id="signin">
+    <form id="connect" autocomplete="off">
+      <h1 class="brand"><svg aria-hidden="true"><use href="#mark"/></svg>Prxy</h1>
+      <p class="host"></p>
+      <label for="secret">Management key</label>
+      <input type="password" id="secret" autocomplete="off" required autofocus>
+      <p class="error" role="alert"></p>
+      <button class="primary">Connect<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      <details>
+        <summary>Where do I find my key?</summary>
+        <p>Use the original key you set under <code>management.secret-key</code> in <code>config.yaml</code> or <code>MANAGEMENT_PASSWORD</code>. The saved hash and client API keys won’t work here.</p>
+      </details>
+    </form>
+  </main>
+
+  <div id="dashboard" hidden>
+    <header>
+      <div class="wrap bar">
+        <h1 class="brand"><svg aria-hidden="true"><use href="#mark"/></svg>Prxy</h1>
+        <span class="host"></span>
+        <nav aria-label="Management">
+          <button id="routing"><svg aria-hidden="true"><use href="#route"/></svg>Routing</button>
+          <button id="keys"><svg aria-hidden="true"><use href="#key"/></svg>Client keys</button>
+          <button id="disconnect" class="icon" title="Disconnect" aria-label="Disconnect"><svg aria-hidden="true"><use href="#logout"/></svg></button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div id="setup" hidden>Replace the example client keys to enable proxy requests. <button>Configure keys</button></div>
+      <section aria-labelledby="activity-title">
+        <div class="bar section-head">
+          <h2 id="activity-title">Activity</h2>
+          <button id="reload" title="Refresh activity and accounts"><span id="updated"></span><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+        </div>
+        <p id="warning" role="alert" class="error"></p>
+        <div class="activity">
+          <div class="totals">
+            <span id="total"></span>
+            <span id="period">Recent attempts</span>
+            <dl>
+              <div><dt>Succeeded</dt><dd id="success"></dd></div>
+              <div><dt>Failed</dt><dd id="failed"></dd></div>
+              <div><dt>In flight</dt><dd id="flight"></dd></div>
+            </dl>
+          </div>
+          <div class="history">
+            <div class="legend">
+              <span class="claude">Claude <b id="claude-count"></b></span>
+              <span class="codex">Codex <b id="codex-count"></b></span>
+              <span id="interval">10 min intervals · server time</span>
+            </div>
+            <div id="chart" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="accounts-title">
+        <div class="bar section-head">
+          <h2 id="accounts-title">Accounts</h2>
+          <div id="filter" role="group" aria-label="Filter accounts">
+            <button aria-pressed="true" data-provider="">All</button>
+            <button aria-pressed="false" data-provider="claude">Claude</button>
+            <button aria-pressed="false" data-provider="codex">Codex</button>
+          </div>
+          <button class="primary" id="add"><svg aria-hidden="true"><use href="#plus"/></svg>Add account</button>
+        </div>
+        <div class="columns labels" aria-hidden="true">
+          <span>Account</span><span>Status</span><span>5-hour usage</span><span>Weekly usage</span><span>Attempts</span>
+        </div>
+        <div id="accounts"></div>
+        <p class="note" id="account-note">Usage comes from the latest provider response. Reset times are local. Attempts include retries and failovers.</p>
+      </section>
+    </main>
+  </div>
+
+  <template id="row">
+    <button class="columns account" aria-haspopup="dialog">
+      <span class="identity">
+        <svg class="provider" aria-hidden="true"><use/></svg>
+        <span><strong></strong><small></small></span>
+      </span>
+      <span class="status"></span>
+      <span class="quota"><span class="mobile">5-hour usage</span></span>
+      <span class="quota"><span class="mobile">Weekly usage</span></span>
+      <span class="attempts"><span class="mobile">Attempts</span></span>
+      <svg class="chevron" aria-hidden="true"><use href="#chevron"/></svg>
+    </button>
+  </template>
+
+  <dialog aria-labelledby="dialog-title">
+    <div class="bar">
+      <h2 id="dialog-title"></h2>
+      <button class="icon" id="dismiss" aria-label="Close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div id="content"></div>
+    <p class="error" role="alert"></p>
+  </dialog>
+
+  <template id="routing-form">
+    <form>
+      <fieldset>
+        <legend>Selection strategy</legend>
+        <!-- strategies -->
+      </fieldset>
+      <label><input type="checkbox" name="affinity"><span>Session affinity<small>Keep a conversation on its account while available.</small></span></label>
+      <p class="note">Changing strategy clears existing session bindings.</p>
+      <div class="actions"><button class="primary">Save routing</button></div>
+    </form>
+  </template>
+
+  <template id="key-form">
+    <form autocomplete="off">
+      <p>Clients use these keys to connect to Prxy. Enter a replacement or add a key, then save to apply.</p>
+      <div class="keys"></div>
+      <div class="actions">
+        <button type="button" class="add-key"><svg aria-hidden="true"><use href="#plus"/></svg>Add key</button>
+        <button class="primary">Save keys</button>
+      </div>
+    </form>
+  </template>
+
+  <template id="providers">
+    <p>Choose a provider to sign in with your account.</p>
+    <button data-provider="claude"><svg class="provider claude" aria-hidden="true"><use href="#claude"/></svg>Claude<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+    <button data-provider="codex"><svg class="provider codex" aria-hidden="true"><use href="#codex"/></svg>Codex<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+  </template>
+  <template id="manual">
+    <details id="callback">
+      <summary>Redirect didn’t work?</summary>
+      <p>If the browser can’t reach Prxy, paste the full callback URL from the address bar.</p>
+      <form autocomplete="off">
+        <input type="password" aria-label="Callback URL" placeholder="Callback URL" required>
+        <button>Submit</button>
+      </form>
+    </details>
+  </template>
+  <script></script>
+</body>
+</html>

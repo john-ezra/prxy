@@ -945,6 +945,16 @@ func (m *Manager) LookupSessionAffinity(provider, model, sessionID string) (*Aut
 	return snapshot, "bound"
 }
 
+// SessionAffinityBindings observes every credential sessionID is bound to now, most
+// recently used first, without side effects. It reports false when session affinity is off.
+func (m *Manager) SessionAffinityBindings(sessionID string) ([]SessionAffinityBinding, bool) {
+	affinity, ok := m.Selector().(*SessionAffinitySelector)
+	if !ok || affinity == nil {
+		return nil, false
+	}
+	return affinity.SessionBindings(sessionID), true
+}
+
 // InvalidateSessionAffinity releases all session-affinity bindings belonging to
 // sessionID on the active selector without affecting in-flight requests.
 func (m *Manager) InvalidateSessionAffinity(sessionID string) SessionAffinityInvalidationResult {

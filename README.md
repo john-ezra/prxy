@@ -25,6 +25,16 @@ Run the matching login command once for each account you want to use.
 
 Start the proxy with `./cli-proxy-api`. It listens at `http://127.0.0.1:8317` with the settings above.
 
+## Dashboard
+
+Set `management.secret-key` in `config.yaml` to a separate management key and restart Prxy. Keep `management.allow-remote` off for local use. Open [the dashboard](http://127.0.0.1:8317/management.html) and enter the original key. Prxy hashes the key in the file on startup. The dashboard keeps it in memory until you disconnect or reload the page.
+
+The chart shows ten-minute intervals of Claude and Codex activity. Each retry or failover counts as another attempt. Account rows show usage and reset times reported by the providers during normal requests. A missing reading means Prxy has no current data for that window.
+
+Choose an account to see its models, sign in again, or disable it. **Add account** starts a new sign-in. **Routing** sets the account selection strategy and session affinity. **Client keys** manages the keys clients use to reach the proxy. Saving either setting uses the [v8 management API](docs/management-api-v8.md) and migrates legacy configuration files to the v8 layout.
+
+The dashboard ships in the binary. Existing configurations that name the old default repository also use the bundled page. To serve a custom panel, point `MANAGEMENT_STATIC_PATH` at a directory containing `management.html` or set `management.panel-github-repository` to a custom GitHub repository. Set `management.disable-control-panel` to `true` to turn off the page.
+
 ## Account routing
 
 Prxy rotates through eligible accounts by default (`round-robin`). You can also set `routing.strategy` to `weighted-round-robin`, `fill-first`, or `soonest-reset-first`.

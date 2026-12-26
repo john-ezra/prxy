@@ -1,0 +1,563 @@
+"use strict";
+
+const $ = selector => document.querySelector(selector);
+const clone = selector => $(selector).content.firstElementChild.cloneNode(true);
+const count = value => value.toLocaleString();
+const clock = date => date.toLocaleTimeString([], { hour12: false });
+const localTime = date => date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const providers = { claude: "Claude", codex: "Codex" };
+const dialog = $("dialog");
+const content = $("#content");
+let managementKey = "";
+let accounts = [];
+let filter = "";
+let update = 0;
+
+function element(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+async function request(path, method = "GET", body, etag) {
+  const headers = { Authorization: "Bearer " + managementKey };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (etag) headers["If-Match"] = etag;
+  const response = await fetch("/v8/management/" + path, {
+    method, headers, body: JSON.stringify(body), cache: "no-store", redirect: "error", mode: "same-origin",
+  });
+  if (!response.ok) {
+    const messages = {
+      401: "Check your management key and try again.",
+      403: "Access denied. Check local access settings or wait if sign-in is temporarily blocked.",
+      409: "The configuration changed. Reopen this panel to load the latest version.",
+      412: "The configuration changed. Reopen this panel to load the latest version.",
+    };
+    throw Object.assign(new Error(messages[response.status] || "Request failed (HTTP " + response.status + ")."), { status: response.status });
+  }
+  return { data: await response.json(), etag: response.headers.get("ETag") };
+}
+
+function errorText(error) {
+  return error instanceof TypeError ? "Couldn’t reach Prxy. Check your connection and try again." : error.message;
+}
+
+document.querySelectorAll(".host").forEach(node => node.textContent = location.host);
+$("#connect").onsubmit = event => {
+  event.preventDefault();
+  managementKey = $("#secret").value.trim();
+  if (managementKey) refresh();
+  else $("#connect .error").textContent = "Enter a management key.";
+};
+$("#disconnect").onclick = () => location.reload();
+$("#reload").onclick = refresh;
+
+async function refresh() {
+  const id = ++update;
+  const connecting = $("#dashboard").hidden;
+  $("#connect button").disabled = $("#reload").disabled = true;
+  $("#connect .error").textContent = "";
+  try {
+    // Authenticate once before making other requests. Bad keys count toward a lockout.
+    const { data } = await request("credentials");
+    if (!Array.isArray(data.files)) throw new Error("Unexpected account data from Prxy.");
+    const flight = await request("observability/requests/in-flight").catch(() => null);
+    if (id !== update) return;
+    accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
+      .filter(file => Object.hasOwn(providers, file.provider));
+    const focused = document.activeElement;
+    const account = focused.closest(".account")?.dataset.id;
+    const interval = focused.closest(".bucket")?.dataset.time;
+    showActivity(flight?.data);
+    showAccounts();
+    if (account) {
+      const rows = [...$("#accounts").children];
+      rows.find(row => row.dataset.id === account)?.focus({ preventScroll: true });
+    }
+    if (interval) {
+      const bars = [...document.querySelectorAll(".bucket")];
+      const next = bars.find(bar => bar.dataset.time === interval) || bars.at(-1);
+      if (next) focusBucket(next);
+    }
+    $("#updated").textContent = "Updated " + clock(new Date());
+    $("#warning").textContent = "";
+    $("header .host").classList.remove("offline");
+    if (connecting) {
+      $("#secret").value = "";
+      $("#signin").hidden = true;
+      $("#dashboard").hidden = false;
+      if (new URLSearchParams(location.search).get("safe-mode") === "configure") editKeys();
+    }
+  } catch (error) {
+    if (id !== update) return;
+    if (connecting || [401, 403, 404].includes(error.status)) {
+      managementKey = "";
+      dialog.close();
+      accounts = [];
+      $("#accounts").replaceChildren();
+      $("#chart").replaceChildren();
+      $("#dashboard").hidden = true;
+      $("#signin").hidden = false;
+      $("#connect .error").textContent = error.status === 404
+        ? "Management is disabled. Set management.secret-key in config.yaml and restart Prxy."
+        : errorText(error);
+      $("#secret").select();
+    } else {
+      $("header .host").classList.add("offline");
+      $("#warning").textContent = "Showing the last update. " + errorText(error);
+    }
+  } finally {
+    if (id === update) $("#connect button").disabled = $("#reload").disabled = false;
+  }
+}
+
+setInterval(() => {
+  if (!document.hidden && !dialog.open && !$("#dashboard").hidden && !$("#reload").disabled) refresh();
+}, 30000);
+
+// Use the same server-time buckets for the chart, totals and each account.
+function showActivity(flight) {
+  const buckets = new Map();
+  let success = 0, failed = 0;
+  for (const file of accounts) {
+    file.attempts = file.failures = 0;
+    for (const item of file.recent_requests || []) {
+      if (!buckets.has(item.time)) buckets.set(item.time, { time: item.time, claude: 0, codex: 0 });
+      const n = item.success + item.failed;
+      buckets.get(item.time)[file.provider] += n;
+      file.attempts += n;
+      file.failures += item.failed;
+      success += item.success;
+      failed += item.failed;
+    }
+  }
+  const history = [...buckets.values()];
+  $("#total").textContent = count(success + failed);
+  $("#period").textContent = history.length ? "Attempts since " + history[0].time.slice(0, 5) : "Recent attempts";
+  $("#success").textContent = count(success);
+  $("#failed").textContent = count(failed);
+  $("#failed").classList.toggle("bad", failed > 0);
+  $("#flight").textContent = flight ? count(flight.in_flight) : "Unknown";
+  for (const provider of Object.keys(providers)) {
+    $("#" + provider + "-count").textContent = count(history.reduce((sum, b) => sum + b[provider], 0));
+  }
+  const chart = $("#chart");
+  chart.replaceChildren();
+  const peak = Math.max(0, ...history.map(b => b.claude + b.codex));
+  if (!peak) {
+    chart.append(element("p", accounts.length ? "No recent attempts" : "Activity will appear after your first request.", "empty"));
+    return;
+  }
+  const step = 10 ** Math.floor(Math.log10(peak / 2));
+  const max = Math.max(2, 2 * Math.ceil(peak / (step * 2)) * step);
+  for (const ratio of [0, .5, 1]) {
+    const guide = element("div", "", "guide");
+    guide.style.bottom = ratio * 100 + "%";
+    guide.append(element("span", count(max * ratio)));
+    chart.append(guide);
+  }
+  history.forEach((b, i) => {
+    const last = i === history.length - 1;
+    const bar = element("div", "", "bucket");
+    bar.tabIndex = last ? 0 : -1;
+    bar.dataset.time = b.time;
+    bar.setAttribute("role", "img");
+    const range = b.time.replace("-", "–");
+    const tip = element("span", range, "tip");
+    for (const [provider, name] of Object.entries(providers)) {
+      tip.append(element("br"), name + "  " + count(b[provider]));
+      if (!b[provider]) continue;
+      const segment = element("i", "", provider);
+      segment.style.height = b[provider] / max * 100 + "%";
+      bar.append(segment);
+    }
+    bar.append(tip);
+    bar.setAttribute("aria-label", range + ", Claude " + b.claude + ", Codex " + b.codex);
+    if (last || i % 5 === 0) {
+      bar.append(element("time", last ? "Now" : range.slice(0, 5), last || i === 0 || i === 10 ? "edge" : ""));
+    }
+    chart.append(bar);
+  });
+}
+
+function focusBucket(bar) {
+  $("#chart [tabindex='0']").tabIndex = -1;
+  bar.tabIndex = 0;
+  bar.focus({ preventScroll: true });
+}
+
+$("#chart").onkeydown = event => {
+  const bar = event.target;
+  const next = event.key === "ArrowRight" ? bar.nextElementSibling :
+    event.key === "ArrowLeft" ? bar.previousElementSibling : null;
+  if (next?.classList.contains("bucket")) {
+    event.preventDefault();
+    focusBucket(next);
+  }
+};
+
+// Quotas are passive snapshots. A missing or elapsed window cannot tell us the new balance.
+function resetTime(raw) {
+  if (!raw) return NaN;
+  const n = Number(raw);
+  return Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : Date.parse(raw);
+}
+
+function quotaWindow(file, weekly) {
+  const signals = file.quota?.signals || {};
+  let used, reset;
+  if (file.provider === "claude") {
+    const base = "Anthropic-Ratelimit-Unified-";
+    const prefix = base + (weekly ? "7d-" : "5h-");
+    const claim = weekly ? "seven_day" : "five_hour";
+    const representative = signals[base + "Representative-Claim"] === claim;
+    used = Number(signals[prefix + "Utilization"]) * 100;
+    reset = resetTime(signals[prefix + "Reset"] || (representative && signals[base + "Reset"]));
+  } else {
+    const minutes = weekly ? 10080 : 300;
+    for (const prefix of ["X-Codex-Primary-", "X-Codex-Secondary-"]) {
+      if (Number(signals[prefix + "Window-Minutes"]) !== minutes) continue;
+      used = Number(signals[prefix + "Used-Percent"]);
+      reset = resetTime(signals[prefix + "Reset-At"]);
+      const seconds = Number(signals[prefix + "Reset-After-Seconds"]);
+      if (!reset && seconds > 0 && seconds <= minutes * 60) {
+        reset = (Math.floor(Date.parse(file.quota.observed_at) / 1000) + seconds) * 1000;
+      }
+      break;
+    }
+  }
+  if (reset <= Date.now()) return {};
+  return { used, reset };
+}
+
+function showQuota(node, file, weekly) {
+  const { used, reset } = quotaWindow(file, weekly);
+  if (Number.isFinite(used) && used >= 0) {
+    const track = element("span", "", "meter");
+    if (used >= 90) track.classList.add(used >= 100 ? "full" : "high");
+    const fill = element("i");
+    fill.style.width = Math.min(100, used) + "%";
+    track.append(fill);
+    node.append(track, element("span", count(Math.round(used * 10) / 10) + "%"));
+  }
+  if (reset) {
+    const date = new Date(reset);
+    const short = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    const day = weekly ? date.toLocaleDateString([], { weekday: "short" }) + " " : "";
+    node.append(element("small", "Resets " + day + short));
+    node.title = localTime(date);
+  } else {
+    node.append(element("small", node.querySelector(".meter") ? "Reset unknown" : "No reading"));
+  }
+}
+
+function status(file) {
+  if (file.disabled || file.status === "disabled") return ["Disabled", ""];
+  if (file.requires_sign_in) return ["Sign in", "bad"];
+  if (file.quota_blocked) return ["Quota limit", "busy"];
+  if (file.unavailable) return ["Unavailable", "busy"];
+  switch (file.status) {
+    case "active": return ["Active", "good"];
+    case "error": return ["Error", "bad"];
+    case "refreshing": return ["Refreshing", "busy"];
+    case "pending": return ["Pending", "busy"];
+    default: return ["Unknown", ""];
+  }
+}
+
+function showAccounts() {
+  const list = $("#accounts");
+  list.replaceChildren();
+  for (const file of accounts) {
+    if (filter && filter !== file.provider) continue;
+    const row = clone("#row");
+    row.dataset.id = file.auth_index || file.name;
+    const provider = row.querySelector(".provider");
+    provider.classList.add(file.provider);
+    provider.querySelector("use").setAttribute("href", "#" + file.provider);
+    row.querySelector("strong").textContent = file.email || file.name;
+    const tier = (file.id_token?.plan_type || file.organization_type || "").replace(/^claude_/, "").replaceAll("_", " ");
+    const plan = file.account_type === "api_key" ? "API key" : tier.charAt(0).toUpperCase() + tier.slice(1);
+    row.querySelector("small").textContent = providers[file.provider] + (plan ? " · " + plan : "");
+    const [label, color] = status(file);
+    const state = row.querySelector(".status");
+    state.className = "status " + color;
+    state.textContent = label;
+    row.querySelectorAll(".quota").forEach((node, i) => showQuota(node, file, i === 1));
+    const attempts = row.querySelector(".attempts");
+    attempts.append(count(file.attempts));
+    if (file.failures) attempts.append(element("small", count(file.failures) + " failed", "bad"));
+    row.onclick = () => accountDetails(file, row);
+    list.append(row);
+  }
+  $("#account-note").hidden = !list.childElementCount;
+  if (!list.childElementCount) {
+    const message = filter ? "No " + providers[filter] + " accounts." : "Add a Claude or Codex account to get started.";
+    list.append(element("p", message, "empty"));
+  }
+}
+
+$("#filter").onclick = event => {
+  const selected = event.target.closest("button");
+  if (!selected) return;
+  filter = selected.dataset.provider;
+  for (const button of $("#filter").children) button.setAttribute("aria-pressed", button === selected);
+  showAccounts();
+};
+
+function openPanel(title) {
+  $("#dialog-title").textContent = title;
+  $("dialog .error").textContent = "";
+  content.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+}
+
+$("#dismiss").onclick = () => dialog.close();
+dialog.addEventListener("close", () => content.replaceChildren());
+
+async function perform(control, action) {
+  $("dialog .error").textContent = "";
+  control.disabled = true;
+  try {
+    await action();
+  } catch (error) {
+    if (control.isConnected) $("dialog .error").textContent = errorText(error);
+  } finally {
+    control.disabled = false;
+  }
+}
+
+function accountDetails(file, row) {
+  openPanel("Account details");
+  content.append(row.querySelector(".identity").cloneNode(true));
+  const facts = element("dl");
+  function fact(label, value) {
+    const pair = element("div");
+    pair.append(element("dt", label), element("dd", value));
+    facts.append(pair);
+  }
+  fact("Status", status(file)[0]);
+  if (file.name !== file.email) fact("Credential", file.name);
+  if (file.next_retry_after) fact("Next retry", localTime(new Date(file.next_retry_after)));
+  if (file.quota?.observed_at) fact("Usage observed", localTime(new Date(file.quota.observed_at)));
+  fact("Priority", file.priority ?? 0);
+  fact("Weight", file.weight ?? 1);
+  content.append(facts);
+
+  const models = element("details");
+  models.append(element("summary", "Available models"));
+  models.ontoggle = async () => {
+    if (!models.open || models.childElementCount > 1) return;
+    const text = element("p", "Loading…");
+    models.append(text);
+    try {
+      const { data } = await request("credentials/models?" + new URLSearchParams({ name: file.name }));
+      text.textContent = data.models.map(item => item.id).join(" · ") || "No models available.";
+    } catch (error) {
+      text.textContent = errorText(error);
+    }
+  };
+  content.append(models);
+  if (file.runtime_only || file.account_type === "api_key" || !file.name) return;
+
+  const actions = element("div", "", "actions");
+  const disabled = file.disabled || file.status === "disabled";
+  const toggle = element("button", disabled ? "Enable account" : "Disable account");
+  toggle.onclick = () => perform(toggle, async () => {
+    await request("credentials/status", "PATCH", { name: file.name, auth_index: file.auth_index, disabled: !disabled });
+    if (toggle.isConnected) dialog.close();
+    refresh();
+  });
+  actions.append(toggle);
+  if (!disabled) {
+    const reconnect = element("button", "Sign in again", "primary");
+    reconnect.onclick = () => authorize(file.provider, file);
+    actions.append(reconnect);
+  }
+  content.append(actions);
+}
+
+$("#add").onclick = () => {
+  openPanel("Add account");
+  content.append($("#providers").content.cloneNode(true));
+  for (const button of content.querySelectorAll("button")) {
+    button.onclick = () => authorize(button.dataset.provider);
+  }
+};
+
+async function authorize(provider, file) {
+  openPanel("Connect " + providers[provider]);
+  const message = element("p", "Preparing sign-in…");
+  content.append(message);
+  let state, timer;
+  const cancel = () => {
+    clearTimeout(timer);
+    if (state) request("oauth/session?state=" + encodeURIComponent(state), "DELETE").catch(() => {});
+  };
+  dialog.addEventListener("close", cancel, { once: true });
+  try {
+    const { data } = await request("oauth/auth-url", "POST", {
+      provider, is_webui: true, name: file?.name, auth_index: file?.auth_index,
+    });
+    state = data.state;
+    if (!message.isConnected) return cancel();
+    const url = new URL(data.url);
+    if (!state || url.protocol !== "https:") throw new Error("Invalid sign-in response.");
+    message.textContent = file ? "Sign in again with " + (file.email || file.name) + "." : "Complete sign-in in a new tab, then return here.";
+    const link = element("a", "Continue to " + providers[provider] + " ↗", "primary");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const progress = element("p", "Waiting for sign-in…", "note");
+    const manual = clone("#manual");
+    const callback = manual.querySelector("input");
+    manual.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      perform(manual.querySelector("button"), async () => {
+        const redirect = callback.value.trim();
+        if (URL.parse(redirect)?.searchParams.get("state") !== state) {
+          throw new Error("Use the callback URL for this sign-in.");
+        }
+        await request("oauth/callback", "POST", { provider, redirect_url: redirect });
+        manual.remove();
+        progress.textContent = "Callback received. Waiting for Prxy…";
+      });
+    };
+    content.append(link, progress, manual);
+    link.focus();
+
+    async function poll() {
+      try {
+        const { data } = await request("oauth/status?state=" + encodeURIComponent(state));
+        if (!progress.isConnected) return;
+        if (data.status === "wait") {
+          timer = setTimeout(poll, 2000);
+          return;
+        }
+        state = null;
+        if (data.status !== "ok") throw new Error("Sign-in failed or expired. Close this panel and try again.");
+        if (data.saved && data.adopted === false) {
+          link.remove();
+          manual.remove();
+          progress.textContent = "Prxy saved the account but hasn’t loaded it yet. Refresh the dashboard to check its status.";
+        } else {
+          dialog.close();
+        }
+        $("#filter button").click();
+        refresh();
+      } catch (error) {
+        link.remove();
+        manual.remove();
+        progress.textContent = errorText(error);
+      }
+    }
+    timer = setTimeout(poll, 2000);
+  } catch (error) {
+    message.textContent = errorText(error);
+  }
+}
+
+// Use the file revision from the read to keep a save from overwriting concurrent edits.
+async function editConfig(title, path, template, setup) {
+  openPanel(title);
+  const loading = element("p", "Loading…");
+  content.append(loading);
+  try {
+    // An omitted section returns 404 without an ETag. Read a guaranteed field first.
+    const { etag } = await request("config/server/server-id");
+    if (!etag) throw new Error("Couldn’t check the configuration version.");
+    const section = await request("config/" + path).catch(error => {
+      if (error.status !== 404) throw error;
+      return {};
+    });
+    if (!loading.isConnected) return;
+    const form = clone(template);
+    const save = setup(form, section.data);
+    form.onsubmit = event => {
+      event.preventDefault();
+      perform(form.querySelector(".primary"), async () => {
+        const changes = save();
+        if (changes) await request("config/" + path, "PATCH", changes, section.etag || etag);
+        if (form.isConnected) dialog.close();
+        if (path === "access/api-keys") {
+          $("#setup").hidden = true;
+          history.replaceState(null, "", location.pathname);
+        }
+        refresh();
+      });
+    };
+    loading.replaceWith(form);
+  } catch (error) {
+    loading.textContent = errorText(error);
+  }
+}
+
+$("#routing").onclick = () => editConfig("Routing", "routing", "#routing-form", (form, config = {}) => {
+  const fields = form.elements;
+  const raw = (config.strategy || "round-robin").toLowerCase().trim();
+  const aliases = {
+    rr: "round-robin", roundrobin: "round-robin", wrr: "weighted-round-robin",
+    weightedroundrobin: "weighted-round-robin", ff: "fill-first", fillfirst: "fill-first",
+  };
+  const strategy = aliases[raw] || raw;
+  const affinity = Boolean(config["session-affinity"]);
+  fields.strategy.value = strategy;
+  fields.affinity.checked = affinity;
+  return () => {
+    const patch = {};
+    if (!fields.strategy.value) throw new Error("Choose a routing strategy.");
+    if (fields.strategy.value !== strategy) patch.strategy = fields.strategy.value;
+    if (fields.affinity.checked !== affinity) patch["session-affinity"] = fields.affinity.checked;
+    return Object.keys(patch).length ? patch : null;
+  };
+});
+
+function editKeys() {
+  editConfig("Client keys", "access/api-keys", "#key-form", (form, keys = []) => {
+    const list = form.querySelector(".keys");
+    const example = key => ["your-api-key-1", "your-api-key-2", "your-api-key-3"].includes(key.trim());
+    function add(key, index) {
+      const row = element("div", "", "bar");
+      const input = element("input");
+      input.type = "password";
+      input.autocomplete = "new-password";
+      const label = key ? "Key " + (index + 1) : "New client key";
+      input.placeholder = key ? label + "  ·  ••••" + (key.length > 12 ? key.slice(-4) : "") : label;
+      input.setAttribute("aria-label", label);
+      input.required = !key;
+      if (key) input.dataset.index = index;
+      const remove = element("button", "Remove");
+      remove.type = "button";
+      remove.onclick = () => {
+        if (!key) return row.remove();
+        input.disabled = !input.disabled;
+        remove.textContent = input.disabled ? "Undo" : "Remove";
+      };
+      row.append(input, remove);
+      list.append(row);
+      return input;
+    }
+    if (!Array.isArray(keys) || keys.some(key => typeof key !== "string")) {
+      throw new Error("Check access.api-keys in config.yaml before editing.");
+    }
+    if (keys.some(example)) {
+      $("#setup").hidden = false;
+      list.before(element("p", "Saving removes all example keys. Keep at least one private key.", "note"));
+    }
+    keys.forEach((key, index) => {
+      if (key.trim() && !example(key)) add(key, index);
+    });
+    if (!list.childElementCount) add("");
+    form.querySelector(".add-key").onclick = () => add("").focus();
+    return () => {
+      const values = Array.from(list.querySelectorAll("input:enabled"), input =>
+        input.value ? input.value.trim() : keys[input.dataset.index]);
+      if (!values.length || values.some(key => !key || example(key))) throw new Error("Enter at least one private key and remove any blank or example entries.");
+      if (new Set(values).size !== values.length) throw new Error("Each client key must be unique.");
+      return values.length === keys.length && values.every((value, i) => value === keys[i]) ? null : values;
+    };
+  });
+}
+
+$("#keys").onclick = $("#setup button").onclick = editKeys;

@@ -3,8 +3,10 @@
 package managementv8
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -50,6 +52,57 @@ func (h *Handler) lookupAuth(name, authIndex string) (*coreauth.Auth, bool) {
 		}
 	}
 	return nil, false
+}
+
+type sessionAffinityBinding struct {
+	AuthIndex string    `json:"auth_index"`
+	Provider  string    `json:"provider"`
+	Model     string    `json:"model"`
+	Caller    string    `json:"caller,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// GetSessionAffinity reports the credentials one session is bound to now, most
+// recently used first. Reading leaves the bindings and their expiry unchanged.
+func (h *Handler) GetSessionAffinity(c *gin.Context) {
+	if h == nil || h.authManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "core auth manager unavailable"})
+		return
+	}
+	rawSessionID, hasSessionParam := c.GetQuery("session_id")
+	if !hasSessionParam {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "session_id is required"})
+		return
+	}
+	sessionID := cliproxysession.NormalizeExplicitID(rawSessionID)
+	if sessionID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid session_id"})
+		return
+	}
+
+	found, active := h.authManager.SessionAffinityBindings(sessionID)
+	bindings := make([]sessionAffinityBinding, 0, len(found))
+	for _, binding := range found {
+		auth, okAuth := h.authManager.GetByID(binding.AuthID)
+		if !okAuth || auth == nil {
+			// The credential was removed, so the next request binds the session again.
+			continue
+		}
+		bindings = append(bindings, sessionAffinityBinding{
+			AuthIndex: strings.TrimSpace(auth.EnsureIndex()),
+			Provider:  strings.TrimSpace(auth.Provider),
+			Model:     binding.Model,
+			// A short prefix of the one-way caller scope tells callers apart.
+			Caller:    fmt.Sprintf("%.12s", binding.CallerScope),
+			ExpiresAt: binding.ExpiresAt.UTC(),
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"status":     "ok",
+		"session_id": sessionID,
+		"active":     active,
+		"bindings":   bindings,
+	})
 }
 
 // DeleteSessionAffinity releases session affinity bindings for either a single
