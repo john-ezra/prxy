@@ -64,9 +64,5 @@ _bmad-output/*
 .DS_Store
 ._*
 
-# docker
-docker-compose.override.yml
-
-
 # Local LLM Wiki vault
 .llm-wiki
