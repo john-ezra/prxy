@@ -651,6 +651,12 @@ function showAccounts() {
   batch.disabled = !targets.length || targets.some(file => refreshingUsage.has(file.auth_index));
   batch.querySelector("span").textContent = filter ? "Refresh " + providers[filter] : "Refresh all";
   batch.onclick = () => refreshUsage(targets);
+  // The five-hour column shows only while some account has a five-hour window.
+  const fiveHour = accounts.some(file => {
+    const { used, reset } = quotaWindow(file, false);
+    return Number.isFinite(used) || reset;
+  });
+  list.parentElement.classList.toggle("weekly-only", !fiveHour);
   list.replaceChildren();
   for (const file of visible) {
     const row = clone("#row");
