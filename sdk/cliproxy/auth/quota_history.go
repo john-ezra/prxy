@@ -36,8 +36,9 @@ type quotaHistoryFile struct {
 	Accounts map[string][]QuotaReading `json:"accounts"`
 }
 
-// StartQuotaHistory loads the readings saved at path, then records each
-// account's reading every ten minutes until ctx ends or StopQuotaHistory runs.
+// StartQuotaHistory loads the readings saved at path and gives each account
+// its last one back, then records each account's reading every ten minutes
+// until ctx ends or StopQuotaHistory runs.
 func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 	m.StopQuotaHistory()
 	history := &quotaHistory{path: path, accounts: map[string][]QuotaReading{}, done: make(chan struct{})}
@@ -47,6 +48,21 @@ func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 	ctx, history.stop = context.WithCancel(ctx)
 	m.mu.Lock()
 	m.quotaHistory = history
+	// Routing and the dashboard carry on from each account's last recorded
+	// reading until the provider sends a newer one.
+	for _, auth := range m.auths {
+		if auth == nil {
+			continue
+		}
+		series := history.accounts[auth.Index]
+		if len(series) == 0 {
+			continue
+		}
+		last := series[len(series)-1]
+		if signals := last.signals(auth.Provider); signals != nil {
+			auth.Quota = mergeQuotaObservation(auth.Quota, QuotaState{ObservedAt: time.Unix(last.At, 0), Signals: signals})
+		}
+	}
 	m.mu.Unlock()
 
 	go func() {

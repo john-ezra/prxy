@@ -385,6 +385,8 @@ type QuotaState struct {
 	// from response headers, websocket events or a usage lookup. It is a snapshot
 	// of one upstream response, not an accumulation across responses, so an
 	// expired watermark cannot linger after the response that produced it.
+	// After a restart it holds the weekly window of the last recorded reading
+	// until a response replaces it.
 	// Cooldown transitions must use applyCooldownFields so they cannot replace
 	// this snapshot.
 	Signals map[string]string `json:"signals,omitempty"`

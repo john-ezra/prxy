@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -79,5 +80,35 @@ func TestQuotaHistoryKeepsAWeekAcrossRestarts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(restarted.accounts, want) {
 		t.Fatalf("got %+v, want %+v", restarted.accounts, want)
+	}
+}
+
+func TestStartQuotaHistoryGivesEachAccountItsLastReadingBack(t *testing.T) {
+	ctx := context.Background()
+	manager := NewManager(nil, nil, nil)
+	history := &quotaHistory{path: filepath.Join(t.TempDir(), "quota.history"), accounts: map[string][]QuotaReading{}, dirty: true}
+	want := map[string]QuotaReading{
+		"claude": {At: 1_800_000_000, Weekly: QuotaWindow{Used: 82.34, ResetsAt: 1_800_400_000}},
+		"codex":  {At: 1_800_000_600, Weekly: QuotaWindow{Used: 12.5, ResetsAt: 1_800_500_000}},
+	}
+	for provider, reading := range want {
+		account, errRegister := manager.Register(ctx, &Auth{ID: provider + "-account", Provider: provider})
+		if errRegister != nil {
+			t.Fatal(errRegister)
+		}
+		history.accounts[account.Index] = []QuotaReading{{At: reading.At - 3600, Weekly: QuotaWindow{Used: 1}}, reading}
+	}
+	if errSave := history.save(); errSave != nil {
+		t.Fatal(errSave)
+	}
+
+	manager.StartQuotaHistory(ctx, history.path)
+	defer manager.StopQuotaHistory()
+	for provider, reading := range want {
+		account, _ := manager.GetByID(provider + "-account")
+		// Routing and the dashboard read the reading through the same parser.
+		if got, ok := account.quotaReading(); !ok || got != reading {
+			t.Errorf("%s: got %+v, %v, want %+v", provider, got, ok, reading)
+		}
 	}
 }
