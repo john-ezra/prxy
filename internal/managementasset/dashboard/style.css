@@ -99,8 +99,10 @@ header .offline { --dot: var(--error) }
 nav, #refresh-all { margin-left: auto }
 #disconnect { margin-left: .75rem; position: relative }
 #disconnect::before { content: ""; position: absolute; left: -.625rem; height: 1.15rem; border-left: 1px solid var(--line) }
-#setup { margin-top: 2rem; color: var(--warn) }
-#setup button { display: inline; text-decoration: underline }
+#setup { margin-top: 2rem }
+#setup, #counting { color: var(--warn) }
+:is(#setup, #counting) button { display: inline; text-decoration: underline }
+#counting { margin-bottom: 1rem }
 section { margin-block: 2.75rem }
 .section-head { margin-bottom: 1.25rem; gap: 1.25rem }
 #reload { color: var(--muted); font-weight: 400; margin-right: -.5rem; padding-inline: .5rem; gap: .75rem }
@@ -158,9 +160,9 @@ dd small { margin: 0 }
 .legend { font-size: var(--small); gap: 1.25rem; margin-left: var(--gutter, 3rem) }
 .legend span { display: flex; align-items: center; gap: .4rem }
 .legend span::before { content: ""; width: .625rem; height: .625rem; border-radius: 2px; background: var(--series) }
-#interval { margin-left: auto; color: var(--muted) }
-#interval::before { display: none }
-#chart { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter, 3rem); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
+.aside { margin-left: auto; color: var(--muted) }
+.legend .aside::before { display: none }
+.bars { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter, 3rem); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
 .bucket { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: end; align-items: center }
 .bucket i { background: var(--series); width: 60%; max-width: 1.25rem }
 .bucket i:first-of-type { border-radius: 3px 3px 0 0 }
@@ -171,13 +173,22 @@ dd small { margin: 0 }
 .bucket:is(:hover, :focus) .tip { display: block }
 .bucket:nth-child(-n+6) .tip { left: 0 }
 .bucket:nth-last-child(-n+3) .tip { right: 0 }
-#chart .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center }
-#chart:has(.empty)::before { content: ""; position: absolute; inset: auto 0 0; height: .5rem; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 5%); border-bottom: 1px solid var(--line) }
+.bars .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center }
+.bars:has(.empty)::before { content: ""; position: absolute; inset: auto 0 0; height: .5rem; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 5%); border-bottom: 1px solid var(--line) }
 
-#filter { display: flex; gap: 2px; padding: 3px; background: var(--tint); border-radius: .55rem }
-#filter button { min-height: 1.85rem; font-weight: 400; padding: 0 .9rem; color: var(--muted); border-radius: .4rem }
-#filter button:hover { color: var(--ink) }
-#filter [aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #0002; font-weight: 600 }
+/* The models of a period, ruled like the rows above them. */
+table { width: 100%; border-collapse: collapse }
+th, td { padding: .875rem 0 .875rem 2.5rem; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; white-space: nowrap }
+th:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere }
+thead th { padding-block: .625rem; color: var(--muted); font-size: var(--small) }
+tbody th span { display: flex; align-items: center; gap: .875rem }
+td:last-child { font-weight: 600 }
+td.unpriced { color: var(--muted); font-weight: 400 }
+
+.choice { display: flex; gap: 2px; padding: 3px; background: var(--tint); border-radius: .55rem }
+.choice button { min-height: 1.85rem; font-weight: 400; padding: 0 .9rem; color: var(--muted); border-radius: .4rem }
+.choice button:hover { color: var(--ink) }
+.choice [aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #0002; font-weight: 600 }
 .columns { display: grid; grid-template-columns: 18rem minmax(0, .8fr) var(--usage, repeat(2, minmax(0, 1.2fr))) minmax(0, .7fr) 1.25rem; column-gap: 2.5rem; align-items: center; text-align: left }
 .weekly-only { --usage: minmax(0, 2.4fr) }
 .weekly-only .five-hour { display: none }
@@ -268,13 +279,19 @@ dialog .note, dialog details { margin-top: 1rem }
   .plot { margin-top: 3rem }
   .history { margin-top: 1.5rem }
   .legend { gap: 1rem; flex-wrap: wrap; margin-left: 0 }
-  #chart { min-height: 7rem }
+  .bars { min-height: 7rem }
   .bucket i { width: 74% }
   .bucket:nth-last-child(n+14) .tip { left: 0 }
   .bucket:nth-last-child(-n+7) .tip { right: 0 }
-  #filter { order: 1; width: 100% }
-  #filter button { flex: 1; min-height: 2.125rem }
+  .choice { order: 1; width: 100% }
+  .choice button { flex: 1; min-height: 2.125rem }
   .mobile { display: block; grid-column: 1 / -1; font-size: var(--small); margin-bottom: .375rem; color: var(--muted) }
+  /* A model's name takes a line of its own, above its figures. */
+  tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line) }
+  th, td { padding: 0 0 .875rem; border: 0; font-size: var(--small) }
+  thead th { padding-block: .625rem }
+  thead th:first-child { display: none }
+  tbody th { grid-column: 1 / -1; padding-block: .875rem .5rem }
   .account-row { grid-template-columns: minmax(0, 1fr) }
   .refresh-usage { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 1.125rem }
   .account { grid-area: 1 / 1; grid-template-columns: 1fr 1fr auto; gap: 1rem; align-items: start }
@@ -290,7 +307,7 @@ dialog .note, dialog details { margin-top: 1rem }
 }
 
 @media (max-width: 32rem) {
-  nav button:not(.icon) svg, #interval { display: none }
+  nav button:not(.icon) svg, .aside { display: none }
   .wrap { width: calc(100% - 2rem) }
   #refresh-all { padding-inline: .25rem }
   #refresh-all svg, #add svg { display: none }

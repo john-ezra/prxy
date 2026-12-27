@@ -14,6 +14,9 @@ function dayTime(date, day) {
   return (near ? weekday(date) : date.toLocaleDateString([], { month: "short", day: "numeric" })) + " " + time;
 }
 const percent = value => count(Math.round(value)) + "%";
+const compact = new Intl.NumberFormat([], { notation: "compact", maximumFractionDigits: 1 });
+const money = (value, digits = value < 100 ? 2 : 0) =>
+  value.toLocaleString([], { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
 const HOUR = 36e5, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const providers = { claude: "Claude", codex: "Codex" };
 const accountName = file => file.note || file.email || file.name;
@@ -22,6 +25,9 @@ const content = $("#content");
 let managementKey = "";
 let accounts = [];
 let readings = {};
+let spending = { recording: true, usage: [] };
+let period = "week";
+let perAccount = new Map();
 let filter = "";
 let update = 0;
 const refreshingUsage = new Set();
@@ -80,12 +86,14 @@ async function refresh() {
     // Authenticate once before making other requests. Bad keys count toward a lockout.
     const { data } = await request("credentials");
     if (!Array.isArray(data.files)) throw new Error("Unexpected account data from Prxy.");
-    const [flight, history] = await Promise.all(["observability/requests/in-flight", "credentials/usage/history"]
-      .map(path => request(path).catch(() => null)));
+    const since = Math.floor(spans(Date.now())[0] / HOUR) * 3600;
+    const [flight, history, tokens] = await Promise.all(["observability/requests/in-flight", "credentials/usage/history",
+      "observability/usage/tokens?since=" + since].map(path => request(path).catch(() => null)));
     if (id !== update) return;
     accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
       .filter(file => Object.hasOwn(providers, file.provider));
     if (history) readings = history.data.accounts || {};
+    if (tokens) spending = tokens.data;
     // The pool chart fits its labels to its width, so it has to be on screen when drawn.
     if (connecting) {
       $("#secret").value = "";
@@ -94,6 +102,7 @@ async function refresh() {
     }
     redraw(() => {
       showPool();
+      showUsage();
       showActivity(flight?.data);
     });
     showAccounts();
@@ -108,9 +117,12 @@ async function refresh() {
       dialog.close();
       accounts = [];
       readings = {};
+      spending = { recording: true, usage: [] };
       usageErrors.clear();
       $("#accounts").replaceChildren();
       $("#chart").replaceChildren();
+      $("#spend").replaceChildren();
+      $("#models tbody").replaceChildren();
       $("#pool").replaceChildren();
       $("#dashboard").hidden = true;
       $("#signin").hidden = false;
@@ -157,44 +169,171 @@ function showActivity(flight) {
   for (const provider of Object.keys(providers)) {
     $("#" + provider + "-count").textContent = count(history.reduce((sum, b) => sum + b[provider], 0));
   }
-  const chart = $("#chart");
+  showBars($("#chart"), history.map((b, i) => {
+    const last = i === history.length - 1;
+    const range = b.time.replace("-", "–");
+    return {
+      ...b, mark: b.time, title: range,
+      tick: last ? "Now" : i % 5 === 0 ? range.slice(0, 5) : "", edge: last || i === 0 || i === 10,
+    };
+  }), { least: 2, format: count, empty: accounts.length ? "No recent attempts" : "Activity will appear after your first request." });
+}
+
+// One bar for each bucket, stacked by provider. A bucket is { mark, title, tick, edge, claude, codex }.
+// The axis may round its labels to suit its top value, where a bar states its own in full.
+function showBars(chart, buckets, { least, format, axis = format, empty }) {
   chart.replaceChildren();
-  const peak = Math.max(0, ...history.map(b => b.claude + b.codex));
+  const peak = Math.max(0, ...buckets.map(b => b.claude + b.codex));
   if (!peak) {
-    chart.append(element("p", accounts.length ? "No recent attempts" : "Activity will appear after your first request.", "empty"));
+    chart.append(element("p", empty, "empty"));
     return;
   }
   const step = 10 ** Math.floor(Math.log10(peak / 2));
-  const max = Math.max(2, 2 * Math.ceil(peak / (step * 2)) * step);
+  const max = Math.max(least, 2 * Math.ceil(peak / (step * 2)) * step);
   for (const ratio of [0, .5, 1]) {
     const guide = element("div", "", "guide");
     guide.style.bottom = ratio * 100 + "%";
-    guide.append(element("span", count(max * ratio)));
+    guide.append(element("span", axis(max * ratio, max)));
     chart.append(guide);
   }
-  history.forEach((b, i) => {
-    const last = i === history.length - 1;
+  buckets.forEach((b, i) => {
     const bar = element("div", "", "bucket");
-    bar.tabIndex = last ? 0 : -1;
-    bar.dataset.mark = b.time;
+    bar.tabIndex = i === buckets.length - 1 ? 0 : -1;
+    bar.dataset.mark = b.mark;
     bar.setAttribute("role", "img");
-    const range = b.time.replace("-", "–");
-    const tip = element("span", range, "tip");
+    const tip = element("span", b.title, "tip");
     for (const [provider, name] of Object.entries(providers)) {
-      tip.append(element("br"), name + "  " + count(b[provider]));
+      tip.append(element("br"), name + "  " + format(b[provider]));
       if (!b[provider]) continue;
       const segment = element("i", "", provider);
       segment.style.height = b[provider] / max * 100 + "%";
       bar.append(segment);
     }
     bar.append(tip);
-    bar.setAttribute("aria-label", range + ", Claude " + b.claude + ", Codex " + b.codex);
-    if (last || i % 5 === 0) {
-      bar.append(element("time", last ? "Now" : range.slice(0, 5), last || i === 0 || i === 10 ? "edge" : ""));
-    }
+    bar.setAttribute("aria-label", b.title + ", Claude " + format(b.claude) + ", Codex " + format(b.codex));
+    if (b.tick) bar.append(element("time", b.tick, b.edge ? "edge" : ""));
     chart.append(bar);
   });
 }
+
+const periods = { day: "24 hours", week: "7 days", month: "30 days" };
+
+// When each bar of the chosen period begins, oldest first: its hours, or its days in local time.
+function spans(now) {
+  const days = { week: 7, month: 30 }[period];
+  const last = new Date(now);
+  if (days) last.setHours(0, 0, 0, 0);
+  else last.setMinutes(0, 0, 0);
+  const length = days || 24;
+  return Array.from({ length }, (_, i) => {
+    const at = new Date(last);
+    if (days) at.setDate(at.getDate() - (length - 1 - i));
+    else at.setHours(at.getHours() - (length - 1 - i));
+    return at.getTime();
+  });
+}
+
+// What the tokens of the chosen period would cost at the providers' API prices.
+function showUsage() {
+  const hourly = period === "day";
+  const starts = spans(Date.now());
+  const buckets = starts.map(at => ({ at, claude: 0, codex: 0 }));
+  const sum = () => ({ input: 0, cached: 0, output: 0, cost: 0, priced: true });
+  const total = sum(), models = new Map();
+  perAccount = new Map();
+  for (const entry of spending.usage || []) {
+    const bucket = buckets[starts.findLastIndex(at => at <= entry.at * 1000)];
+    if (!bucket || !Object.hasOwn(providers, entry.provider)) continue;
+    bucket[entry.provider] += entry.cost || 0;
+    if (!models.has(entry.model)) models.set(entry.model, { ...sum(), model: entry.model, provider: entry.provider });
+    if (!perAccount.has(entry.auth_index)) perAccount.set(entry.auth_index, sum());
+    for (const row of [total, models.get(entry.model), perAccount.get(entry.auth_index)]) {
+      // A cache write is input the provider read in full, so it counts as input here.
+      row.input += (entry.input || 0) + (entry.cache_write || 0) + (entry.cache_write_long || 0);
+      row.cached += entry.cache_read || 0;
+      row.output += entry.output || 0;
+      row.cost += entry.cost || 0;
+      row.priced &&= entry.cost !== undefined;
+    }
+  }
+  $("#counting").hidden = spending.recording;
+  $("#cost").textContent = money(total.cost);
+  $("#cost-unit").textContent = "at API prices · last " + periods[period];
+  for (const kind of ["input", "cached", "output"]) {
+    $("#tokens-" + kind).textContent = compact.format(total[kind]);
+    $("#tokens-" + kind).title = count(total[kind]) + " tokens";
+  }
+  for (const provider of Object.keys(providers)) {
+    $("#" + provider + "-cost").textContent = money(buckets.reduce((n, b) => n + b[provider], 0));
+  }
+  $("#grain").textContent = (hourly ? "By hour" : "By day") + " · local time";
+  const day = { month: "short", day: "numeric" };
+  showBars($("#spend"), buckets.map((b, i) => {
+    const date = new Date(b.at), last = i === buckets.length - 1;
+    const tick = hourly ? dayTime(date) : period === "week" ? weekday(date) : date.toLocaleDateString([], day);
+    return {
+      ...b, mark: b.at,
+      title: hourly ? dayTime(date, true) : date.toLocaleDateString([], { weekday: "short", ...day }),
+      tick: last ? (hourly ? "Now" : "Today") : period === "week" || i % 6 === (buckets.length - 1) % 6 ? tick : "",
+      edge: last || i === 0,
+    };
+  }), {
+    least: .02, format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0),
+    empty: models.size ? "Prxy has no price for the tokens counted in the last " + periods[period] + "."
+      : spending.recording ? "Token counts will appear after your next request." : "No tokens counted in the last " + periods[period] + ".",
+  });
+  const rows = [...models.values()].sort((a, b) => b.cost - a.cost || b.input + b.cached + b.output - a.input - a.cached - a.output);
+  $("#models").hidden = !rows.length;
+  $("#models tbody").replaceChildren(...rows.map(row => {
+    const line = clone("#model-row");
+    line.className = row.provider;
+    line.querySelector("use").setAttribute("href", "#" + row.provider);
+    line.querySelector("b").textContent = row.model;
+    const cells = line.querySelectorAll("td");
+    ["input", "cached", "output"].forEach((kind, i) => {
+      cells[i].textContent = compact.format(row[kind]);
+      cells[i].title = count(row[kind]) + " tokens";
+    });
+    cells[3].textContent = price(row);
+    cells[3].classList.toggle("unpriced", !row.priced && !row.cost);
+    return line;
+  }));
+  $("#unpriced").textContent = total.priced ? "" : " The estimate leaves out the tokens Prxy has no price for.";
+}
+
+// A sum that left some tokens out, for want of a price, is a floor.
+function price(sum) {
+  return sum.priced ? money(sum.cost) : sum.cost ? "Over " + money(sum.cost) : "No price";
+}
+
+$("#spend").onkeydown = arrows;
+
+$("#range").onclick = event => {
+  const selected = event.target.closest("button");
+  if (!selected) return;
+  period = selected.dataset.period;
+  for (const button of $("#range").children) button.setAttribute("aria-pressed", button === selected);
+  refresh();
+};
+
+// Counting follows the usage statistics setting, which starts off.
+$("#counting button").onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  $("#counting-error").textContent = "";
+  try {
+    const { etag } = await request("config/server/server-id");
+    await request("config/observability/usage/usage-statistics-enabled", "PATCH", true, etag);
+    // Prxy applies a saved setting a moment after it answers.
+    const applied = async () => (await request("observability/usage/tokens?since=" + Math.ceil(Date.now() / 1000))).data.recording;
+    for (let tries = 0; tries < 20 && !await applied(); tries++) await new Promise(done => setTimeout(done, 100));
+    await refresh();
+  } catch (error) {
+    $("#counting-error").textContent = errorText(error);
+  } finally {
+    button.disabled = false;
+  }
+};
 
 // Each chart is one tab stop. Arrow keys move between its marks.
 function focusMark(mark) {
@@ -763,6 +902,11 @@ function accountDetails(file, row) {
   if (file.name !== file.email) fact("Credential", file.name);
   if (file.next_retry_after) fact("Next retry", localTime(new Date(file.next_retry_after)));
   if (file.quota?.observed_at) fact("Usage observed", localTime(new Date(file.quota.observed_at)));
+  const use = perAccount.get(file.auth_index);
+  if (use) {
+    fact("Tokens, last " + periods[period], compact.format(use.input + use.cached + use.output));
+    fact("At API prices", price(use));
+  }
   fact("Priority", file.priority ?? 0);
   fact("Weight", file.weight ?? 1);
   content.append(facts);
