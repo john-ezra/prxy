@@ -127,6 +127,13 @@
     <p class="error" role="alert"></p>
   </dialog>
 
+  <template id="name-form">
+    <form class="inline" autocomplete="off">
+      <label>Name<input type="text" maxlength="64"></label>
+      <button>Save</button>
+    </form>
+  </template>
+
   <template id="routing-form">
     <form>
       <fieldset>
@@ -159,7 +166,7 @@
     <details id="callback">
       <summary>Redirect didn’t work?</summary>
       <p>If the browser can’t reach Prxy, paste the full callback URL from the address bar.</p>
-      <form autocomplete="off">
+      <form class="inline" autocomplete="off">
         <input type="password" aria-label="Callback URL" placeholder="Callback URL" required>
         <button>Submit</button>
       </form>

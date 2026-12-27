@@ -74,7 +74,7 @@ button:disabled { opacity: .55; cursor: default }
 .icon { width: 2.375rem; padding: 0; color: var(--muted) }
 .primary { padding-inline: 1rem; background: var(--ink); color: var(--paper) }
 .primary:hover { background: color-mix(in srgb, var(--ink) 85%, var(--paper)) }
-input[type=password] { min-width: 0; width: 100%; background: var(--paper); border: 1px solid var(--line); font-size: 1rem; padding: .7rem .875rem }
+input:is([type=password], [type=text]) { min-width: 0; width: 100%; background: var(--paper); border: 1px solid var(--line); font-size: 1rem; padding: .7rem .875rem }
 code { font-size: .95em }
 
 .brand { font-weight: 700; letter-spacing: -.05em; gap: .38em }
@@ -192,14 +192,17 @@ dialog .bar { margin-bottom: 1rem }
 fieldset { border: 0; margin-bottom: 1rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line); min-width: 0 }
 legend { font-weight: 400; color: var(--muted) }
 dialog label { display: flex; align-items: start; gap: 1rem; padding-inline: .5rem; cursor: pointer }
-dialog input:not([type=password]) { padding: 0; width: 1rem; height: 1rem; margin: .2rem 0; min-height: auto; flex: none }
+dialog input:is([type=radio], [type=checkbox]) { padding: 0; width: 1rem; height: 1rem; margin: .2rem 0; min-height: auto; flex: none }
 dialog .note, dialog details { margin-top: 1rem }
 .keys .bar { margin-top: .75rem; font-size: var(--small) }
 .keys input:disabled { text-decoration: line-through }
 .keys input::placeholder { color: var(--muted) }
 .keys button { min-width: 4.75rem }
-#callback form { margin-top: .75rem; display: flex; gap: .5rem }
-#callback input { font-size: var(--small) }
+.inline { margin-top: .75rem; display: flex; gap: .5rem }
+.inline input { font-size: var(--small) }
+.inline button { border: 1px solid var(--line) }
+.inline label { flex: 1; align-items: center; padding: 0; color: var(--muted); font-size: var(--small); font-weight: 400 }
+.inline label input { color: var(--ink) }
 .add-key { margin-right: auto }
 
 @media (max-width: 58rem) {

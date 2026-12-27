@@ -6,6 +6,7 @@ const count = value => value.toLocaleString();
 const clock = date => date.toLocaleTimeString([], { hour12: false });
 const localTime = date => date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const providers = { claude: "Claude", codex: "Codex" };
+const accountName = file => file.note || file.email || file.name;
 const dialog = $("dialog");
 const content = $("#content");
 let managementKey = "";
@@ -311,7 +312,7 @@ function showAccounts() {
     const provider = row.querySelector(".provider");
     provider.classList.add(file.provider);
     provider.querySelector("use").setAttribute("href", "#" + file.provider);
-    row.querySelector("strong").textContent = file.email || file.name;
+    row.querySelector("strong").textContent = accountName(file);
     const tier = (file.id_token?.plan_type || file.organization_type || "").replace(/^claude_/, "").replaceAll("_", " ");
     const plan = file.account_type === "api_key" ? "API key" : tier.charAt(0).toUpperCase() + tier.slice(1);
     row.querySelector("small").textContent = providers[file.provider] + (plan ? " · " + plan : "");
@@ -329,7 +330,7 @@ function showAccounts() {
     button.hidden = !canRefreshUsage(file);
     button.disabled = refreshingUsage.has(file.auth_index);
     button.title = button.disabled ? "Refreshing usage…" : "Refresh usage";
-    button.setAttribute("aria-label", button.title + " for " + (file.email || file.name));
+    button.setAttribute("aria-label", button.title + " for " + accountName(file));
     button.onclick = () => refreshUsage([file]);
     const error = usageErrors.get(file.auth_index);
     if (error && !button.hidden) {
@@ -383,6 +384,22 @@ async function perform(control, action) {
 function accountDetails(file, row) {
   openPanel("Account details");
   content.append(row.querySelector(".identity").cloneNode(true));
+  const editable = !file.runtime_only && file.account_type !== "api_key" && file.name;
+  if (editable) {
+    const form = clone("#name-form");
+    const input = form.querySelector("input");
+    input.value = file.note || "";
+    input.placeholder = file.email || file.name;
+    form.onsubmit = event => {
+      event.preventDefault();
+      perform(form.querySelector("button"), async () => {
+        await request("credentials/fields", "PATCH", { name: file.name, note: input.value.trim() });
+        if (form.isConnected) dialog.close();
+        refresh();
+      });
+    };
+    content.append(form);
+  }
   const facts = element("dl");
   function fact(label, value) {
     const pair = element("div");
@@ -390,6 +407,7 @@ function accountDetails(file, row) {
     facts.append(pair);
   }
   fact("Status", status(file)[0]);
+  if (file.note && file.email) fact("Email", file.email);
   if (file.name !== file.email) fact("Credential", file.name);
   if (file.next_retry_after) fact("Next retry", localTime(new Date(file.next_retry_after)));
   if (file.quota?.observed_at) fact("Usage observed", localTime(new Date(file.quota.observed_at)));
@@ -411,7 +429,7 @@ function accountDetails(file, row) {
     }
   };
   content.append(models);
-  if (file.runtime_only || file.account_type === "api_key" || !file.name) return;
+  if (!editable) return;
 
   const actions = element("div", "", "actions");
   const disabled = file.disabled || file.status === "disabled";
