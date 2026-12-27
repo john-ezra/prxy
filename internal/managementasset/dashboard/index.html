@@ -60,31 +60,32 @@
           <button id="reload" title="Reload local readings and activity"><span id="updated"></span><svg aria-hidden="true"><use href="#refresh"/></svg></button>
         </div>
         <p id="warning" role="alert" class="error"></p>
-        <div id="pool" class="panel"></div>
-        <p class="note" id="pool-note">Each account’s weekly window counts as 100%. The solid line is what Prxy recorded. The dashed line carries on at the pace shown, spending first from the account that resets soonest. Times are local.</p>
+        <div id="pool" class="sheet"></div>
+        <p class="note" id="pool-note">Each account’s weekly window counts as 100%. The solid line follows the provider’s readings from the start of each window. The dashed line carries on at the pace shown, spending first from the account that resets soonest. Times are local.</p>
       </section>
 
       <section aria-labelledby="activity-title">
         <div class="bar section-head">
           <h2 id="activity-title">Activity</h2>
         </div>
-        <div class="activity panel">
-          <div class="totals">
-            <span id="total"></span>
-            <span id="period">Recent attempts</span>
-            <dl>
-              <div><dt>Succeeded</dt><dd id="success"></dd></div>
-              <div><dt>Failed</dt><dd id="failed"></dd></div>
-              <div><dt>In flight</dt><dd id="flight"></dd></div>
-            </dl>
-          </div>
-          <div class="history">
-            <div class="legend">
-              <span class="claude">Claude <b id="claude-count"></b></span>
-              <span class="codex">Codex <b id="codex-count"></b></span>
-              <span id="interval">10 min intervals · server time</span>
+        <div class="sheet">
+          <div class="activity row">
+            <div class="summary">
+              <p class="figure"><span id="total" class="hero"></span><span id="period" class="unit"></span></p>
+              <dl>
+                <div><dt>Succeeded</dt><dd id="success"></dd></div>
+                <div><dt>Failed</dt><dd id="failed"></dd></div>
+                <div><dt>In flight</dt><dd id="flight"></dd></div>
+              </dl>
             </div>
-            <div id="chart" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
+            <div class="history">
+              <div class="legend">
+                <span class="claude">Claude <b id="claude-count"></b></span>
+                <span class="codex">Codex <b id="codex-count"></b></span>
+                <span id="interval">10 min intervals · server time</span>
+              </div>
+              <div id="chart" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
+            </div>
           </div>
         </div>
       </section>
@@ -110,15 +111,14 @@
   </div>
 
   <template id="pool-panel">
-    <div class="pool">
-      <p class="identity"><svg class="provider" aria-hidden="true"><use/></svg><strong></strong><small></small></p>
+    <div class="pool row">
       <div class="summary">
+        <p class="identity"><svg class="provider" aria-hidden="true"><use/></svg><strong></strong><small></small></p>
         <p class="figure"><span class="hero"></span><span class="unit"></span></p>
         <dl>
-          <div class="forecast"><dt>Pace</dt><dd class="pace"></dd></div>
-          <div class="forecast"><dt>At this pace</dt><dd class="runway"></dd></div>
-          <div class="forecast"><dt>Next reset</dt><dd class="next"></dd></div>
-          <div><dt>Available now</dt><dd class="available"></dd></div>
+          <div><dt>Pace</dt><dd class="pace"></dd></div>
+          <div><dt>At this pace</dt><dd class="runway"></dd></div>
+          <div><dt>Next reset</dt><dd class="next"></dd></div>
         </dl>
       </div>
       <div class="plot" role="group">
