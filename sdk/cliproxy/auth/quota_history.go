@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -20,25 +21,32 @@ const (
 	quotaHistoryVersion   = 1
 )
 
-// quotaHistory keeps a week of quota readings for each account, oldest first
-// and keyed by auth index, and saves them to one file so they outlive a restart.
+// quotaHistory keeps what the dashboard would lose in a restart and saves it to
+// one file: a week of weekly readings for each account, oldest first, with its
+// last five-hour reading and its recent request counts. All are keyed by auth index.
 type quotaHistory struct {
 	mu       sync.Mutex
 	path     string
 	accounts map[string][]QuotaReading
+	fiveHour map[string]QuotaWindow
+	requests map[string][]RequestCount
 	dirty    bool
 	stop     context.CancelFunc
 	done     chan struct{}
 }
 
+// quotaHistoryFile gained FiveHour and Requests without a new version, so a
+// build from before them still reads the weekly readings.
 type quotaHistoryFile struct {
 	Version  int                       `json:"version"`
 	Accounts map[string][]QuotaReading `json:"accounts"`
+	FiveHour map[string]QuotaWindow    `json:"five_hour,omitempty"`
+	Requests map[string][]RequestCount `json:"requests,omitempty"`
 }
 
-// StartQuotaHistory loads the readings saved at path and gives each account
-// its last one back, then records each account's reading every ten minutes
-// until ctx ends or StopQuotaHistory runs.
+// StartQuotaHistory loads what was saved at path and gives each account its
+// last readings and recent request counts back, then records them every ten
+// minutes until ctx ends or StopQuotaHistory runs.
 func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 	m.StopQuotaHistory()
 	history := &quotaHistory{path: path, accounts: map[string][]QuotaReading{}, done: make(chan struct{})}
@@ -49,17 +57,23 @@ func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 	m.mu.Lock()
 	m.quotaHistory = history
 	// Routing and the dashboard carry on from each account's last recorded
-	// reading until the provider sends a newer one.
+	// readings until the provider sends newer ones.
+	now := time.Now()
 	for _, auth := range m.auths {
 		if auth == nil {
 			continue
 		}
+		auth.restoreRecentRequests(history.requests[auth.Index], now)
 		series := history.accounts[auth.Index]
 		if len(series) == 0 {
 			continue
 		}
 		last := series[len(series)-1]
-		if signals := last.signals(auth.Provider); signals != nil {
+		var fiveHour *QuotaWindow
+		if window, ok := history.fiveHour[auth.Index]; ok {
+			fiveHour = &window
+		}
+		if signals := quotaSignals(auth.Provider, last.Weekly, fiveHour); signals != nil {
 			auth.Quota = mergeQuotaObservation(auth.Quota, QuotaState{ObservedAt: time.Unix(last.At, 0), Signals: signals})
 		}
 	}
@@ -81,7 +95,7 @@ func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 	}()
 }
 
-// StopQuotaHistory records one last reading, saves the history and stops recording.
+// StopQuotaHistory records one last time, saves the history and stops recording.
 func (m *Manager) StopQuotaHistory() {
 	m.mu.Lock()
 	history := m.quotaHistory
@@ -119,9 +133,32 @@ func (m *Manager) QuotaHistory() map[string][]QuotaReading {
 
 func (m *Manager) recordQuotaHistory(history *quotaHistory, now time.Time) {
 	history.record(m.quotaReadings(), now)
+	history.keep(m.recentState(now))
 	if errSave := history.save(); errSave != nil {
 		log.Warnf("quota history was not saved: %v", errSave)
 	}
+}
+
+// recentState returns what an account row shows beyond its weekly reading, for
+// the accounts quotaReadings covers: the five-hour reading of each account
+// that has one, and the recent request counts of each that has any.
+func (m *Manager) recentState(now time.Time) (map[string]QuotaWindow, map[string][]RequestCount) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	fiveHour := map[string]QuotaWindow{}
+	requests := map[string][]RequestCount{}
+	for _, auth := range m.auths {
+		if auth == nil || auth.Index == "" || !ProviderSupportsQuotaObservation(auth.Provider) {
+			continue
+		}
+		if window, ok := auth.readQuotaWindow(fiveHourWindow); ok {
+			fiveHour[auth.Index] = window
+		}
+		if counts := auth.recentRequestCounts(now); len(counts) > 0 {
+			requests[auth.Index] = counts
+		}
+	}
+	return fiveHour, requests
 }
 
 // quotaReadings returns the current reading of every account whose provider
@@ -184,6 +221,18 @@ func (h *quotaHistory) record(current map[string]*QuotaReading, now time.Time) {
 	}
 }
 
+// keep replaces the five-hour readings and request counts with the current ones.
+// Neither is a history: a restart only needs the last of each.
+func (h *quotaHistory) keep(fiveHour map[string]QuotaWindow, requests map[string][]RequestCount) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if maps.Equal(h.fiveHour, fiveHour) && maps.EqualFunc(h.requests, requests, slices.Equal[[]RequestCount]) {
+		return
+	}
+	h.fiveHour, h.requests = fiveHour, requests
+	h.dirty = true
+}
+
 func (h *quotaHistory) load() error {
 	data, errRead := os.ReadFile(h.path)
 	if errors.Is(errRead, os.ErrNotExist) {
@@ -206,6 +255,7 @@ func (h *quotaHistory) load() error {
 			h.accounts[index] = series
 		}
 	}
+	h.fiveHour, h.requests = file.FiveHour, file.Requests
 	return nil
 }
 
@@ -215,7 +265,7 @@ func (h *quotaHistory) save() error {
 	if !h.dirty {
 		return nil
 	}
-	data, errMarshal := json.Marshal(quotaHistoryFile{Version: quotaHistoryVersion, Accounts: h.accounts})
+	data, errMarshal := json.Marshal(quotaHistoryFile{Version: quotaHistoryVersion, Accounts: h.accounts, FiveHour: h.fiveHour, Requests: h.requests})
 	if errMarshal != nil {
 		return fmt.Errorf("encode quota history: %w", errMarshal)
 	}

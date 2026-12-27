@@ -538,6 +538,44 @@ func (a *Auth) RecentRequestsSnapshot(now time.Time) []RecentRequestBucket {
 	return out
 }
 
+// RequestCount is the attempts one ten-minute interval saw.
+type RequestCount struct {
+	// At is the Unix second the interval began.
+	At      int64 `json:"at"`
+	Success int64 `json:"success,omitempty"`
+	Failed  int64 `json:"failed,omitempty"`
+}
+
+// recentRequestCounts returns the intervals RecentRequestsSnapshot would show
+// that counted an attempt, oldest first.
+func (a *Auth) recentRequestCounts(now time.Time) []RequestCount {
+	var counts []RequestCount
+	current := recentRequestBucketID(now)
+	for id := current - recentRequestBucketCount + 1; id <= current; id++ {
+		bucket := a.recentRequests.buckets[recentRequestBucketIndex(id)]
+		if bucket.bucketID == id && bucket.success+bucket.failed > 0 {
+			counts = append(counts, RequestCount{At: id * recentRequestBucketSeconds, Success: bucket.success, Failed: bucket.failed})
+		}
+	}
+	return counts
+}
+
+// restoreRecentRequests puts back the saved intervals RecentRequestsSnapshot
+// can still show. An interval that has counted since keeps its own count.
+func (a *Auth) restoreRecentRequests(counts []RequestCount, now time.Time) {
+	current := recentRequestBucketID(now)
+	for _, count := range counts {
+		id := count.At / recentRequestBucketSeconds
+		if id <= current-recentRequestBucketCount || id > current {
+			continue
+		}
+		bucket := &a.recentRequests.buckets[recentRequestBucketIndex(id)]
+		if bucket.bucketID != id {
+			*bucket = recentRequestBucket{bucketID: id, success: count.Success, failed: count.Failed}
+		}
+	}
+}
+
 // Clone shallow copies the Auth structure, duplicating maps to avoid accidental mutation.
 func (a *Auth) Clone() *Auth {
 	if a == nil {
