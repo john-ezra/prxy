@@ -357,5 +357,15 @@ func (a *Auth) SchedulingMetadata() map[string]any {
 	if weight, ok := a.Metadata[AttributeWeight]; ok {
 		out[AttributeWeight] = weight
 	}
+	switch strings.ToLower(strings.TrimSpace(a.Provider)) {
+	case "claude":
+		if authRefreshToken(a) != "" {
+			out[claudeRenewalHintKey] = renewalHint(true)
+		}
+	case "codex":
+		if a.hasCodexRefreshGrant(time.Now()) {
+			out[codexRenewalHintKey] = renewalHint(true)
+		}
+	}
 	return out
 }

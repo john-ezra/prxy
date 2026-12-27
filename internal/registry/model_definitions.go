@@ -182,7 +182,7 @@ func upsertModelInfos(models []*ModelInfo, extras ...*ModelInfo) []*ModelInfo {
 			continue
 		}
 		extraIDs[key] = struct{}{}
-		extraList = append(extraList, cloneModelInfo(extra))
+		extraList = append(extraList, CloneModelInfo(extra))
 	}
 
 	if len(extraList) == 0 {
@@ -215,7 +215,7 @@ func cloneModelInfos(models []*ModelInfo) []*ModelInfo {
 	}
 	out := make([]*ModelInfo, len(models))
 	for i, m := range models {
-		out[i] = cloneModelInfo(m)
+		out[i] = CloneModelInfo(m)
 	}
 	return out
 }
@@ -257,7 +257,7 @@ func LookupStaticModelInfoByChannel(modelID, channel string) *ModelInfo {
 	channel = strings.ToLower(strings.TrimSpace(channel))
 	models := staticModelDefinitionsByChannel(channel)
 	if model := findStaticModel(models, modelID); model != nil {
-		return cloneModelInfo(model)
+		return CloneModelInfo(model)
 	}
 	if prefix, nativeID, qualified := strings.Cut(modelID, "/"); qualified && nativeID != "" && strings.EqualFold(prefix, channel) {
 		model := findStaticModel(models, nativeID)
@@ -265,7 +265,7 @@ func LookupStaticModelInfoByChannel(modelID, channel string) *ModelInfo {
 			model = findStaticModel(models, lowerID)
 		}
 		if model != nil {
-			info := cloneModelInfo(model)
+			info := CloneModelInfo(model)
 			info.ID = channel + "/" + info.ID
 			return info
 		}
@@ -273,7 +273,7 @@ func LookupStaticModelInfoByChannel(modelID, channel string) *ModelInfo {
 	if channel == "claude" {
 		for _, familyID := range claudeFamilyModelIDs(modelID) {
 			if model := findStaticModel(models, familyID); model != nil {
-				return cloneModelInfo(model)
+				return CloneModelInfo(model)
 			}
 		}
 	}
@@ -302,7 +302,7 @@ func LookupStaticModelInfo(modelID string) *ModelInfo {
 		data.CodexPro,
 	} {
 		if model := findStaticModel(models, modelID); model != nil {
-			return cloneModelInfo(model)
+			return CloneModelInfo(model)
 		}
 	}
 	if strings.HasPrefix(modelID, "claude-") {
