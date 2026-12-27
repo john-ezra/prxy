@@ -21,11 +21,17 @@ type QuotaReading struct {
 	Weekly QuotaWindow `json:"weekly"`
 }
 
-// weeklyQuota reads the account-wide seven-day window from the last quota
-// snapshot. Shorter windows, model-specific limits and retry cooldowns can all
-// reset independently. used is negative when the provider sent no usage, and
-// reset is zero when it sent no reset time.
-func (a *Auth) weeklyQuota() (used float64, reset time.Time) {
+// The account-wide windows both providers report.
+const (
+	fiveHourWindow = 5 * time.Hour
+	weeklyWindow   = 7 * 24 * time.Hour
+)
+
+// quotaWindow reads one account-wide window from the last quota snapshot.
+// Model-specific limits and retry cooldowns can all reset independently. used
+// is negative when the provider sent no usage, and reset is zero when it sent
+// no reset time.
+func (a *Auth) quotaWindow(length time.Duration) (used float64, reset time.Time) {
 	signals := a.Quota.Signals
 	usage := func(raw string, scale float64) float64 {
 		value, err := strconv.ParseFloat(raw, 64)
@@ -37,16 +43,22 @@ func (a *Auth) weeklyQuota() (used float64, reset time.Time) {
 	used = -1
 	switch canonicalSchedulingProvider(a.Provider) {
 	case "claude":
-		raw := signals["Anthropic-Ratelimit-Unified-7d-Reset"]
-		if raw == "" && signals["Anthropic-Ratelimit-Unified-Representative-Claim"] == "seven_day" {
+		name, claim := "7d", "seven_day"
+		if length == fiveHourWindow {
+			name, claim = "5h", "five_hour"
+		}
+		prefix := "Anthropic-Ratelimit-Unified-" + name + "-"
+		raw := signals[prefix+"Reset"]
+		if raw == "" && signals["Anthropic-Ratelimit-Unified-Representative-Claim"] == claim {
 			raw = signals["Anthropic-Ratelimit-Unified-Reset"]
 		}
 		reset, _ = parseTimeValue(raw)
-		return usage(signals["Anthropic-Ratelimit-Unified-7d-Utilization"], 100), reset
+		return usage(signals[prefix+"Utilization"], 100), reset
 	case "codex":
 		// Some plans put the weekly limit in the primary slot, others in the secondary.
+		minutes := strconv.FormatInt(int64(length/time.Minute), 10)
 		for _, prefix := range []string{"X-Codex-Primary-", "X-Codex-Secondary-"} {
-			if signals[prefix+"Window-Minutes"] != "10080" {
+			if signals[prefix+"Window-Minutes"] != minutes {
 				continue
 			}
 			used = usage(signals[prefix+"Used-Percent"], 1)
@@ -54,7 +66,7 @@ func (a *Auth) weeklyQuota() (used float64, reset time.Time) {
 				return used, at
 			}
 			seconds, err := strconv.ParseInt(signals[prefix+"Reset-After-Seconds"], 10, 64)
-			if err == nil && seconds > 0 && seconds <= 7*24*60*60 && !a.Quota.ObservedAt.IsZero() {
+			if err == nil && seconds > 0 && seconds <= int64(length/time.Second) && !a.Quota.ObservedAt.IsZero() {
 				// Keep the same precision as Reset-At so receipt jitter cannot break ties.
 				return used, time.Unix(a.Quota.ObservedAt.Unix()+seconds, 0)
 			}
@@ -65,45 +77,61 @@ func (a *Auth) weeklyQuota() (used float64, reset time.Time) {
 
 // weeklyQuotaReset is when the account-wide seven-day window ends.
 func (a *Auth) weeklyQuotaReset() time.Time {
-	_, reset := a.weeklyQuota()
+	_, reset := a.quotaWindow(weeklyWindow)
 	return reset
 }
 
 // quotaReading turns the last quota snapshot into a reading. It reports false
 // when the snapshot holds no weekly usage.
 func (a *Auth) quotaReading() (QuotaReading, bool) {
-	used, reset := a.weeklyQuota()
-	if used < 0 || a.Quota.ObservedAt.IsZero() {
+	weekly, ok := a.readQuotaWindow(weeklyWindow)
+	if !ok || a.Quota.ObservedAt.IsZero() {
 		return QuotaReading{}, false
 	}
-	reading := QuotaReading{At: a.Quota.ObservedAt.Unix(), Weekly: QuotaWindow{Used: math.Round(used*100) / 100}}
-	if reset.Unix() > 0 {
-		reading.Weekly.ResetsAt = reset.Unix()
-	}
-	return reading, true
+	return QuotaReading{At: a.Quota.ObservedAt.Unix(), Weekly: weekly}, true
 }
 
-// signals writes the reading as the signals weeklyQuota reads it back from, so
-// a recorded reading can stand in for the provider's last response. It returns
-// nil for a provider that reports no quota.
-func (r QuotaReading) signals(provider string) map[string]string {
-	hundredths := math.Round(r.Weekly.Used * 100)
-	var signals map[string]string
-	var reset string
-	switch canonicalSchedulingProvider(provider) {
-	case "claude":
-		// Claude reports the fraction used.
-		signals = map[string]string{"Anthropic-Ratelimit-Unified-7d-Utilization": strconv.FormatFloat(hundredths/1e4, 'f', -1, 64)}
-		reset = "Anthropic-Ratelimit-Unified-7d-Reset"
-	case "codex":
-		signals = map[string]string{
-			"X-Codex-Secondary-Window-Minutes": "10080",
-			"X-Codex-Secondary-Used-Percent":   strconv.FormatFloat(hundredths/100, 'f', -1, 64),
-		}
-		reset = "X-Codex-Secondary-Reset-At"
+// readQuotaWindow reads one window from the last quota snapshot, rounded as it
+// is stored. It reports false when the snapshot holds no usage for the window.
+func (a *Auth) readQuotaWindow(length time.Duration) (QuotaWindow, bool) {
+	used, reset := a.quotaWindow(length)
+	if used < 0 {
+		return QuotaWindow{}, false
 	}
-	if signals != nil && r.Weekly.ResetsAt > 0 {
-		signals[reset] = strconv.FormatInt(r.Weekly.ResetsAt, 10)
+	window := QuotaWindow{Used: math.Round(used*100) / 100}
+	if reset.Unix() > 0 {
+		window.ResetsAt = reset.Unix()
+	}
+	return window, true
+}
+
+// quotaSignals writes stored windows as the signals quotaWindow reads them
+// back from, so a recorded reading can stand in for the provider's last
+// response. It returns nil for a provider that reports no quota.
+func quotaSignals(provider string, weekly QuotaWindow, fiveHour *QuotaWindow) map[string]string {
+	provider = canonicalSchedulingProvider(provider)
+	if provider != "claude" && provider != "codex" {
+		return nil
+	}
+	signals := map[string]string{}
+	write := func(window QuotaWindow, claude, codex, minutes string) {
+		hundredths := math.Round(window.Used * 100)
+		reset := claude + "Reset"
+		if provider == "claude" {
+			// Claude reports the fraction used.
+			signals[claude+"Utilization"] = strconv.FormatFloat(hundredths/1e4, 'f', -1, 64)
+		} else {
+			signals[codex+"Window-Minutes"] = minutes
+			signals[codex+"Used-Percent"] = strconv.FormatFloat(hundredths/100, 'f', -1, 64)
+			reset = codex + "Reset-At"
+		}
+		if window.ResetsAt > 0 {
+			signals[reset] = strconv.FormatInt(window.ResetsAt, 10)
+		}
+	}
+	write(weekly, "Anthropic-Ratelimit-Unified-7d-", "X-Codex-Secondary-", "10080")
+	if fiveHour != nil {
+		write(*fiveHour, "Anthropic-Ratelimit-Unified-5h-", "X-Codex-Primary-", "300")
 	}
 	return signals
 }
