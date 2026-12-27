@@ -138,14 +138,14 @@ func TestQuotaHistoryShowsTheSameRowsAfterARestart(t *testing.T) {
 			"X-Codex-Secondary-Reset-At":       in(96 * time.Hour),
 		},
 	}
-	start := func() *Manager {
+	start := func(running context.Context) *Manager {
 		manager := NewManager(nil, nil, nil)
 		for provider := range observed {
 			if _, errRegister := manager.Register(ctx, &Auth{ID: provider + "-account", Provider: provider}); errRegister != nil {
 				t.Fatal(errRegister)
 			}
 		}
-		manager.StartQuotaHistory(ctx, path)
+		manager.StartQuotaHistory(running, path)
 		return manager
 	}
 	// A dashboard row shows both windows and the recent attempts.
@@ -160,7 +160,13 @@ func TestQuotaHistoryShowsTheSameRowsAfterARestart(t *testing.T) {
 		return row{fiveHour, weekly, account.RecentRequestsSnapshot(now)}
 	}
 
-	before := start()
+	// A stop signal ends the recorder first. The requests the server is still
+	// finishing must reach the file too.
+	running, signal := context.WithCancel(ctx)
+	before := start(running)
+	recorder := before.quotaHistory.done
+	signal()
+	<-recorder
 	want := map[string]row{}
 	for provider, headers := range observed {
 		account, _ := before.GetByID(provider + "-account")
@@ -178,7 +184,7 @@ func TestQuotaHistoryShowsTheSameRowsAfterARestart(t *testing.T) {
 	}
 	before.StopQuotaHistory()
 
-	after := start()
+	after := start(ctx)
 	defer after.StopQuotaHistory()
 	for provider, row := range want {
 		if got := show(after, provider); !reflect.DeepEqual(got, row) {

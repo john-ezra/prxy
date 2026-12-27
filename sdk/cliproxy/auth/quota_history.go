@@ -106,6 +106,9 @@ func (m *Manager) StopQuotaHistory() {
 	}
 	history.stop()
 	<-history.done
+	// A stop signal ends the recorder while the server is still finishing
+	// requests, so what they brought has to be saved here.
+	m.recordQuotaHistory(history, time.Now())
 }
 
 // QuotaHistory returns each account's readings, oldest first and keyed by auth
@@ -231,6 +234,44 @@ func (h *quotaHistory) keep(fiveHour map[string]QuotaWindow, requests map[string
 	}
 	h.fiveHour, h.requests = fiveHour, requests
 	h.dirty = true
+}
+
+// RequestCount is the attempts one ten-minute interval saw.
+type RequestCount struct {
+	// At is the Unix second the interval began.
+	At      int64 `json:"at"`
+	Success int64 `json:"success,omitempty"`
+	Failed  int64 `json:"failed,omitempty"`
+}
+
+// recentRequestCounts returns the intervals RecentRequestsSnapshot would show
+// that counted an attempt, oldest first.
+func (a *Auth) recentRequestCounts(now time.Time) []RequestCount {
+	var counts []RequestCount
+	current := recentRequestBucketID(now)
+	for id := current - recentRequestBucketCount + 1; id <= current; id++ {
+		bucket := a.recentRequests.buckets[recentRequestBucketIndex(id)]
+		if bucket.bucketID == id && bucket.success+bucket.failed > 0 {
+			counts = append(counts, RequestCount{At: id * recentRequestBucketSeconds, Success: bucket.success, Failed: bucket.failed})
+		}
+	}
+	return counts
+}
+
+// restoreRecentRequests puts back the saved intervals RecentRequestsSnapshot
+// can still show. An interval that has counted since keeps its own count.
+func (a *Auth) restoreRecentRequests(counts []RequestCount, now time.Time) {
+	current := recentRequestBucketID(now)
+	for _, count := range counts {
+		id := count.At / recentRequestBucketSeconds
+		if id <= current-recentRequestBucketCount || id > current {
+			continue
+		}
+		bucket := &a.recentRequests.buckets[recentRequestBucketIndex(id)]
+		if bucket.bucketID != id {
+			*bucket = recentRequestBucket{bucketID: id, success: count.Success, failed: count.Failed}
+		}
+	}
 }
 
 func (h *quotaHistory) load() error {
