@@ -6,8 +6,8 @@
   --line: #dedfd9;
   --tint: #eeefeb;
   --accent: #e85628;
-  --claude: #e87b50;
-  --codex: #424e59;
+  --claude: var(--accent);
+  --codex: #46525d;
   --good: #28805b;
   --warn: #a45916;
   --error: #b33425;
@@ -30,9 +30,8 @@
     --muted: #acb0a9;
     --line: #383c39;
     --tint: #2d312e;
-    --accent: #ff7042;
-    --claude: #ed8b61;
-    --codex: #a6bbca;
+    --accent: #ee6d3d;
+    --codex: #8e9ca8;
     --good: #6bc89c;
     --warn: #f5bb70;
     --error: #ff897a;
@@ -107,71 +106,65 @@ section { margin-block: 2.75rem }
 #reload { color: var(--muted); font-weight: 400; margin-right: -.5rem; padding-inline: .5rem; gap: .75rem }
 #warning { margin-bottom: 1rem }
 
-.panel { border-radius: .875rem; border: 1px solid var(--line); background: var(--paper); padding: 1.875rem 2rem }
-.hero, #total { font-size: var(--display); font-weight: 500; line-height: 1.1; letter-spacing: -.045em; font-variant-numeric: normal }
+/* Every section is a sheet of ruled rows: figures on the left, a plot on the right. */
+.sheet { border-top: 1px solid var(--line) }
+.row { display: grid; grid-template-columns: 17rem minmax(0, 1fr); column-gap: 3.5rem; padding-block: 2rem; border-bottom: 1px solid var(--line) }
+.figure { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .625rem }
+.hero { font-size: var(--display); font-weight: 500; line-height: 1.1; letter-spacing: -.045em; font-variant-numeric: normal }
+.unit { color: var(--muted); font-size: var(--small) }
+dl { display: grid; gap: .625rem; margin-top: 1.5rem }
+dt { font-weight: 400; color: var(--muted) }
+dd { text-align: right; font-weight: 600; overflow-wrap: anywhere }
+/* Each label sits against its value, so the eye does not cross the column to pair them. */
+.row dl > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: baseline; gap: 0 }
+.row dd { text-align: left }
+dd small { margin: 0 }
 .claude { --series: var(--claude) }
 .codex { --series: var(--codex) }
 .guide { position: absolute; width: 100%; border-top: 1px solid var(--line); display: flex; align-items: center }
 .guide span { position: absolute; right: calc(100% + .8rem) }
-.tip { padding: .65rem .875rem; border-radius: .5rem; background: var(--ink); color: var(--paper); line-height: 1.6; pointer-events: none }
+.tip { padding: .5rem .75rem; border-radius: .375rem; background: var(--ink); color: var(--canvas); line-height: 1.5; pointer-events: none }
 
-/* Both pools share their rows, so the charts line up when one summary wraps. */
-#pool { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); column-gap: 4rem }
 #pool .empty { color: var(--muted) }
-#pool > .empty { text-align: center; padding-block: 1rem }
-.pool { position: relative; display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0 }
-.pool + .pool::before { content: ""; position: absolute; inset: 0 auto 0 -2rem; border-left: 1px solid var(--line) }
-.pool .empty { margin-top: 1.5rem }
-.summary { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 1.25rem 2rem; margin-top: .875rem }
-.pool .identity { gap: .625rem }
-.pool .provider { width: 1.75rem; height: 1.75rem; padding: .3rem; border-radius: .5rem }
-.pool small { margin: 0 }
-.figure { display: flex; align-items: baseline; gap: .625rem }
-.unit { color: var(--muted); font-size: var(--small) }
-.pool dl { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 1rem 1.25rem; margin: 0; white-space: nowrap }
-/* Beside the figure when there is room, then a row of its own, then two rows. */
-@container (min-width: 44rem) { .pool dl { column-gap: 2.25rem } }
-@container (max-width: 44rem) { .pool dl { flex: 1 0 100% } }
-@container (max-width: 29rem) { .pool dl { grid-template-columns: repeat(2, 1fr) } }
-.pool dl > div { display: block }
-.pool dd { text-align: left; margin-top: .15rem }
-.plot { position: relative; height: 9rem; margin: 2.75rem 0 1.625rem; font-size: var(--small); color: var(--muted) }
+#pool > .empty { text-align: center; padding-block: 3rem; border-bottom: 1px solid var(--line) }
+.pool .empty { align-self: center }
+.pool .identity { gap: .25rem .5rem; margin-bottom: .875rem; flex-wrap: wrap }
+.pool .identity strong { flex: none }
+.pool .identity small { margin: 0; white-space: normal }
+.plot { position: relative; min-height: 9rem; margin: 1.75rem 0 1.625rem var(--gutter, 3rem); font-size: var(--small); color: var(--muted) }
 .trace { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
-.trace path { vector-effect: non-scaling-stroke }
+.trace path { vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round }
 .line { stroke: var(--series); stroke-width: 2 }
-.area { fill: var(--series); stroke: none; opacity: .1 }
-.ahead { stroke: var(--series); stroke-width: 2; stroke-dasharray: 5 4 }
+.area { fill: var(--series); stroke: none; opacity: .08 }
+.ahead { stroke: var(--series); stroke-width: 1.5; stroke-dasharray: 5 4 }
 .plot time { position: absolute; top: calc(100% + .625rem); white-space: nowrap; translate: -50% }
 .now { position: absolute; inset-block: 0; border-left: 1px solid var(--muted) }
 .now span { position: absolute; bottom: calc(100% + .375rem); translate: -50% }
 .plot > i { position: absolute; top: 100%; height: .375rem; border-left: 1px solid var(--line) }
 .reset { position: absolute; width: 1.5rem; height: 1.5rem; margin: 0 0 -.75rem -.75rem; border-radius: 50%; display: grid; place-items: center }
-.reset::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--paper) }
-.gain { position: absolute; left: 50%; bottom: calc(50% + .5rem); translate: -50%; white-space: nowrap; line-height: 1.2; padding-inline: .2em; background: var(--paper) }
+.reset::before, .cursor i { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--canvas) }
+.gain { position: absolute; left: 50%; bottom: calc(50% + .5rem); translate: -50%; white-space: nowrap; line-height: 1.2; padding-inline: .2em; background: var(--canvas) }
 .callout { display: none; position: absolute; inset-inline: 0; z-index: 1; pointer-events: none }
 .callout::before { content: ""; flex: var(--at) }
 .callout::after { content: ""; flex: calc(100 - var(--at)) }
 .reset:is(:hover, :focus) + .callout { display: flex }
 .callout .tip { overflow-wrap: anywhere }
+.cursor { position: absolute; inset-block: 0; z-index: 1; border-left: 1px solid var(--ink); pointer-events: none }
+.cursor i { position: absolute; margin: 0 0 -.25rem calc(-.25rem - .5px) }
+.cursor .tip { position: absolute; top: 0; left: .625rem; white-space: nowrap }
+.cursor.flip .tip { left: auto; right: .625rem }
 
-.activity { display: grid; grid-template-columns: 23% 1fr }
-.totals { padding-right: 16%; border-right: 1px solid var(--line) }
-#total { display: block }
-#period { display: block; font-size: var(--small); color: var(--muted); margin-top: .3rem }
-dl { display: grid; gap: .55rem; margin-top: 1.75rem }
-dt { font-weight: 400; color: var(--muted) }
-dd { text-align: right; font-weight: 600; overflow-wrap: anywhere }
-.history { display: flex; flex-direction: column; min-width: 0; padding-left: 5%; gap: 1.5rem }
-.legend { font-size: var(--small); gap: 1.25rem }
+.history { display: flex; flex-direction: column; min-width: 0; gap: 1.25rem }
+.legend { font-size: var(--small); gap: 1.25rem; margin-left: var(--gutter, 3rem) }
 .legend span { display: flex; align-items: center; gap: .4rem }
 .legend span::before { content: ""; width: .625rem; height: .625rem; border-radius: 2px; background: var(--series) }
 #interval { margin-left: auto; color: var(--muted) }
 #interval::before { display: none }
-#chart { position: relative; flex: 1; margin: .25rem 0 1.625rem 2.5rem; min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
+#chart { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter, 3rem); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
 .bucket { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: end; align-items: center }
-.bucket i { background: var(--series); width: 66%; max-width: 1.5rem }
-.bucket i:first-of-type { border-radius: 4px 4px 0 0 }
-.bucket i + i { border-top: 2px solid var(--paper) }
+.bucket i { background: var(--series); width: 60%; max-width: 1.25rem }
+.bucket i:first-of-type { border-radius: 3px 3px 0 0 }
+.bucket i + i { border-top: 2px solid var(--canvas) }
 .bucket time { position: absolute; top: calc(100% + .625rem); white-space: nowrap }
 .bucket:hover, .bucket:focus-visible { background: var(--tint) }
 .bucket .tip { display: none; position: absolute; bottom: 60%; z-index: 1; white-space: nowrap }
@@ -179,16 +172,15 @@ dd { text-align: right; font-weight: 600; overflow-wrap: anywhere }
 .bucket:nth-child(-n+6) .tip { left: 0 }
 .bucket:nth-last-child(-n+3) .tip { right: 0 }
 #chart .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center }
-#chart:has(.empty) { margin-inline: 0 }
 #chart:has(.empty)::before { content: ""; position: absolute; inset: auto 0 0; height: .5rem; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 5%); border-bottom: 1px solid var(--line) }
 
 #filter { display: flex; gap: 2px; padding: 3px; background: var(--tint); border-radius: .55rem }
 #filter button { min-height: 1.85rem; font-weight: 400; padding: 0 .9rem; color: var(--muted); border-radius: .4rem }
 #filter button:hover { color: var(--ink) }
 #filter [aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #0002; font-weight: 600 }
-.columns { display: grid; grid-template-columns: minmax(0, 1.7fr) 1fr 1fr 1fr .6fr 1.25rem; gap: 3%; align-items: center; text-align: left; padding-inline: .5rem }
+.columns { display: grid; grid-template-columns: 18rem minmax(0, .8fr) repeat(2, minmax(0, 1.2fr)) minmax(0, .7fr) 1.25rem; column-gap: 2.5rem; align-items: center; text-align: left }
 .labels, .account-row { border-bottom: 1px solid var(--line) }
-.labels { color: var(--muted); font-size: var(--small); padding-block: .625rem; padding-right: 3.375rem }
+.labels { color: var(--muted); font-size: var(--small); padding-block: .625rem; padding-right: 2.875rem }
 .labels span:last-child, .attempts { text-align: right }
 .account-row { display: grid; grid-template-columns: minmax(0, 1fr) 2.375rem; column-gap: .5rem; align-items: center }
 .account-row > small { grid-column: 1 / -1; margin: -.5rem .5rem 1rem }
@@ -197,25 +189,27 @@ dd { text-align: right; font-weight: 600; overflow-wrap: anywhere }
   .refresh-usage:disabled svg { animation: spin 1s linear infinite }
 }
 @keyframes spin { to { transform: rotate(1turn) } }
-.account { padding-block: 1.25rem; font-weight: 400; font-size: var(--text); width: 100%; border-radius: 0 }
+.account { padding: 1.25rem 0; font-weight: 400; font-size: var(--text); width: 100%; border-radius: 0 }
+/* The row keeps the page's left edge. Its hover tint reaches past it. */
+.account:hover { box-shadow: -.75rem 0 var(--tint) }
 .identity { min-width: 0; gap: .875rem }
 .identity span { min-width: 0 }
 .identity strong, .identity small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-.provider { width: 2.25rem; height: 2.25rem; padding: .375rem; border-radius: .6rem; background: var(--series); color: var(--paper) }
-.provider.claude { background: color-mix(in srgb, var(--series) 16%, var(--paper)); color: var(--accent) }
+.provider { width: 1.25rem; height: 1.25rem; color: var(--series) }
 .status { --dot: var(--muted); display: flex; align-items: center; gap: .5rem; font-size: var(--small) }
 .status.good { --dot: var(--good) }
 .status.busy { --dot: var(--warn) }
 .status.bad { --dot: var(--error) }
 .quota { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: .75rem; font-size: var(--small) }
 .quota small { grid-column: 1 / -1 }
-.meter { height: .625rem; background: var(--line); color: var(--ink); mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 5px) }
-.meter i { display: block; height: 100%; background: currentColor }
+.meter { height: .25rem; border-radius: 2px; background: var(--line); color: var(--ink); overflow: hidden }
+.meter i { display: block; height: 100%; border-radius: 2px; background: currentColor }
+.meter + span { min-width: 2.5rem; text-align: right }
 .meter.high { color: var(--warn) }
 .meter.full { color: var(--error) }
 .chevron { color: var(--muted) }
 #accounts .empty { text-align: center; padding: 2.5rem 1rem; border-bottom: 1px solid var(--line) }
-.panel + .note, #account-note { margin-top: 1.25rem }
+.sheet + .note, #account-note { margin-top: 1.25rem }
 
 dialog { width: min(28rem, 94%); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 1rem; padding: 1.75rem; box-shadow: 0 1rem 4rem #0002 }
 dialog::backdrop { background: #12141266 }
@@ -250,14 +244,8 @@ dialog .note, dialog details { margin-top: 1rem }
 
 @media (max-width: 58rem) {
   .wrap { width: 93% }
-  .panel { padding: 1.5rem }
-  #pool { column-gap: 3rem }
-  .pool + .pool::before { left: -1.5rem }
-  .pool dl { gap: 1.5rem }
-  .activity { grid-template-columns: 28% 1fr }
-  .totals { padding-right: 12% }
-  .columns { gap: 2%; grid-template-columns: minmax(0, 1.5fr) .8fr 1fr 1fr .6fr 1rem }
-  .identity { gap: .5rem }
+  .row { grid-template-columns: 14rem minmax(0, 1fr); column-gap: 2rem }
+  .columns { grid-template-columns: 14.75rem minmax(0, .8fr) repeat(2, minmax(0, 1.2fr)) minmax(0, .7fr) 1rem; column-gap: 1.25rem }
 }
 
 @media (max-width: 48rem) {
@@ -270,19 +258,15 @@ dialog .note, dialog details { margin-top: 1rem }
   #disconnect::before { display: none }
   section { margin-block: 1.75rem }
   .section-head { gap: .875rem; margin-bottom: 1rem; flex-wrap: wrap }
-  .panel { padding: 1.25rem }
-  #pool { grid-auto-flow: row; row-gap: 2.5rem }
-  .pool + .pool::before { inset: -1.25rem 0 auto; border-left: 0; border-top: 1px solid var(--line) }
-  .plot { height: 7rem }
-  .activity { display: block }
-  .totals { border-right: 0; padding: 0 0 1.25rem; border-bottom: 1px solid var(--line) }
-  .totals dl { display: flex; justify-content: space-between; margin-top: 1.25rem }
-  .totals dl > div { display: grid; gap: .125rem }
-  .totals dt { font-size: var(--small) }
-  .totals dd { text-align: left }
-  .history { padding: 1.25rem 0 0 }
-  .legend { gap: 1rem; flex-wrap: wrap }
-  #chart { margin-left: 2rem; min-height: 7rem }
+  .row { display: block; padding-block: 1.5rem }
+  .row dl { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1.25rem }
+  .row dl > div { grid-template-columns: none; gap: .125rem; align-content: start }
+  .row dt { font-size: var(--small) }
+  .row dd { text-align: left }
+  .plot { margin-top: 3rem }
+  .history { margin-top: 1.5rem }
+  .legend { gap: 1rem; flex-wrap: wrap; margin-left: 0 }
+  #chart { min-height: 7rem }
   .bucket i { width: 74% }
   .bucket:nth-last-child(n+14) .tip { left: 0 }
   .bucket:nth-last-child(-n+7) .tip { right: 0 }
@@ -291,13 +275,13 @@ dialog .note, dialog details { margin-top: 1rem }
   .mobile { display: block; grid-column: 1 / -1; font-size: var(--small); margin-bottom: .375rem; color: var(--muted) }
   .account-row { grid-template-columns: minmax(0, 1fr) }
   .refresh-usage { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 1.125rem }
-  .account { grid-area: 1 / 1; grid-template-columns: 1fr 1fr auto; gap: 1rem; padding-inline: 0; align-items: start }
+  .account { grid-area: 1 / 1; grid-template-columns: 1fr 1fr auto; gap: 1rem; align-items: start }
+  .account:hover { box-shadow: none }
   .account-row:has(.refresh-usage:not([hidden])) .status { margin-right: 2.5rem }
   .account .identity { grid-column: 1 / 3 }
   .chevron { display: none }
   .status { align-self: center; justify-self: end; max-width: 5.5rem }
   .quota { gap: 0 .35rem }
-  .meter { height: .5rem }
   .quota small, .attempts small { text-wrap: balance }
   .attempts { font-size: var(--small) }
   .actions button, .actions .primary { min-height: 2.75rem }
@@ -309,7 +293,7 @@ dialog .note, dialog details { margin-top: 1rem }
   #refresh-all { padding-inline: .25rem }
   #refresh-all svg, #add svg { display: none }
   .account { gap: 1rem .625rem }
-  .panel, dialog { padding: 1rem }
+  dialog { padding: 1rem }
   .gain { display: none }
   .primary { padding-inline: .75rem }
   .brand { gap: .15em }
