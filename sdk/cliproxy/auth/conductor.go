@@ -252,6 +252,7 @@ type Manager struct {
 	inFlightTracker           *inFlightTracker
 	store                     Store
 	cooldownStore             CooldownStateStore
+	quotaHistory              *quotaHistory
 	pendingCooldownStateStore CooldownStateStore
 	executors                 map[string]ProviderExecutor
 	executorRevisions         map[string]uint64

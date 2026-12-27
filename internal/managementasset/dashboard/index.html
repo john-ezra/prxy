@@ -61,7 +61,7 @@
         </div>
         <p id="warning" role="alert" class="error"></p>
         <div id="pool" class="panel"></div>
-        <p class="note" id="pool-note">Each account’s weekly window counts as 100%. The line shows what every reset returns if nothing more is used. Times are local.</p>
+        <p class="note" id="pool-note">Each account’s weekly window counts as 100%. The solid line is what Prxy recorded. The dashed line carries on at the pace shown, spending first from the account that resets soonest. Times are local.</p>
       </section>
 
       <section aria-labelledby="activity-title">
@@ -115,12 +115,14 @@
       <div class="summary">
         <p class="figure"><span class="hero"></span><span class="unit"></span></p>
         <dl>
+          <div class="forecast"><dt>Pace</dt><dd class="pace"></dd></div>
+          <div class="forecast"><dt>At this pace</dt><dd class="runway"></dd></div>
+          <div class="forecast"><dt>Next reset</dt><dd class="next"></dd></div>
           <div><dt>Available now</dt><dd class="available"></dd></div>
-          <div><dt>Next reset</dt><dd class="next"></dd></div>
         </dl>
       </div>
       <div class="plot" role="group">
-        <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/></svg>
+        <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/><path class="ahead"/></svg>
       </div>
     </div>
   </template>

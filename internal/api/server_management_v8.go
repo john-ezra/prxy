@@ -65,6 +65,7 @@ func (s *Server) registerManagementV8Routes() {
 	v8.PATCH("/credentials/fields", s.mgmt.PatchAuthFileFields)
 	v8.POST("/credentials/refresh", s.mgmt.RefreshAuthFiles)
 	v8.POST("/credentials/usage", s.mgmt.RefreshAccountUsage)
+	v8.GET("/credentials/usage/history", s.mgmt.GetAccountUsageHistory)
 	v8.POST("/credentials/verify", s.mgmt.VerifyAuthFileV8)
 	v8.GET("/oauth/auth-url", s.mgmt.StartOAuthV8)
 	v8.POST("/oauth/auth-url", s.mgmt.StartOAuthV8)
