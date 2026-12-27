@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/modelcatalog/publication"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
@@ -237,7 +238,7 @@ func TestApplyModelPrefixes_PreservesMetadataModelID(t *testing.T) {
 		{ID: "codex-main", MetadataModelID: "gpt-6-astra", NativeCapabilities: &registry.NativeCapabilities{WebSearch: &webSearch}},
 	}
 
-	out := applyModelPrefixes(models, "1", false)
+	out := publication.ApplyModelPrefixes(models, "1", false)
 	if len(out) != 4 {
 		t.Fatalf("expected 4 models (2 unprefixed + 2 prefixed), got %d", len(out))
 	}

@@ -31,7 +31,7 @@ func TestCodexConfigurationUpdateCapability(t *testing.T) {
 				if info.SupportConfigurationUpdate != want {
 					t.Errorf("%s configuration_update = %v, want %v", id, info.SupportConfigurationUpdate, want)
 				}
-				if cloned := cloneModelInfo(info); cloned.SupportConfigurationUpdate != want {
+				if cloned := CloneModelInfo(info); cloned.SupportConfigurationUpdate != want {
 					t.Errorf("%s clone configuration_update = %v, want %v", id, cloned.SupportConfigurationUpdate, want)
 				}
 				raw, errMarshal := json.Marshal(info)

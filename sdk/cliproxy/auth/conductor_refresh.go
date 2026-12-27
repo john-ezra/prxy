@@ -186,28 +186,47 @@ func (m *Manager) queueRefreshUnschedule(authID string) {
 	loop.remove(authID)
 }
 
-// codexAutoRefreshUnavailable mirrors the executor's local renewal requirements.
-// Runtime evaluators and Home retain control over their own refresh mechanisms.
-func (m *Manager) codexAutoRefreshUnavailable(a *Auth, now time.Time) bool {
-	if a == nil || !strings.EqualFold(strings.TrimSpace(a.Provider), "codex") || m.HomeEnabled() {
-		return false
+// SetPluginAuthRefresher also rechecks credentials skipped before a plugin reload.
+func (m *Manager) SetPluginAuthRefresher(refresher PluginAuthRefresher) {
+	if m == nil {
+		return
 	}
-	if evaluator, ok := a.Runtime.(RefreshEvaluator); ok && evaluator != nil {
-		return false
+	m.pluginRefresherMu.Lock()
+	m.pluginRefresher = refresher
+	m.pluginRefresherMu.Unlock()
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if loop := m.refreshLoop; loop != nil {
+		for id, a := range m.auths {
+			if strings.EqualFold(authAttribute(a, AttributePluginOwned), "true") {
+				loop.queueReschedule(id)
+			}
+		}
 	}
-	// Intentionally ignore refreshToken: the local Codex executor only reads refresh_token.
-	if authMetadataString(a, "refresh_token") != "" {
-		return false
+}
+
+// Only the missing-grant exception changes the execution route. Native grants,
+// runtime evaluators and Home continue through the registered executor.
+func (m *Manager) refreshRoute(a *Auth, now time.Time) (plugin PluginAuthRefresher, supported bool) {
+	if authDisallowsRefresh(a) {
+		return nil, false
 	}
-	_, hasSIWC, _ := CodexSIWCNeedsRefresh(a, now)
-	return !hasSIWC
+	caps := m.refreshCapabilities(a)
+	// Native Codex executors may recover a grant from disk on explicit refresh.
+	pluginCodex := strings.EqualFold(authAttribute(a, AttributePluginOwned), "true") && caps.codexRefreshUnavailable(a, now)
+	if !pluginCodex && !caps.claudeRefreshUnavailable(a) {
+		return nil, true
+	}
+	plugin, _ = caps.PluginRenewal.(PluginAuthRefresher)
+	if plugin == nil || !plugin.CanRefreshAuth(a) {
+		return nil, false
+	}
+	return plugin, true
 }
 
 func (m *Manager) shouldRefresh(a *Auth, now time.Time) bool {
-	if a == nil || m.codexAutoRefreshUnavailable(a, now) {
-		return false
-	}
-	check := CredentialCheck(a, now, refreshCheckInterval, standaloneRefreshCapabilities(a))
+	check := CredentialCheck(a, now, refreshCheckInterval, m.refreshCapabilities(a))
 	if check.EvaluateRuntime {
 		return a.Runtime.(RefreshEvaluator).ShouldRefresh(now, a)
 	}
@@ -1775,13 +1794,14 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 		}
 		return nil, errors.New("auth or executor not found")
 	}
-	if authDisallowsRefresh(auth) {
+	plugin, supported := m.refreshRoute(auth, time.Now())
+	if !supported {
 		return nil, errors.New("auth does not support token refresh")
 	}
-	if exec == nil {
+	if exec == nil && plugin == nil {
 		return nil, errors.New("auth or executor not found")
 	}
-	if strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
+	if plugin == nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
 		if resolver, okResolver := store.(interface {
 			RefreshJournalFor(*Auth) (codex.RefreshJournal, error)
 		}); okResolver {
@@ -1926,7 +1946,17 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 	// Attach the Manager execution refresh coordinator so background probes spawned
 	// inside Refresh can detach it and still serialize and persist follow-up refreshes.
 	refreshCtx := m.withExecutionAuthRefresh(ctx, executionAuthRefreshOptions{holdRefreshLock: true})
-	updated, err := exec.Refresh(refreshCtx, base.Clone())
+	var updated *Auth
+	var err error
+	if plugin != nil {
+		var handled bool
+		updated, handled, err = plugin.RefreshAuth(refreshCtx, base.Clone())
+		if err == nil && (!handled || updated == nil) {
+			err = errors.New("plugin did not refresh credential")
+		}
+	} else {
+		updated, err = exec.Refresh(refreshCtx, base.Clone())
+	}
 	// Pure request/pool-scoped policy stops describe the request or client,
 	// not a broken credential; return immediately without mutating credential state.
 	if isPureRefreshRequestStopError(base.Provider, err) {
@@ -2701,7 +2731,11 @@ func (m *Manager) ForceRefreshAll(ctx context.Context) []ForceRefreshResult {
 	m.mu.RLock()
 	ids := make([]string, 0, len(m.auths))
 	for id, auth := range m.auths {
-		if auth != nil && !auth.Disabled && auth.Status != StatusDisabled && !authDisallowsRefresh(auth) && (authHasRefreshCredential(auth) || auth.Runtime != nil) {
+		if auth == nil || auth.Disabled || auth.Status == StatusDisabled {
+			continue
+		}
+		plugin, supported := m.refreshRoute(auth, time.Now())
+		if supported && (plugin != nil || authHasRefreshCredential(auth) || auth.Runtime != nil) {
 			ids = append(ids, id)
 		}
 	}
