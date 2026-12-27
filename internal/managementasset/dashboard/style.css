@@ -128,8 +128,9 @@ dd small { margin: 0 }
 #pool .empty { color: var(--muted) }
 #pool > .empty { text-align: center; padding-block: 3rem; border-bottom: 1px solid var(--line) }
 .pool .empty { align-self: center }
-.pool .identity { gap: .5rem; margin-bottom: .875rem }
-.pool .identity small { margin: 0 0 0 .25rem }
+.pool .identity { gap: .25rem .5rem; margin-bottom: .875rem; flex-wrap: wrap }
+.pool .identity strong { flex: none }
+.pool .identity small { margin: 0; white-space: normal }
 .plot { position: relative; min-height: 9rem; margin: 1.75rem 0 1.625rem var(--gutter, 3rem); font-size: var(--small); color: var(--muted) }
 .trace { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
 .trace path { vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round }
@@ -262,7 +263,7 @@ dialog .note, dialog details { margin-top: 1rem }
   .row dl > div { grid-template-columns: none; gap: .125rem; align-content: start }
   .row dt { font-size: var(--small) }
   .row dd { text-align: left }
-  .plot { height: 8rem; margin-top: 3rem }
+  .plot { margin-top: 3rem }
   .history { margin-top: 1.5rem }
   .legend { gap: 1rem; flex-wrap: wrap; margin-left: 0 }
   #chart { min-height: 7rem }

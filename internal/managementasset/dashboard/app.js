@@ -345,7 +345,7 @@ function showPool() {
     const speed = panel.querySelector(".pace");
     const runway = panel.querySelector(".runway");
     if (!measured) {
-      speed.append("Not enough history", element("small", "Needs an hour of readings"));
+      speed.append("Not enough history", element("small", "Under an hour so far"));
       runway.parentElement.remove();
     } else {
       const daily = pace * DAY;
@@ -385,21 +385,22 @@ function showPool() {
 function usage(series, now) {
   const path = [];
   let reset = 0;
-  const end = () => path.push([reset, path.at(-1)[1]], [reset, 0]);
+  const end = at => path.push([at, path.at(-1)[1]], [at, 0]);
   for (const reading of series) {
     const at = Math.min(now, reading.at * 1000);
     // A reset time that is not ahead of its reading says nothing about the window.
     const next = reading.weekly.resets_at * 1000 > at ? reading.weekly.resets_at * 1000 : 0;
-    if (!path.length || (reset && reset <= at)) {
-      if (path.length) end();
-      const start = next ? Math.max(reset, next - WEEK) : 0;
-      if (start > reset && start < at) path.push([start, 0]);
-    }
+    const start = next && next - WEEK;
+    const over = reset && reset <= at;
+    if (over) end(reset);
+    // A window that began after the last reading, while the old one still ran, is one the provider reset early.
+    else if (path.length && start > path.at(-1)[0] && start <= at) end(start);
+    if ((over || !path.length) && start > reset && start < at) path.push([start, 0]);
     path.push([at, Math.min(100, reading.weekly.used)]);
     reset = next;
   }
   // A window that has ended holds no usage until a request starts the next one.
-  if (reset && reset <= now) end();
+  if (reset && reset <= now) end(reset);
   path.push([now, path.at(-1)[1]]);
   return path;
 }
@@ -488,6 +489,9 @@ function project(members, pace, now) {
   spend(end);
   return { points, resets, empty, lowest };
 }
+
+// Where the pointer rests on a pool chart, in window coordinates.
+let pointer;
 
 // The known level is a solid line up to now. The projection continues it dashed.
 function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
@@ -579,11 +583,10 @@ function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
   const dot = cursor.appendChild(element("i"));
   const readout = cursor.appendChild(element("span", "", "tip"));
   cursor.hidden = true;
-  plot.onpointerleave = () => cursor.hidden = true;
-  plot.onpointermove = event => {
+  const read = (clientX, target) => {
     const box = plot.getBoundingClientRect();
-    const ratio = (event.clientX - box.left) / box.width;
-    cursor.hidden = ratio < 0 || ratio > 1 || Boolean(event.target.closest(".reset"));
+    const ratio = (clientX - box.left) / box.width;
+    cursor.hidden = ratio < 0 || ratio > 1 || Boolean(target.closest(".reset"));
     if (cursor.hidden) return;
     const time = from + ratio * span;
     const value = valueAt(time > now ? future : past, time);
@@ -594,6 +597,17 @@ function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
     readout.replaceChildren(element("b", value === undefined ? (time > now ? "No forecast" : "No reading") : percent(value) + " left"), element("br"),
       dayTime(new Date(time), true) + (time > now && value !== undefined ? " · at this pace" : ""));
   };
+  plot.onpointermove = event => {
+    pointer = { x: event.clientX, y: event.clientY };
+    read(event.clientX, event.target);
+  };
+  plot.onpointerleave = () => {
+    pointer = undefined;
+    cursor.hidden = true;
+  };
+  // A redraw replaces the chart under a resting pointer, so read that spot again.
+  const under = pointer && document.elementFromPoint(pointer.x, pointer.y);
+  if (plot.contains(under)) read(pointer.x, under);
 }
 
 // Phones resize the window's height while scrolling. Only a new width moves the labels.
