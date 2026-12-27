@@ -82,3 +82,28 @@ func (a *Auth) quotaReading() (QuotaReading, bool) {
 	}
 	return reading, true
 }
+
+// signals writes the reading as the signals weeklyQuota reads it back from, so
+// a recorded reading can stand in for the provider's last response. It returns
+// nil for a provider that reports no quota.
+func (r QuotaReading) signals(provider string) map[string]string {
+	hundredths := math.Round(r.Weekly.Used * 100)
+	var signals map[string]string
+	var reset string
+	switch canonicalSchedulingProvider(provider) {
+	case "claude":
+		// Claude reports the fraction used.
+		signals = map[string]string{"Anthropic-Ratelimit-Unified-7d-Utilization": strconv.FormatFloat(hundredths/1e4, 'f', -1, 64)}
+		reset = "Anthropic-Ratelimit-Unified-7d-Reset"
+	case "codex":
+		signals = map[string]string{
+			"X-Codex-Secondary-Window-Minutes": "10080",
+			"X-Codex-Secondary-Used-Percent":   strconv.FormatFloat(hundredths/100, 'f', -1, 64),
+		}
+		reset = "X-Codex-Secondary-Reset-At"
+	}
+	if signals != nil && r.Weekly.ResetsAt > 0 {
+		signals[reset] = strconv.FormatInt(r.Weekly.ResetsAt, 10)
+	}
+	return signals
+}

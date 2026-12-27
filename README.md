@@ -31,7 +31,7 @@ Set `management.secret-key` in `config.yaml` to a separate management key and re
 
 **Weekly pool** adds up the weekly quota left on your enabled OAuth accounts, with one figure for Claude and one for Codex. Each account's weekly window counts as 100% whatever its plan, so four untouched accounts read 400%. The chart under each figure runs from up to a week back to a week ahead. The solid line is the pool as Prxy recorded it, and an account joins it at its first reading. The dashed line carries on from now at your **Pace**, the rate you spent quota over the last 24 hours, and steps up at every reset. It spends first from the account that resets soonest, as the soonest-reset-first strategy does, so under another strategy read it as the best case. **At this pace** says when the pool would run out, or how low it would get if it lasts the week. Point at a reset, or reach it with the arrow keys, to see the account, its reset time and how much would return. **Available now** counts the accounts Prxy can route to at the moment.
 
-Every ten minutes Prxy notes each account's weekly reading if it has changed. It keeps a week of them in `quota.history` beside your account files, so the chart survives a restart and shows the last recorded readings until new ones arrive. The file holds usage percentages and reset times, with no tokens or account names.
+Every ten minutes Prxy notes each account's weekly reading if it has changed. It keeps a week of them in `quota.history` beside your account files, so the chart survives a restart. Each account also starts again from its last recorded weekly reading: its row shows that reading and routing uses its reset time until a response or a usage check brings a newer one. Five-hour readings are not recorded, so that column waits for a new reading. The file holds usage percentages and reset times, with no tokens or account names.
 
 The Activity chart shows ten-minute intervals of Claude and Codex activity. Each retry or failover counts as another attempt. Account rows show usage and reset times reported by the providers. A missing reading means Prxy has no current data for that window. Once a window's reset time passes, its row shows 0% and the time it reset until a new reading arrives.
 
@@ -55,7 +55,7 @@ routing:
   session-affinity: true
 ```
 
-Prxy picks the earliest weekly reset among eligible Claude or Codex accounts with the same priority and transport preference. It learns reset times from normal responses and manual usage checks. Routing keeps its readings in memory, so you can use **Refresh all** after a restart to load them before the next session. Accounts with unknown or expired reset times take turns with those tied for the earliest reset. Five-hour limits still affect availability.
+Prxy picks the earliest weekly reset among eligible Claude or Codex accounts with the same priority and transport preference. It learns reset times from normal responses and manual usage checks, and after a restart it starts from each account's last recorded reading. Accounts with unknown or expired reset times take turns with those tied for the earliest reset. Five-hour limits still affect availability.
 
 An existing session stays on its account even when another account resets sooner. The default binding lasts one hour after the last use. If the account becomes unavailable, normal failover rules apply. Restarting Prxy or switching routing strategies clears the in-memory bindings.
 
