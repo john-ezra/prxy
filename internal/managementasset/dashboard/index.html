@@ -64,6 +64,44 @@
         <p class="note" id="pool-note">Each account’s weekly window counts as 100%. The solid line follows the provider’s readings from the start of each window. The dashed line carries on at the pace shown, spending first from the account that resets soonest. Times are local.</p>
       </section>
 
+      <section aria-labelledby="usage-title">
+        <div class="bar section-head">
+          <h2 id="usage-title">Usage</h2>
+          <div id="range" class="choice" role="group" aria-label="Usage period">
+            <button aria-pressed="false" data-period="day">24 hours</button>
+            <button aria-pressed="true" data-period="week">7 days</button>
+            <button aria-pressed="false" data-period="month">30 days</button>
+          </div>
+        </div>
+        <p id="counting" hidden>Prxy is not counting tokens because usage statistics are off. <button>Turn them on</button></p>
+        <p id="counting-error" role="alert" class="error"></p>
+        <div class="sheet">
+          <div class="usage row">
+            <div class="summary">
+              <p class="figure"><span id="cost" class="hero"></span><span id="cost-unit" class="unit"></span></p>
+              <dl>
+                <div><dt>Input</dt><dd id="tokens-input"></dd></div>
+                <div><dt>Cache reads</dt><dd id="tokens-cached"></dd></div>
+                <div><dt>Output</dt><dd id="tokens-output"></dd></div>
+              </dl>
+            </div>
+            <div class="history">
+              <div class="legend">
+                <span class="claude">Claude <b id="claude-cost"></b></span>
+                <span class="codex">Codex <b id="codex-cost"></b></span>
+                <span id="grain" class="aside"></span>
+              </div>
+              <div id="spend" class="bars" role="group" aria-label="Estimated cost by provider. Use left and right arrows to inspect each bar."></div>
+            </div>
+          </div>
+          <table id="models" hidden>
+            <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Cache reads</th><th scope="col">Output</th><th scope="col">At API prices</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="note">An estimate of what these tokens would cost at the providers’ API list prices. It is not what your subscriptions cost. Input includes cache writes. Prxy keeps 30 days of counts.<span id="unpriced"></span></p>
+      </section>
+
       <section aria-labelledby="activity-title">
         <div class="bar section-head">
           <h2 id="activity-title">Activity</h2>
@@ -82,9 +120,9 @@
               <div class="legend">
                 <span class="claude">Claude <b id="claude-count"></b></span>
                 <span class="codex">Codex <b id="codex-count"></b></span>
-                <span id="interval">10 min intervals · server time</span>
+                <span class="aside">10 min intervals · server time</span>
               </div>
-              <div id="chart" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
+              <div id="chart" class="bars" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
             </div>
           </div>
         </div>
@@ -93,7 +131,7 @@
       <section aria-labelledby="accounts-title">
         <div class="bar section-head">
           <h2 id="accounts-title">Accounts</h2>
-          <div id="filter" role="group" aria-label="Filter accounts">
+          <div id="filter" class="choice" role="group" aria-label="Filter accounts">
             <button aria-pressed="true" data-provider="">All</button>
             <button aria-pressed="false" data-provider="claude">Claude</button>
             <button aria-pressed="false" data-provider="codex">Codex</button>
@@ -125,6 +163,10 @@
         <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/><path class="ahead"/></svg>
       </div>
     </div>
+  </template>
+
+  <template id="model-row">
+    <tr><th scope="row"><span><svg class="provider" aria-hidden="true"><use/></svg><b></b></span></th><td></td><td></td><td></td><td></td></tr>
   </template>
 
   <template id="row">

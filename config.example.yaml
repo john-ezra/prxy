@@ -982,7 +982,8 @@ observability:
     request-log: false
 
   usage:
-    # When false, disable in-memory usage statistics aggregation
+    # When false, disable in-memory usage statistics aggregation. The dashboard's token counts
+    # and cost estimate also need this on. They are kept in usage.history in the auth directory.
     usage-statistics-enabled: false
 
     # How long (in seconds) usage queue items are retained in memory for the Management API.
