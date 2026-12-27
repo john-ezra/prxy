@@ -14,13 +14,14 @@ function dayTime(date, day) {
   return (near ? weekday(date) : date.toLocaleDateString([], { month: "short", day: "numeric" })) + " " + time;
 }
 const percent = value => count(Math.round(value)) + "%";
-const WEEK = 7 * 864e5;
+const HOUR = 36e5, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const providers = { claude: "Claude", codex: "Codex" };
 const accountName = file => file.note || file.email || file.name;
 const dialog = $("dialog");
 const content = $("#content");
 let managementKey = "";
 let accounts = [];
+let readings = {};
 let filter = "";
 let update = 0;
 const refreshingUsage = new Set();
@@ -79,10 +80,18 @@ async function refresh() {
     // Authenticate once before making other requests. Bad keys count toward a lockout.
     const { data } = await request("credentials");
     if (!Array.isArray(data.files)) throw new Error("Unexpected account data from Prxy.");
-    const flight = await request("observability/requests/in-flight").catch(() => null);
+    const [flight, history] = await Promise.all(["observability/requests/in-flight", "credentials/usage/history"]
+      .map(path => request(path).catch(() => null)));
     if (id !== update) return;
     accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
       .filter(file => Object.hasOwn(providers, file.provider));
+    if (history) readings = history.data.accounts || {};
+    // The pool chart fits its labels to its width, so it has to be on screen when drawn.
+    if (connecting) {
+      $("#secret").value = "";
+      $("#signin").hidden = true;
+      $("#dashboard").hidden = false;
+    }
     redraw(() => {
       showPool();
       showActivity(flight?.data);
@@ -91,18 +100,14 @@ async function refresh() {
     $("#updated").textContent = "Updated " + clock(new Date());
     $("#warning").textContent = "";
     $("header .host").classList.remove("offline");
-    if (connecting) {
-      $("#secret").value = "";
-      $("#signin").hidden = true;
-      $("#dashboard").hidden = false;
-      if (new URLSearchParams(location.search).get("safe-mode") === "configure") editKeys();
-    }
+    if (connecting && new URLSearchParams(location.search).get("safe-mode") === "configure") editKeys();
   } catch (error) {
     if (id !== update) return;
     if (connecting || [401, 403, 404].includes(error.status)) {
       managementKey = "";
       dialog.close();
       accounts = [];
+      readings = {};
       usageErrors.clear();
       $("#accounts").replaceChildren();
       $("#chart").replaceChildren();
@@ -300,48 +305,139 @@ function canRefreshUsage(file) {
 function showPool() {
   const now = Date.now();
   const pool = $("#pool");
+  const charts = [];
   pool.replaceChildren();
   for (const [provider, name] of Object.entries(providers)) {
     const members = accounts.filter(file => file.provider === provider && pooled(file));
     if (!members.length) continue;
-    const windows = members.map(file => ({ file, ...quotaWindow(file, true) })).filter(w => w.used >= 0)
-      .map(w => ({ ...w, used: Math.min(100, w.used) }));
-    const resets = windows.filter(w => w.reset > now).sort((a, b) => a.reset - b.reset);
+    const reporting = members.map(file => ({ file, series: readings[file.auth_index] || [] })).filter(member => member.series.length);
     const panel = clone("#pool-panel");
     panel.classList.add(provider);
     panel.querySelector("use").setAttribute("href", "#" + provider);
     panel.querySelector("strong").textContent = name;
-    panel.querySelector(".identity small").textContent = windows.length < members.length
-      ? windows.length + " of " + members.length + " accounts reporting"
+    panel.querySelector(".identity small").textContent = reporting.length < members.length
+      ? reporting.length + " of " + members.length + " accounts reporting"
       : members.length === 1 ? "1 account" : members.length + " accounts";
     // One limited model marks an account quota_blocked. It is unavailable only when none can run.
     panel.querySelector(".available").textContent =
       members.filter(file => file.status === "active" && !file.unavailable && !file.requires_sign_in).length + " of " + members.length;
-    const next = panel.querySelector(".next");
-    if (resets[0]) next.append(dayTime(new Date(resets[0].reset), true), element("small", "Returns " + percent(resets[0].used)));
-    else next.textContent = "Unknown";
     pool.append(panel);
     const plot = panel.querySelector(".plot");
-    if (!windows.length) {
-      panel.querySelector(".figure").remove();
+    if (!reporting.length) {
+      panel.querySelectorAll(".figure, .forecast").forEach(node => node.remove());
       plot.replaceWith(element("p", "No usage readings yet. They arrive with the next request, or use Refresh all.", "empty"));
       continue;
     }
-    const capacity = windows.length * 100;
-    const left = windows.reduce((sum, w) => sum + 100 - w.used, 0);
+    const capacity = reporting.length * 100;
+    const past = replay(reporting, now);
+    const ahead = project(reporting, past.pace, now);
+    const left = ahead.points[0][1];
     panel.querySelector(".hero").textContent = percent(left);
     panel.querySelector(".unit").textContent = "left of " + percent(capacity);
+    const daily = past.pace * DAY;
+    const hours = Math.round(past.span / HOUR);
+    panel.querySelector(".pace").append((daily < 10 ? count(Math.round(daily * 10) / 10) : count(Math.round(daily))) + "% a day",
+      element("small", hours > 1 ? "Last " + hours + " hours" : "Last hour"));
+    const runway = panel.querySelector(".runway");
+    if (ahead.empty) {
+      runway.textContent = ahead.empty - now < 6e4 ? "Empty now" : "Empty " + dayTime(new Date(ahead.empty), true);
+    } else {
+      runway.textContent = "Lasts the week";
+      if (ahead.lowest[1] < left - .5) runway.append(element("small", "Lowest " + percent(ahead.lowest[1])));
+    }
+    const next = panel.querySelector(".next");
+    if (ahead.resets[0]) next.append(dayTime(new Date(ahead.resets[0].at), true), element("small", "Returns " + percent(ahead.resets[0].gain)));
+    else next.textContent = "Unknown";
     plot.id = provider + "-pool";
-    plot.setAttribute("aria-label", name + " weekly quota left over the next seven days if nothing more is used. Use left and right arrows to inspect resets.");
+    plot.setAttribute("aria-label", name + " weekly quota left: recorded up to now, then projected over the next seven days at the current pace. Use left and right arrows to inspect resets.");
     plot.onkeydown = arrows;
-    showRefill(plot, left, capacity, resets, now);
+    charts.push(() => showLevels(plot, capacity, past.points, ahead, now));
   }
+  // A chart fits its labels to its width, which is final once every panel is in place.
+  charts.forEach(draw => draw());
   $("#pool-note").hidden = !pool.querySelector(".plot");
   if (!pool.childElementCount) pool.append(element("p", "Quota appears here after you add a Claude or Codex account.", "empty"));
 }
 
-// A reset returns what its window used. The line assumes nothing more is spent.
-function showRefill(plot, level, capacity, resets, now) {
+// Replays every reading and reset in order. Gives the pool's level over time,
+// where each account stands now, and the pace of the last day.
+function replay(members, now) {
+  const events = [];
+  let burned = 0, since = now;
+  members.forEach((member, i) => member.series.forEach((reading, k) => {
+    const at = reading.at * 1000;
+    const used = Math.min(100, reading.weekly.used);
+    const reset = reading.weekly.resets_at * 1000;
+    const before = member.series[k - 1];
+    if (before) {
+      // A reading from a later window shows all that window has used since the old one ended.
+      const fresh = before.weekly.resets_at * 1000 <= at && reading.weekly.resets_at > before.weekly.resets_at;
+      const start = Math.min(at - 1, (fresh ? before.weekly.resets_at : before.at) * 1000);
+      // Usage between two readings counts evenly across the time between them.
+      const recent = Math.max(0, at - Math.max(start, now - DAY)) / (at - start);
+      burned += recent * (fresh ? used : Math.max(0, used - Math.min(100, before.weekly.used)));
+    }
+    since = Math.min(since, at);
+    events.push([at, i, used]);
+    // A window that has ended holds no usage until a request starts the next one.
+    if (reset <= (member.series[k + 1]?.at * 1000 || now)) events.push([Math.max(at, reset), i, 0]);
+  }));
+  // An account joins the pool at its first reading, as it did on the day.
+  const used = members.map(() => 100);
+  const points = [];
+  for (const [at, i, value] of events.sort((a, b) => a[0] - b[0])) {
+    used[i] = value;
+    points.push([at, used.reduce((sum, value) => sum + 100 - value, 0)]);
+  }
+  members.forEach((member, i) => {
+    const reset = member.series.at(-1).weekly.resets_at * 1000;
+    member.left = 100 - used[i];
+    member.reset = reset > now ? reset : Infinity;
+  });
+  const span = Math.min(DAY, Math.max(HOUR, now - since));
+  return { points, span, pace: burned / span };
+}
+
+// Spends at the given pace from the account that resets soonest, as the
+// router does, and refills each account when its window resets.
+function project(members, pace, now) {
+  const end = now + WEEK;
+  const order = members.map(member => ({ ...member })).sort((a, b) => a.reset - b.reset);
+  const level = () => order.reduce((sum, account) => sum + account.left, 0);
+  const points = [[now, level()]], resets = [];
+  let at = now, lowest = points[0], empty = lowest[1] < 1e-9 ? now : 0;
+  const spend = until => {
+    let budget = pace * (until - at);
+    for (const account of order) {
+      const use = Math.min(account.left, budget);
+      account.left -= use;
+      budget -= use;
+    }
+    // Pace that found nothing left to spend marks when the pool ran dry.
+    const dry = budget > 1e-9 && until - budget / pace;
+    if (dry) {
+      empty ||= dry;
+      points.push([dry, 0]);
+    }
+    points.push([at = until, level()]);
+    const low = points.at(dry ? -2 : -1);
+    if (low[1] < lowest[1] - 1e-9) lowest = low;
+  };
+  while (order[0].reset < end) {
+    const account = order[0];
+    spend(account.reset);
+    resets.push({ file: account.file, at, gain: 100 - account.left, unused: account.left });
+    account.left = 100;
+    account.reset = Infinity;
+    order.push(order.shift());
+    points.push([at, resets.at(-1).level = level()]);
+  }
+  spend(end);
+  return { points, resets, empty, lowest };
+}
+
+// The recorded level is a solid line up to now. The projection continues it dashed.
+function showLevels(plot, capacity, points, ahead, now) {
   // Leave room beside the plot for its widest scale label.
   plot.style.marginLeft = percent(capacity).length + 2.5 + "ch";
   for (const ratio of [0, .5, 1]) {
@@ -350,55 +446,94 @@ function showRefill(plot, level, capacity, resets, now) {
     guide.append(element("span", percent(capacity * ratio)));
     plot.prepend(guide);
   }
-  const x = time => Math.min(100, (time - now) / WEEK * 100);
-  let line = "M0," + (100 - level / capacity * 100);
-  let merged = 0;
-  resets.forEach((w, i) => {
-    const at = x(w.reset);
-    level += w.used;
-    const height = level / capacity * 100;
-    line += "H" + at + "V" + (100 - height);
-    const who = accountName(w.file);
-    const when = dayTime(new Date(w.reset), true);
-    const unused = w.used < 99.5 ? percent(100 - w.used) + " still unused" : "";
+  // Show as much of the past week as there are readings for, and at least a day.
+  const from = Math.max(now - WEEK, Math.min(now - DAY, points[0][0]));
+  const span = now + WEEK - from;
+  const width = plot.clientWidth;
+  const round = value => Math.round(value * 100) / 100;
+  const x = time => round(Math.min(100, (time - from) / span * 100));
+  const y = level => round(100 - level / capacity * 100);
+  let line = "", start = 0;
+  for (const [at, level] of points) {
+    if (at <= from || !line) line = "M" + (start = Math.max(0, x(at))) + "," + y(level);
+    else line += "H" + x(at) + "V" + y(level);
+  }
+  line += "H" + x(now);
+  plot.querySelector(".line").setAttribute("d", line);
+  plot.querySelector(".area").setAttribute("d", line + "V100H" + start + "Z");
+  plot.querySelector(".ahead").setAttribute("d", "M" + ahead.points.map(([at, level]) => x(at) + "," + y(level)).join("L"));
+  const rule = plot.appendChild(element("div", "", "now"));
+  rule.style.left = x(now) + "%";
+  rule.append(element("span", "Now"));
+  const frame = plot.getBoundingClientRect();
+  const taken = [rule, rule.firstChild].map(node => ({ ...node.getBoundingClientRect().toJSON(), owners: [] }));
+  const labels = [];
+  let cluster = [], sum = 0;
+  ahead.resets.forEach((reset, i) => {
+    const at = x(reset.at);
+    const height = 100 - y(reset.level);
+    const who = accountName(reset.file);
+    const when = dayTime(new Date(reset.at), true);
+    const unused = reset.unused >= .5 ? percent(reset.unused) + " unused" : "";
     const mark = element("div", "", "reset");
     mark.style.left = at + "%";
     mark.style.bottom = height + "%";
     mark.tabIndex = i ? -1 : 0;
-    mark.dataset.mark = w.file.auth_index || w.file.name;
+    mark.dataset.mark = reset.file.auth_index || reset.file.name;
     mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", who + " resets " + when + ", " + percent(w.used) + " returns" + (unused && ", " + unused));
-    // Name the gain where the level it reaches runs long enough to carry it.
-    // Resets too close to tell apart draw one rise, so they share one figure.
-    const room = (resets[i + 1] ? x(resets[i + 1].reset) : 100) - at;
-    const gain = merged + w.used;
-    merged = room < 1.5 ? gain : 0;
-    if (gain >= .5 && room >= 14) mark.append(element("span", "+" + percent(gain), "gain"));
+    mark.setAttribute("aria-label", who + " resets " + when + ", " + percent(reset.gain) + " returns" + (unused && ", " + unused));
     // The callout slides along the plot with its mark, so it cannot leave the plot.
     const callout = element("div", "", "callout");
     callout.setAttribute("aria-hidden", "true");
     callout.style.setProperty("--at", at);
     callout.style[height > 50 ? "top" : "bottom"] = "calc(" + (height > 50 ? 100 - height : height) + "% + 1rem)";
     const tip = element("span", who, "tip");
-    tip.append(element("br"), "Resets " + when, element("br"), percent(w.used) + " returns" + (unused && " · " + unused));
+    tip.append(element("br"), "Resets " + when, element("br"), percent(reset.gain) + " returns" + (unused && " · " + unused));
     callout.append(tip);
     plot.append(mark, callout);
+    // Resets too close to tell apart draw one rise, so they share one figure.
+    cluster.push(mark);
+    sum += reset.gain;
+    // A mark and the rise beneath it are off limits to every name but its own cluster's.
+    const center = frame.left + at / 100 * frame.width;
+    const top = frame.bottom - height / 100 * frame.height;
+    taken.push({ left: center - 7, right: center + 7, top: top - 7, bottom: top + reset.gain / capacity * frame.height, owners: cluster });
+    if (((ahead.resets[i + 1] ? x(ahead.resets[i + 1].at) : 100) - at) * width / 100 < 6) return;
+    labels.push({ mark, gain: sum });
+    cluster = [];
+    sum = 0;
   });
-  plot.querySelector(".line").setAttribute("d", line + "H100");
-  plot.querySelector(".area").setAttribute("d", line + "H100V100H0Z");
-  plot.append(element("time", "Now", "now"));
-  const midnight = new Date(now);
+  // Name the largest gains first, each above its mark, wherever the name touches nothing else.
+  for (const { mark, gain } of labels.sort((a, b) => b.gain - a.gain)) {
+    if (gain < .5) continue;
+    const label = mark.appendChild(element("span", "+" + percent(gain), "gain"));
+    const box = label.getBoundingClientRect();
+    const clear = other => other.owners.includes(mark) || box.left > other.right + 4 || other.left > box.right + 4 || box.top > other.bottom || other.top > box.bottom;
+    if (box.right <= frame.right + 8 && taken.every(clear)) taken.push({ ...box.toJSON(), owners: [] });
+    else label.remove();
+  }
+  // Name as many days as fit, each under the middle of its own span.
+  const day = DAY / span * width;
+  const every = Math.ceil(parseFloat(getComputedStyle(plot).fontSize) * 3.25 / day);
+  const midnight = new Date(from);
   midnight.setHours(24, 0, 0, 0);
-  for (let from = 0; from < 100; midnight.setDate(midnight.getDate() + 1)) {
-    const to = x(midnight);
-    if (to < 100) plot.appendChild(element("i")).style.left = to + "%";
-    // Leave out a day too short for its name, or one that would crowd "Now".
-    if (to - from >= 7 && from + to >= 32) {
-      plot.appendChild(element("time", weekday(new Date(midnight - 1)))).style.left = (from + to) / 2 + "%";
+  for (let left = 0, n = 0; left < 100; midnight.setDate(midnight.getDate() + 1), n++) {
+    const right = x(midnight);
+    if (right < 100) plot.appendChild(element("i")).style.left = right + "%";
+    // Leave out the part of a day at either end when it is too short for its name.
+    if (n % every === 0 && (right - left) * width / 100 > day * .8) {
+      plot.appendChild(element("time", weekday(new Date(midnight - 1)))).style.left = (left + right) / 2 + "%";
     }
-    from = to;
+    left = right;
   }
 }
+
+// Phones resize the window's height while scrolling. Only a new width moves the labels.
+let wide = innerWidth;
+addEventListener("resize", () => {
+  if (wide === (wide = innerWidth) || $("#dashboard").hidden) return;
+  redraw(showPool);
+});
 
 // Only an explicit action contacts providers. The activity timer reads local state.
 async function refreshUsage(files) {
@@ -417,10 +552,11 @@ async function refreshUsage(files) {
       usageErrors.set(id, errorText(error));
     } finally {
       refreshingUsage.delete(id);
-      redraw(showPool);
       showAccounts();
     }
   }));
+  // The pool reads the server's record, which now ends with the new readings.
+  if (managementKey) await refresh();
 }
 
 function showAccounts() {

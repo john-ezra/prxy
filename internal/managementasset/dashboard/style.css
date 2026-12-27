@@ -122,13 +122,17 @@ section { margin-block: 2.75rem }
 .pool { position: relative; display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0 }
 .pool + .pool::before { content: ""; position: absolute; inset: 0 auto 0 -2rem; border-left: 1px solid var(--line) }
 .pool .empty { margin-top: 1.5rem }
-.summary { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 1.25rem 2rem; margin-top: .875rem }
+.summary { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 1.25rem 2rem; margin-top: .875rem }
 .pool .identity { gap: .625rem }
 .pool .provider { width: 1.75rem; height: 1.75rem; padding: .3rem; border-radius: .5rem }
 .pool small { margin: 0 }
 .figure { display: flex; align-items: baseline; gap: .625rem }
 .unit { color: var(--muted); font-size: var(--small) }
-.pool dl { display: flex; gap: 2.25rem; margin: 0 }
+.pool dl { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 1rem 1.25rem; margin: 0; white-space: nowrap }
+/* Beside the figure when there is room, then a row of its own, then two rows. */
+@container (min-width: 44rem) { .pool dl { column-gap: 2.25rem } }
+@container (max-width: 44rem) { .pool dl { flex: 1 0 100% } }
+@container (max-width: 29rem) { .pool dl { grid-template-columns: repeat(2, 1fr) } }
 .pool dl > div { display: block }
 .pool dd { text-align: left; margin-top: .15rem }
 .plot { position: relative; height: 9rem; margin: 2.75rem 0 1.625rem; font-size: var(--small); color: var(--muted) }
@@ -136,12 +140,14 @@ section { margin-block: 2.75rem }
 .trace path { vector-effect: non-scaling-stroke }
 .line { stroke: var(--series); stroke-width: 2 }
 .area { fill: var(--series); stroke: none; opacity: .1 }
+.ahead { stroke: var(--series); stroke-width: 2; stroke-dasharray: 5 4 }
 .plot time { position: absolute; top: calc(100% + .625rem); white-space: nowrap; translate: -50% }
-.plot .now { translate: 0 }
+.now { position: absolute; inset-block: 0; border-left: 1px solid var(--muted) }
+.now span { position: absolute; bottom: calc(100% + .375rem); translate: -50% }
 .plot > i { position: absolute; top: 100%; height: .375rem; border-left: 1px solid var(--line) }
 .reset { position: absolute; width: 1.5rem; height: 1.5rem; margin: 0 0 -.75rem -.75rem; border-radius: 50%; display: grid; place-items: center }
 .reset::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--paper) }
-.gain { position: absolute; left: 85%; bottom: 62%; white-space: nowrap; padding-inline: .2em; background: var(--paper) }
+.gain { position: absolute; left: 50%; bottom: calc(50% + .5rem); translate: -50%; white-space: nowrap; line-height: 1.2; padding-inline: .2em; background: var(--paper) }
 .callout { display: none; position: absolute; inset-inline: 0; z-index: 1; pointer-events: none }
 .callout::before { content: ""; flex: var(--at) }
 .callout::after { content: ""; flex: calc(100 - var(--at)) }

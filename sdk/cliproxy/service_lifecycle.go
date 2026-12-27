@@ -102,6 +102,7 @@ func (s *Service) Run(ctx context.Context) error {
 		interval := 15 * time.Minute
 		s.coreManager.StartAutoRefresh(ctx, interval)
 		log.Infof("core auth auto-refresh started (interval=%s)", interval)
+		s.startQuotaHistory(ctx, cfg)
 	}
 
 	if !homeEnabled {
@@ -351,6 +352,10 @@ func (s *Service) Shutdown(ctx context.Context) error {
 					shutdownErr = errStop
 				}
 			}
+		}
+
+		if s.coreManager != nil {
+			s.coreManager.StopQuotaHistory()
 		}
 
 		usageDrained := s.stopAndDrainUsage(ctx)
