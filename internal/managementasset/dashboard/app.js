@@ -5,6 +5,16 @@ const clone = selector => $(selector).content.firstElementChild.cloneNode(true);
 const count = value => value.toLocaleString();
 const clock = date => date.toLocaleTimeString([], { hour12: false });
 const localTime = date => date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const weekday = date => date.toLocaleDateString([], { weekday: "short" });
+// Six days out or more, a weekday could be read as the same day this week.
+function dayTime(date, day) {
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (!day) return time;
+  const near = Math.abs(date - Date.now()) < 6 * 864e5;
+  return (near ? weekday(date) : date.toLocaleDateString([], { month: "short", day: "numeric" })) + " " + time;
+}
+const percent = value => count(Math.round(value)) + "%";
+const WEEK = 7 * 864e5;
 const providers = { claude: "Claude", codex: "Codex" };
 const accountName = file => file.note || file.email || file.name;
 const dialog = $("dialog");
@@ -73,15 +83,11 @@ async function refresh() {
     if (id !== update) return;
     accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
       .filter(file => Object.hasOwn(providers, file.provider));
-    const focused = document.activeElement;
-    const interval = focused.closest(".bucket")?.dataset.time;
-    showActivity(flight?.data);
+    redraw(() => {
+      showPool();
+      showActivity(flight?.data);
+    });
     showAccounts();
-    if (interval) {
-      const bars = [...document.querySelectorAll(".bucket")];
-      const next = bars.find(bar => bar.dataset.time === interval) || bars.at(-1);
-      if (next) focusBucket(next);
-    }
     $("#updated").textContent = "Updated " + clock(new Date());
     $("#warning").textContent = "";
     $("header .host").classList.remove("offline");
@@ -100,6 +106,7 @@ async function refresh() {
       usageErrors.clear();
       $("#accounts").replaceChildren();
       $("#chart").replaceChildren();
+      $("#pool").replaceChildren();
       $("#dashboard").hidden = true;
       $("#signin").hidden = false;
       $("#connect .error").textContent = error.status === 404
@@ -164,7 +171,7 @@ function showActivity(flight) {
     const last = i === history.length - 1;
     const bar = element("div", "", "bucket");
     bar.tabIndex = last ? 0 : -1;
-    bar.dataset.time = b.time;
+    bar.dataset.mark = b.time;
     bar.setAttribute("role", "img");
     const range = b.time.replace("-", "–");
     const tip = element("span", range, "tip");
@@ -184,23 +191,36 @@ function showActivity(flight) {
   });
 }
 
-function focusBucket(bar) {
-  $("#chart [tabindex='0']").tabIndex = -1;
-  bar.tabIndex = 0;
-  bar.focus({ preventScroll: true });
+// Each chart is one tab stop. Arrow keys move between its marks.
+function focusMark(mark) {
+  const current = mark.parentElement.querySelector("[tabindex='0']");
+  if (current) current.tabIndex = -1;
+  mark.tabIndex = 0;
+  mark.focus({ preventScroll: true });
 }
 
-$("#chart").onkeydown = event => {
-  const bar = event.target;
-  const next = event.key === "ArrowRight" ? bar.nextElementSibling :
-    event.key === "ArrowLeft" ? bar.previousElementSibling : null;
-  if (next?.classList.contains("bucket")) {
+function arrows(event) {
+  const marks = [...event.currentTarget.querySelectorAll("[data-mark]")];
+  const next = marks[marks.indexOf(event.target) + ({ ArrowRight: 1, ArrowLeft: -1 }[event.key] || NaN)];
+  if (next) {
     event.preventDefault();
-    focusBucket(next);
+    focusMark(next);
   }
-};
+}
 
-// A missing or elapsed window cannot tell us the new balance.
+$("#chart").onkeydown = arrows;
+
+// Drawing replaces every mark. Return the keyboard to the one it was reading.
+function redraw(draw) {
+  const mark = document.activeElement.closest("[data-mark]");
+  const chart = mark?.parentElement.id;
+  draw();
+  if (!mark) return;
+  const marks = [...document.querySelectorAll("#" + chart + " [data-mark]")];
+  const next = marks.find(node => node.dataset.mark === mark.dataset.mark) || marks.at(-1);
+  if (next) focusMark(next);
+}
+
 function resetTime(raw) {
   if (!raw) return NaN;
   const n = Number(raw);
@@ -230,12 +250,13 @@ function quotaWindow(file, weekly) {
       break;
     }
   }
-  if (reset <= Date.now()) return {};
+  // A window that has ended holds no usage until a request starts the next one.
+  if (reset <= Date.now()) return { used: 0, reset, elapsed: true };
   return { used, reset };
 }
 
 function showQuota(node, file, weekly) {
-  const { used, reset } = quotaWindow(file, weekly);
+  const { used, reset, elapsed } = quotaWindow(file, weekly);
   if (Number.isFinite(used) && used >= 0) {
     const track = element("span", "", "meter");
     if (used >= 90) track.classList.add(used >= 100 ? "full" : "high");
@@ -246,10 +267,8 @@ function showQuota(node, file, weekly) {
   }
   if (reset) {
     const date = new Date(reset);
-    const short = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-    const day = weekly ? date.toLocaleDateString([], { weekday: "short" }) + " " : "";
-    node.append(element("small", "Resets " + day + short));
-    node.title = localTime(date);
+    node.append(element("small", (elapsed ? "Reset " : "Resets ") + dayTime(date, weekly)));
+    node.title = elapsed ? "No reading since this window reset on " + localTime(date) + "." : localTime(date);
   } else {
     node.append(element("small", node.querySelector(".meter") ? "Reset unknown" : "No reading"));
   }
@@ -269,8 +288,116 @@ function status(file) {
   }
 }
 
+function pooled(file) {
+  return file.account_type === "oauth" && !file.disabled && file.status !== "disabled";
+}
+
 function canRefreshUsage(file) {
-  return file.auth_index && file.account_type === "oauth" && !file.disabled && file.status !== "disabled" && !file.requires_sign_in;
+  return file.auth_index && pooled(file) && !file.requires_sign_in;
+}
+
+// Each weekly window holds 100%. The pool is what the windows have left.
+function showPool() {
+  const now = Date.now();
+  const pool = $("#pool");
+  pool.replaceChildren();
+  for (const [provider, name] of Object.entries(providers)) {
+    const members = accounts.filter(file => file.provider === provider && pooled(file));
+    if (!members.length) continue;
+    const windows = members.map(file => ({ file, ...quotaWindow(file, true) })).filter(w => w.used >= 0)
+      .map(w => ({ ...w, used: Math.min(100, w.used) }));
+    const resets = windows.filter(w => w.reset > now).sort((a, b) => a.reset - b.reset);
+    const panel = clone("#pool-panel");
+    panel.classList.add(provider);
+    panel.querySelector("use").setAttribute("href", "#" + provider);
+    panel.querySelector("strong").textContent = name;
+    panel.querySelector(".identity small").textContent = windows.length < members.length
+      ? windows.length + " of " + members.length + " accounts reporting"
+      : members.length === 1 ? "1 account" : members.length + " accounts";
+    // One limited model marks an account quota_blocked. It is unavailable only when none can run.
+    panel.querySelector(".available").textContent =
+      members.filter(file => file.status === "active" && !file.unavailable && !file.requires_sign_in).length + " of " + members.length;
+    const next = panel.querySelector(".next");
+    if (resets[0]) next.append(dayTime(new Date(resets[0].reset), true), element("small", "Returns " + percent(resets[0].used)));
+    else next.textContent = "Unknown";
+    pool.append(panel);
+    const plot = panel.querySelector(".plot");
+    if (!windows.length) {
+      panel.querySelector(".figure").remove();
+      plot.replaceWith(element("p", "No usage readings yet. They arrive with the next request, or use Refresh all.", "empty"));
+      continue;
+    }
+    const capacity = windows.length * 100;
+    const left = windows.reduce((sum, w) => sum + 100 - w.used, 0);
+    panel.querySelector(".hero").textContent = percent(left);
+    panel.querySelector(".unit").textContent = "left of " + percent(capacity);
+    plot.id = provider + "-pool";
+    plot.setAttribute("aria-label", name + " weekly quota left over the next seven days if nothing more is used. Use left and right arrows to inspect resets.");
+    plot.onkeydown = arrows;
+    showRefill(plot, left, capacity, resets, now);
+  }
+  $("#pool-note").hidden = !pool.querySelector(".plot");
+  if (!pool.childElementCount) pool.append(element("p", "Quota appears here after you add a Claude or Codex account.", "empty"));
+}
+
+// A reset returns what its window used. The line assumes nothing more is spent.
+function showRefill(plot, level, capacity, resets, now) {
+  // Leave room beside the plot for its widest scale label.
+  plot.style.marginLeft = percent(capacity).length + 2.5 + "ch";
+  for (const ratio of [0, .5, 1]) {
+    const guide = element("div", "", "guide");
+    guide.style.bottom = ratio * 100 + "%";
+    guide.append(element("span", percent(capacity * ratio)));
+    plot.prepend(guide);
+  }
+  const x = time => Math.min(100, (time - now) / WEEK * 100);
+  let line = "M0," + (100 - level / capacity * 100);
+  let merged = 0;
+  resets.forEach((w, i) => {
+    const at = x(w.reset);
+    level += w.used;
+    const height = level / capacity * 100;
+    line += "H" + at + "V" + (100 - height);
+    const who = accountName(w.file);
+    const when = dayTime(new Date(w.reset), true);
+    const unused = w.used < 99.5 ? percent(100 - w.used) + " still unused" : "";
+    const mark = element("div", "", "reset");
+    mark.style.left = at + "%";
+    mark.style.bottom = height + "%";
+    mark.tabIndex = i ? -1 : 0;
+    mark.dataset.mark = w.file.auth_index || w.file.name;
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", who + " resets " + when + ", " + percent(w.used) + " returns" + (unused && ", " + unused));
+    // Name the gain where the level it reaches runs long enough to carry it.
+    // Resets too close to tell apart draw one rise, so they share one figure.
+    const room = (resets[i + 1] ? x(resets[i + 1].reset) : 100) - at;
+    const gain = merged + w.used;
+    merged = room < 1.5 ? gain : 0;
+    if (gain >= .5 && room >= 14) mark.append(element("span", "+" + percent(gain), "gain"));
+    // The callout slides along the plot with its mark, so it cannot leave the plot.
+    const callout = element("div", "", "callout");
+    callout.setAttribute("aria-hidden", "true");
+    callout.style.setProperty("--at", at);
+    callout.style[height > 50 ? "top" : "bottom"] = "calc(" + (height > 50 ? 100 - height : height) + "% + 1rem)";
+    const tip = element("span", who, "tip");
+    tip.append(element("br"), "Resets " + when, element("br"), percent(w.used) + " returns" + (unused && " · " + unused));
+    callout.append(tip);
+    plot.append(mark, callout);
+  });
+  plot.querySelector(".line").setAttribute("d", line + "H100");
+  plot.querySelector(".area").setAttribute("d", line + "H100V100H0Z");
+  plot.append(element("time", "Now", "now"));
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  for (let from = 0; from < 100; midnight.setDate(midnight.getDate() + 1)) {
+    const to = x(midnight);
+    if (to < 100) plot.appendChild(element("i")).style.left = to + "%";
+    // Leave out a day too short for its name, or one that would crowd "Now".
+    if (to - from >= 7 && from + to >= 32) {
+      plot.appendChild(element("time", weekday(new Date(midnight - 1)))).style.left = (from + to) / 2 + "%";
+    }
+    from = to;
+  }
 }
 
 // Only an explicit action contacts providers. The activity timer reads local state.
@@ -290,6 +417,7 @@ async function refreshUsage(files) {
       usageErrors.set(id, errorText(error));
     } finally {
       refreshingUsage.delete(id);
+      redraw(showPool);
       showAccounts();
     }
   }));

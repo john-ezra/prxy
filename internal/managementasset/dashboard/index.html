@@ -54,13 +54,21 @@
 
     <main class="wrap">
       <div id="setup" hidden>Replace the example client keys to enable proxy requests. <button>Configure keys</button></div>
+      <section aria-labelledby="pool-title">
+        <div class="bar section-head">
+          <h2 id="pool-title">Weekly pool</h2>
+          <button id="reload" title="Reload local readings and activity"><span id="updated"></span><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+        </div>
+        <p id="warning" role="alert" class="error"></p>
+        <div id="pool" class="panel"></div>
+        <p class="note" id="pool-note">Each account’s weekly window counts as 100%. The line shows what every reset returns if nothing more is used. Times are local.</p>
+      </section>
+
       <section aria-labelledby="activity-title">
         <div class="bar section-head">
           <h2 id="activity-title">Activity</h2>
-          <button id="reload" title="Refresh activity and accounts"><span id="updated"></span><svg aria-hidden="true"><use href="#refresh"/></svg></button>
         </div>
-        <p id="warning" role="alert" class="error"></p>
-        <div class="activity">
+        <div class="activity panel">
           <div class="totals">
             <span id="total"></span>
             <span id="period">Recent attempts</span>
@@ -100,6 +108,22 @@
       </section>
     </main>
   </div>
+
+  <template id="pool-panel">
+    <div class="pool">
+      <p class="identity"><svg class="provider" aria-hidden="true"><use/></svg><strong></strong><small></small></p>
+      <div class="summary">
+        <p class="figure"><span class="hero"></span><span class="unit"></span></p>
+        <dl>
+          <div><dt>Available now</dt><dd class="available"></dd></div>
+          <div><dt>Next reset</dt><dd class="next"></dd></div>
+        </dl>
+      </div>
+      <div class="plot" role="group">
+        <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/></svg>
+      </div>
+    </div>
+  </template>
 
   <template id="row">
     <div class="account-row">
