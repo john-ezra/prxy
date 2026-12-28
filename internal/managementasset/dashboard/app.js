@@ -25,6 +25,8 @@ const content = $("#content");
 let managementKey = "";
 let accounts = [];
 let readings = {};
+let antigravity = { enabled: false };
+let chartGroup = "gemini";
 let spending = { recording: true, usage: [] };
 let period = "week";
 let perAccount = new Map();
@@ -392,13 +394,13 @@ function quotaWindow(file, weekly) {
       break;
     }
   }
-  // A window that has ended holds no usage until a request starts the next one.
-  if (reset <= Date.now()) return { used: 0, reset, elapsed: true };
   return { used, reset };
 }
 
-function showQuota(node, file, weekly) {
-  const { used, reset, elapsed } = quotaWindow(file, weekly);
+function showQuota(node, { used, reset }, weekly) {
+  // A window that has ended holds no usage until a request starts the next one.
+  const elapsed = reset <= Date.now();
+  if (elapsed) used = 0;
   if (Number.isFinite(used) && used >= 0) {
     const track = element("span", "", "meter");
     if (used >= 90) track.classList.add(used >= 100 ? "full" : "high");
@@ -445,7 +447,63 @@ function focusedControl() {
     id: focused.closest(".account-row")?.dataset.id,
     refresh: focused.matches(".refresh-usage"),
     batch: focused.closest(".refresh-all") && focused.closest(".pool").dataset.provider,
+    group: focused.matches(".model-group input"),
   };
+}
+
+function poolPanel(provider, name) {
+  const panel = clone("#pool-panel");
+  panel.classList.add(provider);
+  panel.dataset.provider = provider;
+  panel.querySelector("use").setAttribute("href", "#" + provider);
+  panel.querySelector("strong").textContent = name;
+  $("#pool").append(panel);
+  return panel;
+}
+
+// The two model groups have independent limits. Chart only the selected one.
+function showAntigravity(panel, focused) {
+  const names = { gemini: "Gemini", "3p": "Claude & GPT" };
+  const groups = antigravity.groups || [];
+  const active = groups.find(group => group.id === chartGroup) || groups[0];
+  const members = panel.querySelector(".members");
+  members.querySelector("h3").textContent = "Limits";
+  const button = members.querySelector(".refresh-all");
+  button.querySelector("span").textContent = "Refresh Antigravity";
+  if (focused.batch === "antigravity") button.focus({ preventScroll: true });
+  if (active) {
+    panel.querySelector(".identity small").textContent = names[active.id];
+    const list = clone("#model-groups");
+    members.classList.toggle("weekly-only", !groups.some(group => group.five_hour));
+    for (const group of groups) {
+      const row = clone("#group-row");
+      row.querySelector("strong").textContent = names[group.id];
+      const input = row.querySelector("input");
+      input.checked = group === active;
+      input.hidden = groups.length === 1;
+      input.onchange = () => {
+        chartGroup = group.id;
+        showPool();
+      };
+      row.querySelectorAll(".quota").forEach((node, i) => {
+        const limit = i ? group.weekly : group.five_hour;
+        showQuota(node, { used: limit?.used, reset: resetTime(limit?.resets_at) }, i === 1);
+      });
+      list.append(row);
+    }
+    members.append(list);
+    if (focused.group) list.querySelector(":checked").focus({ preventScroll: true });
+  }
+  if (antigravity.updated_at) members.append(element("small", "Last reading " + localTime(new Date(antigravity.updated_at * 1000))));
+  if (antigravity.error) {
+    const message = element("p", antigravity.error, "error");
+    message.setAttribute("role", "alert");
+    members.append(message);
+  }
+  if (active?.weekly && active.history?.length) return { id: active.id, name: names[active.id], series: active.history };
+  panel.querySelectorAll(".verdict, .strip").forEach(node => node.remove());
+  const message = active ? "No weekly reading for this model group." : antigravity.error ? "No reading yet." : "Checking usage…";
+  panel.querySelector(".plot").replaceWith(element("p", message, "empty"));
 }
 
 // Each weekly window holds 100%. The pool is what the windows have left.
@@ -461,18 +519,11 @@ function showPool() {
     const listed = accounts.filter(file => file.provider === provider);
     if (!listed.length) continue;
     const members = listed.filter(pooled);
-    const reporting = members.filter(file => readings[file.auth_index]?.length).map(file => {
-      const series = readings[file.auth_index];
-      const path = usage(series, now);
-      const reset = series.at(-1).weekly.resets_at * 1000;
-      return { file, path, left: 100 - path.at(-1)[1], reset: reset > now ? reset : Infinity };
-    });
-    const panel = clone("#pool-panel");
-    panel.classList.add(provider);
-    panel.dataset.provider = provider;
-    panel.querySelector("use").setAttribute("href", "#" + provider);
-    panel.querySelector("strong").textContent = name;
-    pool.append(panel);
+    const reporting = members.filter(file => readings[file.auth_index]?.length).map(file => ({
+      id: file.auth_index, name: accountName(file), series: readings[file.auth_index],
+    }));
+    const panel = poolPanel(provider, name);
+    panel.querySelector(".members").append($("#account-list").content.cloneNode(true));
     const tally = panel.querySelector(".identity small");
     const plot = panel.querySelector(".plot");
     if (!members.length) {
@@ -491,6 +542,21 @@ function showPool() {
       plot.replaceWith(element("p", "No usage readings yet. They arrive with the next request, or use Refresh " + name + ".", "empty"));
       continue;
     }
+    addChart(panel, name, reporting);
+  }
+  if (antigravity.enabled) {
+    const panel = poolPanel("antigravity", "Antigravity");
+    const group = showAntigravity(panel, focused);
+    if (group) addChart(panel, "Antigravity " + group.name, [group]);
+  }
+
+  function addChart(panel, name, sources) {
+    const plot = panel.querySelector(".plot");
+    const reporting = sources.map(({ id, name, series }) => {
+      const path = usage(series, now);
+      const reset = series.at(-1).weekly.resets_at * 1000;
+      return { id, name, path, left: 100 - path.at(-1)[1], reset: reset > now ? reset : Infinity };
+    });
     const capacity = reporting.length * 100;
     // Pace is what the pool spent over the last day, or over as much of it as is known.
     const known = reporting.map(member => member.path[0][0]);
@@ -529,12 +595,13 @@ function showPool() {
     const next = panel.querySelector(".next");
     if (ahead.resets[0]) next.append(dayTime(new Date(ahead.resets[0].at), true), element("small", "Returns " + percent(ahead.resets[0].gain)));
     else next.textContent = "Unknown";
-    plot.id = provider + "-pool";
+    plot.id = panel.dataset.provider + "-pool";
     plot.setAttribute("aria-label", name + " weekly quota left: the provider’s readings up to now" + (measured
       ? ", then projected over the next seven days at the current pace. Use left and right arrows to inspect resets." : "."));
     plot.onkeydown = arrows;
     charts.push({ plot, capacity, members: reporting, ahead, measured, known: Math.max(...known) });
   }
+
   // The charts share one span of time and one scale gutter, so their days and edges line up.
   // Show as much of the past week as every account is known for, and at least a day.
   const from = Math.max(now - WEEK, Math.min(now - DAY, ...charts.map(chart => chart.known)));
@@ -653,7 +720,7 @@ function project(members, pace, now) {
   while (order[0].reset < end) {
     const account = order[0];
     spend(account.reset);
-    resets.push({ file: account.file, at, gain: 100 - account.left, unused: account.left });
+    resets.push({ id: account.id, name: account.name, at, gain: 100 - account.left, unused: account.left });
     account.left = 100;
     account.reset = Infinity;
     order.push(order.shift());
@@ -697,14 +764,14 @@ function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
   (measured ? ahead.resets : []).forEach((reset, i) => {
     const at = x(reset.at);
     const height = 100 - y(reset.level);
-    const who = accountName(reset.file);
+    const who = reset.name;
     const when = dayTime(new Date(reset.at), true);
     const unused = reset.unused >= .5 ? percent(reset.unused) + " unused" : "";
     const mark = element("div", "", "reset");
     mark.style.left = at + "%";
     mark.style.bottom = height + "%";
     mark.tabIndex = i ? -1 : 0;
-    mark.dataset.mark = reset.file.auth_index || reset.file.name;
+    mark.dataset.mark = reset.id;
     mark.setAttribute("role", "img");
     mark.setAttribute("aria-label", who + " resets " + when + ", " + percent(reset.gain) + " returns" + (unused && ", " + unused));
     // The callout slides along the plot with its mark, so it cannot leave the plot.
@@ -824,7 +891,7 @@ function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedContro
     const { used, reset } = quotaWindow(file, false);
     return Number.isFinite(used) || reset;
   });
-  for (const panel of document.querySelectorAll(".pool")) {
+  for (const panel of document.querySelectorAll(".pool:has(.accounts)")) {
     const provider = panel.dataset.provider;
     const listed = accounts.filter(file => file.provider === provider);
     const targets = listed.filter(canRefreshUsage);
@@ -850,7 +917,7 @@ function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedContro
       const state = row.querySelector(".status");
       state.className = "status " + color;
       state.textContent = label;
-      row.querySelectorAll(".quota").forEach((node, i) => showQuota(node, file, i === 1));
+      row.querySelectorAll(".quota").forEach((node, i) => showQuota(node, quotaWindow(file, i === 1), i === 1));
       const attempts = row.querySelector(".attempts");
       attempts.append(count(file.attempts));
       if (file.failures) attempts.append(element("small", count(file.failures) + " failed", "bad"));

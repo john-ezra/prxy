@@ -22,6 +22,7 @@
     <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="claude" viewBox="0 0 24 24"><path stroke-width="2.4" d="M2 12h20M12 2v20M3.34 7l17.32 10M7 3.34l10 17.32M3.34 17 20.66 7M7 20.66 17 3.34"/></symbol>
     <symbol id="codex" viewBox="0 0 24 24"><path stroke-width="2" d="m4 5 7 7-7 7m9-1h7"/></symbol>
+    <symbol id="antigravity" viewBox="0 0 24 24"><path stroke-width="2.4" d="M2 19C8 19 8 5 12 5s4 14 10 14"/></symbol>
   </svg>
 
   <main id="signin">
@@ -146,12 +147,31 @@
           <h3>Accounts</h3>
           <button class="refresh-all"><svg aria-hidden="true"><use href="#refresh"/></svg><span></span></button>
         </div>
-        <div class="columns labels" aria-hidden="true">
-          <span>Account</span><span>Status</span><span class="five-hour">5-hour usage</span><span>Weekly usage</span><span>Attempts</span>
-        </div>
-        <div class="accounts"></div>
       </div>
     </div>
+  </template>
+
+  <template id="account-list">
+    <div class="columns labels" aria-hidden="true">
+      <span>Account</span><span>Status</span><span class="five-hour">5-hour usage</span><span>Weekly usage</span><span>Attempts</span>
+    </div>
+    <div class="accounts"></div>
+  </template>
+
+  <template id="model-groups">
+    <div role="group" aria-label="Model group to chart">
+      <div class="columns labels" aria-hidden="true">
+        <span>Model group</span><span class="five-hour">5-hour usage</span><span>Weekly usage</span>
+      </div>
+    </div>
+  </template>
+
+  <template id="group-row">
+    <label class="columns model-group">
+      <span class="identity"><input type="radio" name="group"><strong></strong></span>
+      <span class="quota five-hour"><span class="mobile">5-hour usage</span></span>
+      <span class="quota"><span class="mobile">Weekly usage</span></span>
+    </label>
   </template>
 
   <template id="model-row">
