@@ -635,7 +635,6 @@ function showPool() {
   // Both need the page as it will stand, with every panel in place and its rows filled.
   showAccounts(focused);
   charts.forEach(chart => showLevels(chart, from, now));
-  $("#pool-note").hidden = !charts.length;
   if (!pool.childElementCount) {
     const empty = element("div", "", "panel empty");
     empty.append(element("p", "Quota appears here after you add a Claude or Codex account."));
@@ -968,7 +967,6 @@ function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedContro
       }
     }
   }
-  $("#account-note").hidden = !accounts.length;
 }
 
 function openPanel(title) {
