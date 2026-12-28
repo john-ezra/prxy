@@ -52,8 +52,11 @@ func (p price) withUltrafast(multiple, promo float64) price {
 // when its price is published. Never guess one from its family.
 var prices = map[string]price{
 	"claude-fable-5-2":  claude(8, 0.20, 40),
+	"claude-mythos-5-2": claude(8, 0.20, 40),
 	"claude-fable-5-1":  claude(10, 0.25, 50),
+	"claude-mythos-5-1": claude(10, 0.25, 50),
 	"claude-fable-5":    claude(10, 1, 50),
+	"claude-mythos-5":   claude(10, 1, 50),
 	"claude-opus-5-6":   claude(4, 0.20, 20),
 	"claude-opus-5-5":   claude(4, 0.20, 20),
 	"claude-opus-5":     claude(5, 0.50, 25),
