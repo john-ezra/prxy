@@ -263,10 +263,6 @@ td.unpriced { color: var(--muted); font-weight: 400 }
 .meter.high { color: var(--warn) }
 .meter.full { color: var(--error) }
 .chevron { color: var(--muted) }
-#pool + .note { margin-top: 1.25rem }
-.note + .note { margin-top: .375rem }
-/* The first note showing keeps the gap under the panels. */
-.note[hidden] + .note { margin-top: 1.25rem }
 
 dialog { width: min(28rem, 94%); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 1rem; padding: 1.75rem; box-shadow: 0 1rem 4rem #0002 }
 dialog::backdrop { background: #12141266 }
