@@ -7,7 +7,7 @@
   --tint: #eeefeb;
   --accent: #e85628;
   --claude: var(--accent);
-  --fable: #a43b0c;
+  --fable: #672704;
   --codex: #46525d;
   --antigravity: #3967b6;
   --good: #28805b;
@@ -33,13 +33,15 @@
     --line: #383c39;
     --tint: #2d312e;
     --accent: #ee6d3d;
-    --fable: #bf5017;
+    --fable: #ce5300;
     --codex: #8e9ca8;
     --antigravity: #8bb4fa;
     --good: #6bc89c;
     --warn: #f5bb70;
     --error: #ff897a;
   }
+  /* With both lines present, leave room for Fable above the dark background. */
+  .strip:has(.fable), .plot:has(.fable) { --series: #ffd199 }
 }
 
 * { box-sizing: border-box }
@@ -167,7 +169,7 @@ dd small { margin: 0 }
 .plot > i { position: absolute; top: 100%; height: .375rem; border-left: 1px solid var(--line) }
 .reset { position: absolute; width: 1.5rem; height: 1.5rem; margin: 0 0 -.75rem -.75rem; border-radius: 50%; display: grid; place-items: center }
 .reset::before, .cursor i { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--surface, var(--canvas)) }
-.reset.shared::before { background: linear-gradient(to right, var(--claude) 50%, var(--fable) 50%) }
+.reset.shared::before { background: linear-gradient(to right, var(--series) 50%, var(--fable) 50%) }
 .gain { position: absolute; left: 50%; bottom: calc(50% + .5rem); translate: -50%; white-space: nowrap; line-height: 1.2; padding-inline: .2em; background: var(--surface, var(--canvas)) }
 .callout { display: none; position: absolute; inset-inline: 0; z-index: 1; pointer-events: none }
 .callout::before { content: ""; flex: var(--at) }
