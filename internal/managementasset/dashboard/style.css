@@ -41,7 +41,7 @@
     --error: #ff897a;
   }
   /* With both lines present, leave room for Fable above the dark background. */
-  .strip:has(.fable), .plot:has(.fable) { --series: #ffd199 }
+  .strip:has(.fable), .plot:has(.fable) { --series: #ffcfb5 }
 }
 
 * { box-sizing: border-box }
