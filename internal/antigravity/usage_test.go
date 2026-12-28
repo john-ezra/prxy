@@ -58,3 +58,22 @@ func TestWeeklyHistoryPlacesNewUsageAfterTheLastQuietCheck(t *testing.T) {
 		t.Fatalf("lost the last quiet check before the increase: %+v", points)
 	}
 }
+
+func TestMissingGroupKeepsItsHistoryWithoutReportingOldLimits(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	gemini := group{ID: "gemini", Weekly: &auth.QuotaWindow{Used: 22}}
+	first := group{ID: "3p", Weekly: &auth.QuotaWindow{Used: 25}}
+	m := &Monitor{}
+	m.latest = m.latest.record([]group{gemini, first}, now)
+	m.latest = m.latest.record([]group{gemini}, now.Add(time.Hour))
+	if current, _ := m.Latest(); len(current.Groups) != 1 || current.Groups[0].ID != "gemini" {
+		t.Fatal("reported an allowance missing from the latest reading")
+	}
+	next := group{ID: "3p", Weekly: &auth.QuotaWindow{Used: 35}}
+	m.latest = m.latest.record([]group{next}, now.Add(2*time.Hour))
+	current, _ := m.Latest()
+	history := current.Groups[0].History
+	if len(history) != 2 || history[0].Weekly.Used != 25 || history[1].Weekly.Used != 35 {
+		t.Fatalf("third-party history after the group returned: %+v", history)
+	}
+}

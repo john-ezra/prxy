@@ -25,7 +25,9 @@ const content = $("#content");
 let managementKey = "";
 let accounts = [];
 let readings = {};
+const antigravityPath = "observability/usage/antigravity";
 let antigravity = { enabled: false };
+let checkingAntigravity = false;
 let chartGroup = "gemini";
 let spending = { recording: true, usage: [] };
 let period = "week";
@@ -88,13 +90,16 @@ async function refresh() {
     const { data } = await request("credentials");
     if (!Array.isArray(data.files)) throw new Error("Unexpected account data from Prxy.");
     const since = Math.floor(spans(Date.now())[0] / HOUR) * 3600;
-    const [flight, history, tokens] = await Promise.all(["observability/requests/in-flight", "credentials/usage/history",
-      "observability/usage/tokens?since=" + since].map(path => request(path).catch(() => null)));
+    const previous = antigravity;
+    const [flight, history, tokens, limits] = await Promise.all(["observability/requests/in-flight", "credentials/usage/history",
+      "observability/usage/tokens?since=" + since, antigravityPath].map(path => request(path).catch(() => null)));
     if (id !== update) return;
     accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
       .filter(file => Object.hasOwn(providers, file.provider));
     if (history) readings = history.data.accounts || {};
     if (tokens) spending = tokens.data;
+    // A manual check can finish while this local read is in flight.
+    if (limits && previous === antigravity) antigravity = limits.data;
     // The pool chart fits its labels to its width, so it has to be on screen when drawn.
     if (connecting) {
       $("#secret").value = "";
@@ -118,6 +123,7 @@ async function refresh() {
       dialog.close();
       accounts = [];
       readings = {};
+      antigravity = { enabled: false };
       spending = { recording: true, usage: [] };
       usageErrors.clear();
       $("#chart").replaceChildren();
@@ -461,6 +467,22 @@ function poolPanel(provider, name) {
   return panel;
 }
 
+async function refreshAntigravity() {
+  checkingAntigravity = true;
+  const { batch } = focusedControl();
+  redraw(showPool);
+  try {
+    const { data } = await request(antigravityPath, "POST");
+    if (managementKey) antigravity = data;
+  } catch (error) {
+    antigravity = { ...antigravity, error: errorText(error) };
+  } finally {
+    checkingAntigravity = false;
+    if (managementKey) redraw(showPool);
+    if (batch && document.activeElement === document.body) $(".antigravity .refresh-all")?.focus({ preventScroll: true });
+  }
+}
+
 // The two model groups have independent limits. Chart only the selected one.
 function showAntigravity(panel, focused) {
   const names = { gemini: "Gemini", "3p": "Claude & GPT" };
@@ -469,7 +491,9 @@ function showAntigravity(panel, focused) {
   const members = panel.querySelector(".members");
   members.querySelector("h3").textContent = "Limits";
   const button = members.querySelector(".refresh-all");
-  button.querySelector("span").textContent = "Refresh Antigravity";
+  button.disabled = checkingAntigravity;
+  button.onclick = refreshAntigravity;
+  button.querySelector("span").textContent = checkingAntigravity ? "Checking usage…" : "Refresh Antigravity";
   if (focused.batch === "antigravity") button.focus({ preventScroll: true });
   if (active) {
     panel.querySelector(".identity small").textContent = names[active.id];
@@ -628,15 +652,17 @@ function usage(series, now) {
   const end = at => path.push([at, path.at(-1)[1]], [at, 0]);
   for (const reading of series) {
     const at = Math.min(now, reading.at * 1000);
-    // A reset time that is not ahead of its reading says nothing about the window.
-    const next = reading.weekly.resets_at * 1000 > at ? reading.weekly.resets_at * 1000 : 0;
+    // A check can arrive just after its window ended. As in the row,
+    // count that window as reset, keeping an unknown reset distinct.
+    const reported = resetTime(reading.weekly.resets_at);
+    const next = reported > at ? reported : 0;
     const start = next && next - WEEK;
     const over = reset && reset <= at;
     if (over) end(reset);
     // A window that began after the last reading, while the old one still ran, is one the provider reset early.
     else if (path.length && start > path.at(-1)[0] && start <= at) end(start);
     if ((over || !path.length) && start > reset && start < at) path.push([start, 0]);
-    path.push([at, Math.min(100, reading.weekly.used)]);
+    path.push([at, reported <= at ? 0 : Math.min(100, reading.weekly.used)]);
     reset = next;
   }
   // A window that has ended holds no usage until a request starts the next one.
@@ -857,7 +883,7 @@ addEventListener("resize", () => {
   redraw(showPool);
 });
 
-// Only an explicit action contacts providers. The activity timer reads local state.
+// Only an explicit action checks routed accounts. The activity timer reads local state.
 async function refreshUsage(files) {
   // A panel's button is disabled while its check runs, and a disabled button gives up the keyboard.
   const { batch } = focusedControl();

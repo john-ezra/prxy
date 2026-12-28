@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/antigravity"
 	managementHandlers "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/managementv8"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/middleware"
@@ -60,8 +61,9 @@ type Server struct {
 	tunnelHub        *wstunnel.Hub
 
 	// cfg holds the current server configuration.
-	cfgMu sync.RWMutex
-	cfg   *config.Config
+	cfgMu       sync.RWMutex
+	cfg         *config.Config
+	antigravity *antigravity.Monitor
 
 	// oldConfigYaml stores a YAML snapshot of the previous configuration for change detection.
 	// This prevents issues when the config object is modified in place by Management API.
@@ -240,6 +242,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	auth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)
 	applySignatureCacheConfig(nil, cfg)
 	// Initialize management handler
+	s.configureAntigravity(cfg)
 	s.mgmt = managementHandlers.NewHandler(cfg, configFilePath, authManager)
 	s.mgmtV8 = managementv8.NewHandler(authManager)
 	s.mgmt.SetPluginHost(optionState.pluginHost)
@@ -444,6 +447,10 @@ func (s *Server) Start() error {
 //   - error: An error if the server fails to stop
 func (s *Server) Stop(ctx context.Context) error {
 	log.Debug("Stopping API server...")
+
+	s.cfgMu.Lock()
+	s.configureAntigravity(nil)
+	s.cfgMu.Unlock()
 
 	if s.keepAliveEnabled {
 		select {

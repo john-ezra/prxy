@@ -16,10 +16,14 @@ import (
 
 // group is one allowance shared by several models.
 type group struct {
-	ID       string            `json:"id"`
-	FiveHour *auth.QuotaWindow `json:"five_hour,omitempty"`
-	Weekly   *auth.QuotaWindow `json:"weekly,omitempty"`
-	History  []auth.QuotaReading
+	ID       string              `json:"id"`
+	FiveHour *auth.QuotaWindow   `json:"five_hour,omitempty"`
+	Weekly   *auth.QuotaWindow   `json:"weekly,omitempty"`
+	History  []auth.QuotaReading `json:"history,omitempty"`
+}
+
+func (g group) hasLimits() bool {
+	return g.FiveHour != nil || g.Weekly != nil
 }
 
 func readUsage(ctx context.Context) ([]group, error) {
@@ -75,7 +79,7 @@ func parseUsage(data []byte) ([]group, error) {
 	}
 	var groups []group
 	for _, g := range []group{gemini, other} {
-		if g.FiveHour != nil || g.Weekly != nil {
+		if g.hasLimits() {
 			groups = append(groups, g)
 		}
 	}
