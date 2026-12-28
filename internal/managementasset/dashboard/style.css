@@ -180,7 +180,8 @@ dd small { margin: 0 }
 .legend .aside::before { display: none }
 .bars { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter, 3rem); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
 .bucket { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: end; align-items: center }
-.bucket i { background: var(--series); width: 60%; max-width: 1.25rem }
+/* Bars fill the chart however few there are: the gap between them stops growing at .5rem. */
+.bucket i { background: var(--series); width: max(60%, 100% - .5rem) }
 .bucket i:first-of-type { border-radius: 3px 3px 0 0 }
 .bucket i + i { border-top: 2px solid var(--surface, var(--canvas)) }
 .bucket time { position: absolute; top: calc(100% + .625rem); white-space: nowrap }
@@ -318,7 +319,7 @@ dialog .note, dialog details { margin-top: 1rem }
   .verdict { font-size: 1.25rem }
   .legend { gap: 1rem; flex-wrap: wrap; margin-left: 0 }
   .bars { min-height: 7rem }
-  .bucket i { width: 74% }
+  .bucket i { width: max(74%, 100% - .5rem) }
   .bucket:nth-last-child(n+14) .tip { left: 0 }
   .bucket:nth-last-child(-n+7) .tip { right: 0 }
   .choice { order: 1; width: 100% }
