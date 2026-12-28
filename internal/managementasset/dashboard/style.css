@@ -186,10 +186,9 @@ dd small { margin: 0 }
 .bucket i + i { border-top: 2px solid var(--surface, var(--canvas)) }
 .bucket time { position: absolute; top: calc(100% + .625rem); white-space: nowrap }
 .bucket:hover, .bucket:focus-visible { background: var(--tint) }
-.bucket .tip { display: none; position: absolute; bottom: 60%; z-index: 1; white-space: nowrap }
+/* A tip slides from its bar's left edge to its right as the bars go by, so none leaves the chart. */
+.bucket .tip { display: none; position: absolute; bottom: 60%; left: var(--at); translate: calc(-1 * var(--at)); z-index: 1; white-space: nowrap }
 .bucket:is(:hover, :focus) .tip { display: block }
-.bucket:nth-child(-n+6) .tip { left: 0 }
-.bucket:nth-last-child(-n+3) .tip { right: 0 }
 .bars .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center }
 .bars:has(.empty)::before { content: ""; position: absolute; inset: auto 0 0; height: .5rem; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 5%); border-bottom: 1px solid var(--line) }
 
@@ -320,8 +319,6 @@ dialog .note, dialog details { margin-top: 1rem }
   .legend { gap: 1rem; flex-wrap: wrap; margin-left: 0 }
   .bars { min-height: 7rem }
   .bucket i { width: max(74%, 100% - .5rem) }
-  .bucket:nth-last-child(n+14) .tip { left: 0 }
-  .bucket:nth-last-child(-n+7) .tip { right: 0 }
   .choice { order: 1; width: 100% }
   .choice button { flex: 1; min-height: 2.125rem }
   .mobile { display: block; grid-column: 1 / -1; font-size: var(--small); margin-bottom: .375rem; color: var(--muted) }
