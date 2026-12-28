@@ -812,6 +812,9 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		}
 	}
 	if sameQuotaObservationAccount(existing, auth) {
+		if existing.lastFable.At > auth.lastFable.At {
+			auth.lastFable = existing.lastFable
+		}
 		observation := mergeQuotaObservation(existing.Quota.Clone(), auth.Quota)
 		if !observation.ObservedAt.IsZero() {
 			auth.Quota.ObservedAt = observation.ObservedAt

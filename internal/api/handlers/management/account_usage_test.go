@@ -31,11 +31,13 @@ func TestRefreshAccountUsageReportsProviderWindows(t *testing.T) {
 	}{
 		{
 			"claude",
-			`{"five_hour":{"utilization":0,"resets_at":null},"seven_day":{"utilization":42.5,"resets_at":"2100-01-01T01:00:00+01:00"}}`,
+			`{"five_hour":{"utilization":0,"resets_at":null},"seven_day":{"utilization":42.5,"resets_at":"2100-01-01T01:00:00+01:00"},"seven_day_overage_included":{"utilization":73,"resets_at":"2100-01-02T00:00:00Z"}}`,
 			map[string]string{
-				"Anthropic-Ratelimit-Unified-5h-Utilization": "0",
-				"Anthropic-Ratelimit-Unified-7d-Utilization": "0.425",
-				"Anthropic-Ratelimit-Unified-7d-Reset":       "4102444800",
+				"Anthropic-Ratelimit-Unified-5h-Utilization":    "0",
+				"Anthropic-Ratelimit-Unified-7d-Utilization":    "0.425",
+				"Anthropic-Ratelimit-Unified-7d-Reset":          "4102444800",
+				"Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.73",
+				"Anthropic-Ratelimit-Unified-7d_oi-Reset":       "4102531200",
 			},
 		},
 		{

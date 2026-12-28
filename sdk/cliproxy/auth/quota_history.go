@@ -27,7 +27,8 @@ const (
 type quotaHistory struct {
 	mu       sync.Mutex
 	path     string
-	accounts map[string][]QuotaReading
+	accounts quotaSeries
+	fable    quotaSeries
 	fiveHour map[string]QuotaWindow
 	requests map[string][]RequestCount
 	dirty    bool
@@ -35,11 +36,11 @@ type quotaHistory struct {
 	done     chan struct{}
 }
 
-// quotaHistoryFile gained FiveHour and Requests without a new version, so a
-// build from before them still reads the weekly readings.
+// New fields are optional so older files and builds keep their account history.
 type quotaHistoryFile struct {
 	Version  int                       `json:"version"`
-	Accounts map[string][]QuotaReading `json:"accounts"`
+	Accounts quotaSeries               `json:"accounts"`
+	Fable    quotaSeries               `json:"fable,omitempty"`
 	FiveHour map[string]QuotaWindow    `json:"five_hour,omitempty"`
 	Requests map[string][]RequestCount `json:"requests,omitempty"`
 }
@@ -49,7 +50,7 @@ type quotaHistoryFile struct {
 // minutes until ctx ends or StopQuotaHistory runs.
 func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 	m.StopQuotaHistory()
-	history := &quotaHistory{path: path, accounts: map[string][]QuotaReading{}, done: make(chan struct{})}
+	history := &quotaHistory{path: path, accounts: quotaSeries{}, fable: quotaSeries{}, done: make(chan struct{})}
 	if errLoad := history.load(); errLoad != nil {
 		log.Warnf("quota history starts empty: %v", errLoad)
 	}
@@ -64,6 +65,9 @@ func (m *Manager) StartQuotaHistory(ctx context.Context, path string) {
 			continue
 		}
 		auth.restoreRecentRequests(history.requests[auth.Index], now)
+		if series := history.fable[auth.Index]; len(series) > 0 && series[len(series)-1].At > auth.lastFable.At {
+			auth.lastFable = series[len(series)-1]
+		}
 		series := history.accounts[auth.Index]
 		if len(series) == 0 {
 			continue
@@ -114,28 +118,40 @@ func (m *Manager) StopQuotaHistory() {
 // QuotaHistory returns each account's readings, oldest first and keyed by auth
 // index. The last one is the account's current reading whenever it has one.
 func (m *Manager) QuotaHistory() map[string][]QuotaReading {
-	current := m.quotaReadings()
-	m.mu.RLock()
-	history := m.quotaHistory
-	m.mu.RUnlock()
-	accounts := map[string][]QuotaReading{}
-	if history != nil {
-		history.mu.Lock()
-		for index, series := range history.accounts {
-			accounts[index] = slices.Clone(series)
-		}
-		history.mu.Unlock()
-	}
-	for index, reading := range current {
-		if reading != nil && quotaChanged(accounts[index], *reading) {
-			accounts[index] = append(accounts[index], *reading)
-		}
-	}
+	accounts, _ := m.QuotaHistories()
 	return accounts
 }
 
+// QuotaHistories returns the account-wide and Fable readings separately.
+// Each series ends at its own latest observation.
+func (m *Manager) QuotaHistories() (accounts, fable map[string][]QuotaReading) {
+	current, currentFable := m.quotaReadings()
+	m.mu.RLock()
+	history := m.quotaHistory
+	m.mu.RUnlock()
+	var recorded, recordedFable quotaSeries
+	if history != nil {
+		history.mu.Lock()
+		defer history.mu.Unlock()
+		recorded, recordedFable = history.accounts, history.fable
+	}
+	return recorded.snapshot(current), recordedFable.snapshot(currentFable)
+}
+
+type quotaSeries map[string][]QuotaReading
+
+func (s quotaSeries) snapshot(current map[string]*QuotaReading) quotaSeries {
+	result := make(quotaSeries, len(s))
+	for index, series := range s {
+		result[index] = slices.Clone(series)
+	}
+	result.appendChanges(current)
+	return result
+}
+
 func (m *Manager) recordQuotaHistory(history *quotaHistory, now time.Time) {
-	history.record(m.quotaReadings(), now)
+	current, fable := m.quotaReadings()
+	history.record(current, fable, now)
 	history.keep(m.recentState(now))
 	if errSave := history.save(); errSave != nil {
 		log.Warnf("quota history was not saved: %v", errSave)
@@ -166,45 +182,61 @@ func (m *Manager) recentState(now time.Time) (map[string]QuotaWindow, map[string
 
 // quotaReadings returns the current reading of every account whose provider
 // reports quota, keyed by auth index. An account with no reading yet maps to nil.
-func (m *Manager) quotaReadings() map[string]*QuotaReading {
+func (m *Manager) quotaReadings() (accounts, fable map[string]*QuotaReading) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	readings := make(map[string]*QuotaReading)
+	accounts = make(map[string]*QuotaReading)
+	fable = make(map[string]*QuotaReading)
 	for _, auth := range m.auths {
 		if auth == nil || auth.Index == "" || !ProviderSupportsQuotaObservation(auth.Provider) {
 			continue
 		}
-		readings[auth.Index] = nil
+		accounts[auth.Index] = nil
 		if reading, ok := auth.quotaReading(); ok {
-			readings[auth.Index] = &reading
+			accounts[auth.Index] = &reading
+		}
+		if auth.lastFable.At > 0 {
+			reading := auth.lastFable
+			fable[auth.Index] = &reading
 		}
 	}
-	return readings
+	return accounts, fable
 }
 
-// quotaChanged reports whether reading is newer than the series and says
-// something its last entry does not.
-func quotaChanged(series []QuotaReading, reading QuotaReading) bool {
-	if len(series) == 0 {
-		return true
+func (s quotaSeries) appendChanges(current map[string]*QuotaReading) bool {
+	changed := false
+	for index, reading := range current {
+		if reading == nil {
+			continue
+		}
+		series := s[index]
+		if len(series) > 0 {
+			last := series[len(series)-1]
+			if reading.At <= last.At || reading.Weekly == last.Weekly {
+				continue
+			}
+		}
+		s[index] = append(series, *reading)
+		changed = true
 	}
-	last := series[len(series)-1]
-	return reading.At > last.At && reading.Weekly != last.Weekly
+	return changed
 }
 
-// record appends each reading that changed since the account's last one, then
-// drops what a view of the past week can no longer show.
-func (h *quotaHistory) record(current map[string]*QuotaReading, now time.Time) {
+func (h *quotaHistory) record(accounts, fable map[string]*QuotaReading, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for index, reading := range current {
-		if reading != nil && quotaChanged(h.accounts[index], *reading) {
-			h.accounts[index] = append(h.accounts[index], *reading)
-			h.dirty = true
-		}
-	}
 	cutoff := now.Add(-quotaHistoryRetention).Unix()
-	for index, series := range h.accounts {
+	if h.accounts.record(accounts, cutoff) {
+		h.dirty = true
+	}
+	if h.fable.record(fable, cutoff) {
+		h.dirty = true
+	}
+}
+
+func (s quotaSeries) record(current map[string]*QuotaReading, cutoff int64) bool {
+	changed := s.appendChanges(current)
+	for index, series := range s {
 		// The newest reading from before the week began is the level the week starts at.
 		first := 0
 		for first+1 < len(series) && series[first+1].At <= cutoff {
@@ -214,14 +246,15 @@ func (h *quotaHistory) record(current map[string]*QuotaReading, now time.Time) {
 		switch {
 		case len(series) == 0, !exists && series[len(series)-1].At <= cutoff:
 			// A removed account keeps its week of history in case it comes back.
-			delete(h.accounts, index)
+			delete(s, index)
 		case first > 0:
-			h.accounts[index] = slices.Clone(series[first:])
+			s[index] = slices.Clone(series[first:])
 		default:
 			continue
 		}
-		h.dirty = true
+		changed = true
 	}
+	return changed
 }
 
 // keep replaces the five-hour readings and request counts with the current ones.
@@ -291,10 +324,11 @@ func (h *quotaHistory) load() error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for index, series := range file.Accounts {
-		if len(series) > 0 {
-			h.accounts[index] = series
-		}
+	if file.Accounts != nil {
+		h.accounts = file.Accounts
+	}
+	if file.Fable != nil {
+		h.fable = file.Fable
 	}
 	h.fiveHour, h.requests = file.FiveHour, file.Requests
 	return nil
@@ -306,7 +340,7 @@ func (h *quotaHistory) save() error {
 	if !h.dirty {
 		return nil
 	}
-	data, errMarshal := json.Marshal(quotaHistoryFile{Version: quotaHistoryVersion, Accounts: h.accounts, FiveHour: h.fiveHour, Requests: h.requests})
+	data, errMarshal := json.Marshal(quotaHistoryFile{Version: quotaHistoryVersion, Accounts: h.accounts, Fable: h.fable, FiveHour: h.fiveHour, Requests: h.requests})
 	if errMarshal != nil {
 		return fmt.Errorf("encode quota history: %w", errMarshal)
 	}

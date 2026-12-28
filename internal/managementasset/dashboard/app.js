@@ -96,7 +96,7 @@ async function refresh() {
     if (id !== update) return;
     accounts = data.files.map(file => ({ ...file, provider: (file.provider || file.type || "").toLowerCase() }))
       .filter(file => Object.hasOwn(providers, file.provider));
-    if (history) readings = history.data.accounts || {};
+    if (history) readings = history.data;
     if (tokens) spending = tokens.data;
     // A manual check can finish while this local read is in flight.
     if (limits && previous === antigravity) antigravity = limits.data;
@@ -543,9 +543,11 @@ function showPool() {
     const listed = accounts.filter(file => file.provider === provider);
     if (!listed.length) continue;
     const members = listed.filter(pooled);
-    const reporting = members.filter(file => readings[file.auth_index]?.length).map(file => ({
-      id: file.auth_index, name: accountName(file), series: readings[file.auth_index],
+    const sources = history => members.filter(file => history?.[file.auth_index]?.length).map(file => ({
+      id: file.auth_index, name: accountName(file), series: history[file.auth_index],
     }));
+    const reporting = sources(readings.accounts);
+    const fable = provider === "claude" ? sources(readings.fable) : [];
     const panel = poolPanel(provider, name);
     panel.querySelector(".members").append($("#account-list").content.cloneNode(true));
     const tally = panel.querySelector(".identity small");
@@ -561,12 +563,12 @@ function showPool() {
     const notes = [able < members.length ? able + " of " + members.length + " available" : members.length === 1 ? "1 account" : members.length + " accounts"];
     if (reporting.length && reporting.length < members.length) notes.push(reporting.length + " reporting");
     tally.textContent = notes.join(" · ");
-    if (!reporting.length) {
+    if (!reporting.length && !fable.length) {
       panel.querySelectorAll(".verdict, .strip").forEach(node => node.remove());
       plot.replaceWith(element("p", "No usage readings yet. They arrive with the next request, or use Refresh " + name + ".", "empty"));
       continue;
     }
-    addChart(panel, name, reporting);
+    addChart(panel, name, reporting, fable);
   }
   if (antigravity.enabled) {
     const panel = poolPanel("antigravity", "Antigravity");
@@ -574,22 +576,21 @@ function showPool() {
     if (group) addChart(panel, "Antigravity " + group.name, [group]);
   }
 
-  function addChart(panel, name, sources) {
+  function addChart(panel, name, sources, fable = []) {
     const plot = panel.querySelector(".plot");
-    const reporting = sources.map(({ id, name, series }) => {
-      const path = usage(series, now);
-      const reset = series.at(-1).weekly.resets_at * 1000;
-      return { id, name, path, left: 100 - path.at(-1)[1], reset: reset > now ? reset : Infinity };
-    });
-    const capacity = reporting.length * 100;
-    // Pace is what the pool spent over the last day, or over as much of it as is known.
-    const known = reporting.map(member => member.path[0][0]);
-    const since = Math.max(now - DAY, Math.min(...known));
-    const measured = now - since >= HOUR;
-    const pace = measured ? reporting.reduce((sum, member) => sum + spent(member.path, since, now), 0) / (now - since) : 0;
-    const ahead = project(reporting, pace, now);
-    const left = ahead.points[0][1];
-    panel.querySelector(".left").append(percent(left), element("small", "of " + percent(capacity)));
+    const lines = [];
+    if (sources.length) lines.push(weeklyPool(sources, now, fable.length ? "Overall" : ""));
+    if (fable.length) lines.push(weeklyPool(fable, now, "Fable", "fable"));
+    panel.querySelector(".strip").prepend(...lines.map(line => {
+      const cell = element("div", "", line.style);
+      const title = element("dt", line.label ? line.label + " left" : "Left", line.label ? "key" : "");
+      const value = element("dd", percent(line.left), "left");
+      value.append(element("small", "of " + percent(line.capacity)));
+      cell.append(title, value);
+      return cell;
+    }));
+    // The headline, pace and next reset describe the overall allowance when available.
+    const { measured, since, pace, ahead, left } = lines[0];
     const speed = panel.querySelector(".pace");
     // The verdict says in words what the dashed line shows, so it reads before the chart does.
     const verdict = panel.querySelector(".verdict");
@@ -620,10 +621,11 @@ function showPool() {
     if (ahead.resets[0]) next.append(dayTime(new Date(ahead.resets[0].at), true), element("small", "Returns " + percent(ahead.resets[0].gain)));
     else next.textContent = "Unknown";
     plot.id = panel.dataset.provider + "-pool";
-    plot.setAttribute("aria-label", name + " weekly quota left: the provider’s readings up to now" + (measured
+    if (fable.length) name += sources.length ? " overall and Fable" : " Fable";
+    plot.setAttribute("aria-label", name + " weekly quota left: the provider’s readings up to now" + (lines.some(line => line.measured)
       ? ", then projected over the next seven days at the current pace. Use left and right arrows to inspect resets." : "."));
     plot.onkeydown = arrows;
-    charts.push({ plot, capacity, members: reporting, ahead, measured, known: Math.max(...known) });
+    charts.push({ plot, lines, capacity: Math.max(...lines.map(line => line.capacity)), known: Math.min(...lines.map(line => line.known)) });
   }
 
   // The charts share one span of time and one scale gutter, so their days and edges line up.
@@ -640,6 +642,22 @@ function showPool() {
     empty.append(element("p", "Quota appears here after you add a Claude or Codex account."));
     pool.append(empty);
   }
+}
+
+// Each allowance has its own set of reporting accounts, pace and resets.
+function weeklyPool(sources, now, label, style = "") {
+  const members = sources.map(({ id, name, series }) => {
+    const path = usage(series, now);
+    const reset = series.at(-1).weekly.resets_at * 1000;
+    return { id, name, path, left: 100 - path.at(-1)[1], reset: reset > now ? reset : Infinity };
+  });
+  // Pace is what the pool spent over the last day, or over as much of it as is known.
+  const starts = members.map(member => member.path[0][0]);
+  const since = Math.max(now - DAY, Math.min(...starts));
+  const measured = now - since >= HOUR;
+  const pace = measured ? members.reduce((sum, member) => sum + spent(member.path, since, now), 0) / (now - since) : 0;
+  const ahead = project(members, pace, now);
+  return { label, style, members, capacity: members.length * 100, known: Math.max(...starts), since, measured, pace, ahead, left: ahead.points[0][1] };
 }
 
 // An account's weekly usage over time, as [time, percent used] points joined by
@@ -759,7 +777,7 @@ function project(members, pace, now) {
 let pointer;
 
 // The known level is a solid line up to now. The projection continues it dashed.
-function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
+function showLevels({ plot, capacity, lines }, from, now) {
   for (const ratio of [0, .5, 1]) {
     const guide = element("div", "", "guide");
     guide.style.bottom = ratio * 100 + "%";
@@ -772,57 +790,87 @@ function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
   const x = time => round(Math.min(100, (time - from) / span * 100));
   const y = value => round(100 - value / capacity * 100);
   const draw = points => "M" + points.map(([at, value]) => x(at) + "," + y(value)).join("L");
-  const past = level(members, from, now);
-  if (past.length) {
-    plot.querySelector(".line").setAttribute("d", draw(past));
-    plot.querySelector(".area").setAttribute("d", draw(past) + "V100H" + x(past[0][0]) + "Z");
+  for (const line of lines) {
+    const trace = clone("#pool-trace");
+    if (line.style) trace.classList.add(line.style);
+    const past = line.past = level(line.members, from, now);
+    if (past.length) {
+      trace.querySelector(".line").setAttribute("d", draw(past));
+      if (line === lines[0]) trace.querySelector(".area").setAttribute("d", draw(past) + "V100H" + x(past[0][0]) + "Z");
+    }
+    line.future = line.measured ? line.ahead.points : [];
+    if (line.measured) trace.querySelector(".ahead").setAttribute("d", draw(line.future));
+    plot.append(trace);
   }
-  const future = measured ? ahead.points : [];
-  if (measured) plot.querySelector(".ahead").setAttribute("d", draw(future));
   const rule = plot.appendChild(element("div", "", "now"));
   rule.style.left = x(now) + "%";
   rule.append(element("span", "Now"));
   const frame = plot.getBoundingClientRect();
   const taken = [rule, rule.firstChild].map(node => ({ ...node.getBoundingClientRect().toJSON(), owners: [] }));
-  const labels = [];
-  let cluster = [], sum = 0;
-  (measured ? ahead.resets : []).forEach((reset, i) => {
-    const at = x(reset.at);
-    const height = 100 - y(reset.level);
-    const who = reset.name;
-    const when = dayTime(new Date(reset.at), true);
-    const unused = reset.unused >= .5 ? percent(reset.unused) + " unused" : "";
-    const mark = element("div", "", "reset");
+  const labels = [], marks = [];
+  for (const line of lines) {
+    if (!line.measured) continue;
+    let cluster = [], sum = 0;
+    const resets = line.ahead.resets;
+    resets.forEach((reset, i) => {
+      const at = x(reset.at);
+      const height = 100 - y(reset.level);
+      // When both allowances refill to the same level together, one mark
+      // needs to explain both. Otherwise the front mark hides the other.
+      let point = marks.find(point => point.time === reset.at && point.height === height && point.readings[0].line !== line);
+      if (!point) {
+        point = { time: reset.at, height, mark: element("div", "", "reset"), readings: [] };
+        marks.push(point);
+      }
+      point.readings.push({ line, reset });
+      const mark = point.mark;
+      // Resets too close to tell apart draw one rise, so they share one figure.
+      cluster.push(mark);
+      sum += reset.gain;
+      // A mark and the rise beneath it are off limits to every name but its own cluster's.
+      const center = frame.left + at / 100 * frame.width;
+      const top = frame.bottom - height / 100 * frame.height;
+      taken.push({ left: center - 7, right: center + 7, top: top - 7, bottom: top + reset.gain / capacity * frame.height, owners: cluster });
+      if (((resets[i + 1] ? x(resets[i + 1].at) : 100) - at) * width / 100 < 6) return;
+      labels.push({ mark, gain: sum });
+      cluster = [];
+      sum = 0;
+    });
+  }
+  // Arrow keys follow time across both lines. Gains only add up within one line.
+  marks.sort((a, b) => a.time - b.time).forEach(({ time, height, mark, readings }, i) => {
+    const at = x(time);
+    const when = dayTime(new Date(time), true);
+    const { line, reset } = readings[0];
     mark.style.left = at + "%";
     mark.style.bottom = height + "%";
     mark.tabIndex = i ? -1 : 0;
-    mark.dataset.mark = reset.id;
+    if (readings.length > 1) mark.classList.add("shared");
+    else if (line.style) mark.classList.add(line.style);
+    mark.dataset.mark = line.style ? line.style + "-" + reset.id : reset.id;
     mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", who + " resets " + when + ", " + percent(reset.gain) + " returns" + (unused && ", " + unused));
     // The callout slides along the plot with its mark, so it cannot leave the plot.
     const callout = element("div", "", "callout");
     callout.setAttribute("aria-hidden", "true");
     callout.style.setProperty("--at", at);
     callout.style[height > 50 ? "top" : "bottom"] = "calc(" + (height > 50 ? 100 - height : height) + "% + 1rem)";
     const tip = element("span", "", "tip");
-    tip.append(element("b", who), element("br"), "Resets " + when, element("br"), percent(reset.gain) + " returns" + (unused && " · " + unused));
+    const descriptions = [];
+    for (const { line, reset } of readings) {
+      const who = line.label ? line.label + " · " + reset.name : reset.name;
+      const gain = percent(reset.gain) + " returns" + (reset.unused >= .5 ? " · " + percent(reset.unused) + " unused" : "");
+      descriptions.push(who + " resets " + when + ", " + gain);
+      if (tip.childElementCount) tip.append(element("br"));
+      tip.append(element("b", who), element("br"), gain);
+    }
+    tip.append(element("br"), "Resets " + when);
+    mark.setAttribute("aria-label", descriptions.join(". "));
     callout.append(tip);
     plot.append(mark, callout);
-    // Resets too close to tell apart draw one rise, so they share one figure.
-    cluster.push(mark);
-    sum += reset.gain;
-    // A mark and the rise beneath it are off limits to every name but its own cluster's.
-    const center = frame.left + at / 100 * frame.width;
-    const top = frame.bottom - height / 100 * frame.height;
-    taken.push({ left: center - 7, right: center + 7, top: top - 7, bottom: top + reset.gain / capacity * frame.height, owners: cluster });
-    if (((ahead.resets[i + 1] ? x(ahead.resets[i + 1].at) : 100) - at) * width / 100 < 6) return;
-    labels.push({ mark, gain: sum });
-    cluster = [];
-    sum = 0;
   });
   // Name the largest gains first, each above its mark, wherever the name touches nothing else.
   for (const { mark, gain } of labels.sort((a, b) => b.gain - a.gain)) {
-    if (gain < .5) continue;
+    if (gain < .5 || mark.classList.contains("shared")) continue;
     const label = mark.appendChild(element("span", "+" + percent(gain), "gain"));
     const box = label.getBoundingClientRect();
     const clear = other => other.owners.includes(mark) || box.left > other.right + 4 || other.left > box.right + 4 || box.top > other.bottom || other.top > box.bottom;
@@ -845,7 +893,7 @@ function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
   }
   // The pointer reads the level at any moment along the line.
   const cursor = plot.appendChild(element("div", "", "cursor"));
-  const dot = cursor.appendChild(element("i"));
+  for (const line of lines) line.dot = cursor.appendChild(element("i", "", line.style));
   const readout = cursor.appendChild(element("span", "", "tip"));
   cursor.hidden = true;
   const read = (clientX, target) => {
@@ -854,13 +902,20 @@ function showLevels({ plot, capacity, members, ahead, measured }, from, now) {
     cursor.hidden = ratio < 0 || ratio > 1 || Boolean(target.closest(".reset"));
     if (cursor.hidden) return;
     const time = from + ratio * span;
-    const value = valueAt(time > now ? future : past, time);
-    cursor.style.left = ratio * 100 + "%";
+    cursor.style.setProperty("--at", ratio * 100 + "%");
     cursor.classList.toggle("flip", ratio > .5);
-    dot.hidden = value === undefined;
-    dot.style.bottom = value / capacity * 100 + "%";
-    readout.replaceChildren(element("b", value === undefined ? (time > now ? "No forecast" : "No reading") : percent(value) + " left"), element("br"),
-      dayTime(new Date(time), true) + (time > now && value !== undefined ? " · at this pace" : ""));
+    readout.replaceChildren();
+    let forecast = false;
+    for (const line of lines) {
+      const value = valueAt(time > now ? line.future : line.past, time);
+      line.dot.hidden = value === undefined;
+      if (value !== undefined) line.dot.style.bottom = value / capacity * 100 + "%";
+      const level = value === undefined ? (time > now ? "No forecast" : "No reading") : percent(value) + " left";
+      if (line.label) readout.append(line.label + " ");
+      readout.append(element("b", level), element("br"));
+      if (time > now && value !== undefined) forecast = true;
+    }
+    readout.append(dayTime(new Date(time), true) + (forecast ? " · at this pace" : ""));
   };
   plot.onpointermove = event => {
     pointer = { x: event.clientX, y: event.clientY };

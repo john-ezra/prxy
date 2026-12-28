@@ -132,13 +132,10 @@
         <p class="identity"><svg class="provider" aria-hidden="true"><use/></svg><strong></strong><small></small></p>
         <p class="verdict"></p>
         <dl class="strip">
-          <div><dt>Left</dt><dd class="left"></dd></div>
           <div><dt>Pace</dt><dd class="pace"></dd></div>
           <div><dt>Next reset</dt><dd class="next"></dd></div>
         </dl>
-        <div class="plot" role="group">
-          <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/><path class="ahead"/></svg>
-        </div>
+        <div class="plot" role="group"></div>
       </div>
       <div class="members">
         <div class="bar">
@@ -147,6 +144,10 @@
         </div>
       </div>
     </div>
+  </template>
+
+  <template id="pool-trace">
+    <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/><path class="ahead"/></svg>
   </template>
 
   <template id="account-list">

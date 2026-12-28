@@ -43,12 +43,40 @@ func (m *Manager) ObserveAccountQuota(ctx context.Context, base *Auth, headers h
 		current.RegistrationEpoch != base.RegistrationEpoch || !sameQuotaObservationAccount(current, base) {
 		return QuotaState{}, false
 	}
-	if !current.Quota.ObservedAt.After(base.Quota.ObservedAt) {
-		if !current.Quota.ObserveResponseHeadersForProvider(current.Provider, headers, time.Now()) {
-			return QuotaState{}, false
-		}
+	next := current.Quota
+	if !next.ObserveResponseHeadersForProvider(current.Provider, headers, time.Now()) {
+		return QuotaState{}, false
+	}
+	// Other Claude traffic during the lookup may update just the overall allowance.
+	if current.lastFable == base.lastFable {
+		current.observeFable(next)
+	}
+	// A lookup with only Fable usage leaves the account's routing snapshot alone.
+	fableOnly := next.Signals["Anthropic-Ratelimit-Unified-7d_oi-Utilization"] != "" &&
+		next.Signals["Anthropic-Ratelimit-Unified-7d-Utilization"] == "" &&
+		next.Signals["Anthropic-Ratelimit-Unified-5h-Utilization"] == ""
+	if !fableOnly && !current.Quota.ObservedAt.After(base.Quota.ObservedAt) {
+		current.Quota = next
 	}
 	return current.Quota.Clone(), true
+}
+
+// Claude can omit Fable on the next request. Keep the reading until the
+// history recorder samples it, separate from the snapshot used for routing.
+func (a *Auth) observeFable(snapshot QuotaState) {
+	if snapshot.Signals["Anthropic-Ratelimit-Unified-7d_oi-Utilization"] == "" {
+		return
+	}
+	window, ok := roundedQuotaWindow(claudeQuotaWindow(snapshot.Signals, "7d_oi", "seven_day_overage_included"))
+	if !ok {
+		return
+	}
+	// A rejection can include utilization without repeating the reset.
+	at := snapshot.ObservedAt.Unix()
+	if window.ResetsAt == 0 && a.lastFable.Weekly.ResetsAt > at {
+		window.ResetsAt = a.lastFable.Weekly.ResetsAt
+	}
+	a.lastFable = QuotaReading{At: at, Weekly: window}
 }
 
 // ObserveResponseHeadersForProvider replaces the quota snapshot with the

@@ -185,6 +185,7 @@ type Auth struct {
 	forceCooldownSeeded          bool      `json:"-"`
 
 	recentRequests recentRequestRing `json:"-"`
+	lastFable      QuotaReading      `json:"-"`
 	indexAssigned  bool              `json:"-"`
 	// fileSnapshotPath and fileSnapshotDigest bind an unversioned file-synthesized
 	// Auth snapshot to the source file path and SHA-256 byte digest it observed.

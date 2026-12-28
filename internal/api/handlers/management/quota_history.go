@@ -10,8 +10,13 @@ import (
 // GetAccountUsageHistory returns the quota readings recorded for each account.
 func (h *Handler) GetAccountUsageHistory(c *gin.Context) {
 	accounts := map[string][]coreauth.QuotaReading{}
+	var fable map[string][]coreauth.QuotaReading
 	if h != nil && h.authManager != nil {
-		accounts = h.authManager.QuotaHistory()
+		accounts, fable = h.authManager.QuotaHistories()
 	}
-	c.JSON(http.StatusOK, gin.H{"accounts": accounts})
+	history := gin.H{"accounts": accounts}
+	if len(fable) > 0 {
+		history["fable"] = fable
+	}
+	c.JSON(http.StatusOK, history)
 }

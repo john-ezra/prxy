@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 )
 
 func TestQuotaReadingReadsTheWeeklyWindow(t *testing.T) {
@@ -53,7 +55,7 @@ func TestQuotaHistoryKeepsAWeekAcrossRestarts(t *testing.T) {
 		return &QuotaReading{At: now.Add(-ago).Unix(), Weekly: QuotaWindow{Used: used}}
 	}
 	const day = 24 * time.Hour
-	history := &quotaHistory{path: filepath.Join(t.TempDir(), "quota.history"), accounts: map[string][]QuotaReading{}}
+	history := &quotaHistory{path: filepath.Join(t.TempDir(), "quota.history"), accounts: quotaSeries{}}
 	for _, step := range []struct {
 		ago     time.Duration
 		current map[string]*QuotaReading
@@ -65,23 +67,70 @@ func TestQuotaHistoryKeepsAWeekAcrossRestarts(t *testing.T) {
 		{2 * day, map[string]*QuotaReading{"kept": reading(2*day, 30)}},
 		{day, map[string]*QuotaReading{"kept": reading(time.Hour, 40), "idle": nil}},
 	} {
-		history.record(step.current, now.Add(-step.ago))
+		history.record(step.current, nil, now.Add(-step.ago))
 	}
-	history.record(map[string]*QuotaReading{"kept": reading(time.Hour, 40)}, now)
+	history.record(map[string]*QuotaReading{"kept": reading(time.Hour, 40)}, nil, now)
 	if errSave := history.save(); errSave != nil {
 		t.Fatal(errSave)
 	}
 
-	restarted := &quotaHistory{path: history.path, accounts: map[string][]QuotaReading{}}
+	restarted := &quotaHistory{path: history.path}
 	if errLoad := restarted.load(); errLoad != nil {
 		t.Fatal(errLoad)
 	}
 	// The reading from eight days ago stays: it is the level the week starts at.
-	want := map[string][]QuotaReading{
+	want := quotaSeries{
 		"kept": {*reading(8*day, 20), *reading(3*day, 30), *reading(time.Hour, 40)},
 	}
 	if !reflect.DeepEqual(restarted.accounts, want) {
 		t.Fatalf("got %+v, want %+v", restarted.accounts, want)
+	}
+}
+
+func TestFableHistorySurvivesOtherClaudeTrafficAndRestart(t *testing.T) {
+	ctx := logging.WithResponseHeadersHolder(t.Context())
+	path := filepath.Join(t.TempDir(), "quota.history")
+	start := func() *Manager {
+		m := NewManager(nil, nil, nil)
+		if _, err := m.Register(ctx, &Auth{ID: "sample", Provider: "claude"}); err != nil {
+			t.Fatal(err)
+		}
+		m.StartQuotaHistory(ctx, path)
+		return m
+	}
+	m := start()
+	reset := time.Now().Add(24 * time.Hour).Unix()
+	logging.SetResponseHeaders(ctx, http.Header{
+		"Anthropic-Ratelimit-Unified-7d_oi-Utilization":    {"0.74"},
+		"Anthropic-Ratelimit-Unified-Representative-Claim": {"seven_day_overage_included"},
+		"Anthropic-Ratelimit-Unified-Reset":                {strconv.FormatInt(reset, 10)},
+		"Anthropic-Ratelimit-Unified-7d-Utilization":       {"0.24"},
+		"Anthropic-Ratelimit-Unified-7d-Reset":             {strconv.FormatInt(reset+3600, 10)},
+	})
+	m.MarkResult(ctx, Result{AuthID: "sample", Provider: "claude", Model: "claude-fable-5", Success: true})
+	// A usage check can give only Fable's percentage. Neither reset has changed.
+	account, _ := m.GetByID("sample")
+	_, ok := m.ObserveAccountQuota(ctx, account, http.Header{
+		"Anthropic-Ratelimit-Unified-7d_oi-Utilization": {"1.02"},
+	})
+	account, _ = m.GetByID("sample")
+	if !ok || account.weeklyQuotaReset().Unix() != reset+3600 {
+		t.Error("Fable refresh lost the account's weekly reset")
+	}
+	logging.SetResponseHeaders(ctx, http.Header{
+		"Anthropic-Ratelimit-Unified-7d-Utilization": {"0.25"},
+		"Anthropic-Ratelimit-Unified-7d-Reset":       {strconv.FormatInt(reset+3600, 10)},
+	})
+	m.MarkResult(ctx, Result{AuthID: "sample", Provider: "claude", Model: "claude-opus-5", Success: true})
+	m.StopQuotaHistory()
+
+	restarted := start()
+	defer restarted.StopQuotaHistory()
+	accounts, fable := restarted.QuotaHistories()
+	overall, model := accounts[account.Index], fable[account.Index]
+	if len(overall) != 1 || overall[0].Weekly != (QuotaWindow{Used: 25, ResetsAt: reset + 3600}) ||
+		len(model) != 1 || model[0].Weekly != (QuotaWindow{Used: 102, ResetsAt: reset}) {
+		t.Fatalf("overall = %+v, Fable = %+v", overall, model)
 	}
 }
 
