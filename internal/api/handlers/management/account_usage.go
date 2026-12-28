@@ -104,7 +104,7 @@ func accountUsageRequest(ctx context.Context, auth *coreauth.Auth) (*http.Reques
 	return req, nil
 }
 
-// Translate usage into the same account-wide signals as an inference response.
+// Translate usage into the same quota signals as an inference response.
 // A missing percentage is distinct from a new window with zero usage.
 func accountUsageSignals(provider string, data []byte) http.Header {
 	signals := make(http.Header)
@@ -118,11 +118,12 @@ func accountUsageSignals(provider string, data []byte) http.Header {
 		var usage struct {
 			FiveHour window `json:"five_hour"`
 			SevenDay window `json:"seven_day"`
+			Fable    window `json:"seven_day_overage_included"`
 		}
 		if err := json.Unmarshal(data, &usage); err != nil {
 			return nil
 		}
-		for name, w := range map[string]window{"5h": usage.FiveHour, "7d": usage.SevenDay} {
+		for name, w := range map[string]window{"5h": usage.FiveHour, "7d": usage.SevenDay, "7d_oi": usage.Fable} {
 			if w.Utilization == nil || *w.Utilization < 0 || (w.ResetsAt != nil && w.ResetsAt.Unix() <= now) {
 				continue
 			}

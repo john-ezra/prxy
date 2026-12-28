@@ -27,33 +27,37 @@ const (
 	weeklyWindow   = 7 * 24 * time.Hour
 )
 
+func quotaUsage(raw string, scale float64) float64 {
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || !(value >= 0) || math.IsInf(value, 0) {
+		return -1
+	}
+	return value * scale
+}
+
+func claudeQuotaWindow(signals map[string]string, name, claim string) (float64, time.Time) {
+	prefix := "Anthropic-Ratelimit-Unified-" + name + "-"
+	raw := signals[prefix+"Reset"]
+	if raw == "" && signals["Anthropic-Ratelimit-Unified-Representative-Claim"] == claim {
+		raw = signals["Anthropic-Ratelimit-Unified-Reset"]
+	}
+	reset, _ := parseTimeValue(raw)
+	return quotaUsage(signals[prefix+"Utilization"], 100), reset
+}
+
 // quotaWindow reads one account-wide window from the last quota snapshot.
 // Model-specific limits and retry cooldowns can all reset independently. used
 // is negative when the provider sent no usage, and reset is zero when it sent
 // no reset time.
 func (a *Auth) quotaWindow(length time.Duration) (used float64, reset time.Time) {
 	signals := a.Quota.Signals
-	usage := func(raw string, scale float64) float64 {
-		value, err := strconv.ParseFloat(raw, 64)
-		if err != nil || !(value >= 0) || math.IsInf(value, 0) {
-			return -1
-		}
-		return value * scale
-	}
 	used = -1
 	switch canonicalSchedulingProvider(a.Provider) {
 	case "claude":
-		name, claim := "7d", "seven_day"
 		if length == fiveHourWindow {
-			name, claim = "5h", "five_hour"
+			return claudeQuotaWindow(signals, "5h", "five_hour")
 		}
-		prefix := "Anthropic-Ratelimit-Unified-" + name + "-"
-		raw := signals[prefix+"Reset"]
-		if raw == "" && signals["Anthropic-Ratelimit-Unified-Representative-Claim"] == claim {
-			raw = signals["Anthropic-Ratelimit-Unified-Reset"]
-		}
-		reset, _ = parseTimeValue(raw)
-		return usage(signals[prefix+"Utilization"], 100), reset
+		return claudeQuotaWindow(signals, "7d", "seven_day")
 	case "codex":
 		// Some plans put the weekly limit in the primary slot, others in the secondary.
 		minutes := strconv.FormatInt(int64(length/time.Minute), 10)
@@ -61,7 +65,7 @@ func (a *Auth) quotaWindow(length time.Duration) (used float64, reset time.Time)
 			if signals[prefix+"Window-Minutes"] != minutes {
 				continue
 			}
-			used = usage(signals[prefix+"Used-Percent"], 1)
+			used = quotaUsage(signals[prefix+"Used-Percent"], 1)
 			if at, ok := parseTimeValue(signals[prefix+"Reset-At"]); ok && !at.IsZero() {
 				return used, at
 			}
@@ -94,7 +98,10 @@ func (a *Auth) quotaReading() (QuotaReading, bool) {
 // readQuotaWindow reads one window from the last quota snapshot, rounded as it
 // is stored. It reports false when the snapshot holds no usage for the window.
 func (a *Auth) readQuotaWindow(length time.Duration) (QuotaWindow, bool) {
-	used, reset := a.quotaWindow(length)
+	return roundedQuotaWindow(a.quotaWindow(length))
+}
+
+func roundedQuotaWindow(used float64, reset time.Time) (QuotaWindow, bool) {
 	if used < 0 {
 		return QuotaWindow{}, false
 	}
