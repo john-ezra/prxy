@@ -28,7 +28,6 @@ let readings = {};
 let spending = { recording: true, usage: [] };
 let period = "week";
 let perAccount = new Map();
-let filter = "";
 let update = 0;
 const refreshingUsage = new Set();
 const usageErrors = new Map();
@@ -101,11 +100,11 @@ async function refresh() {
       $("#dashboard").hidden = false;
     }
     redraw(() => {
+      // Activity counts each account's attempts, which its row in the pool shows.
+      showActivity(flight?.data);
       showPool();
       showUsage();
-      showActivity(flight?.data);
     });
-    showAccounts();
     $("#updated").textContent = "Updated " + clock(new Date());
     $("#warning").textContent = "";
     $("header .host").classList.remove("offline");
@@ -119,7 +118,6 @@ async function refresh() {
       readings = {};
       spending = { recording: true, usage: [] };
       usageErrors.clear();
-      $("#accounts").replaceChildren();
       $("#chart").replaceChildren();
       $("#spend").replaceChildren();
       $("#models tbody").replaceChildren();
@@ -440,15 +438,29 @@ function canRefreshUsage(file) {
   return file.auth_index && pooled(file) && !file.requires_sign_in;
 }
 
+// The account row or batch button the keyboard is on, so a redraw can return to it.
+function focusedControl() {
+  const focused = document.activeElement;
+  return {
+    id: focused.closest(".account-row")?.dataset.id,
+    refresh: focused.matches(".refresh-usage"),
+    batch: focused.closest(".refresh-all") && focused.closest(".pool").dataset.provider,
+  };
+}
+
 // Each weekly window holds 100%. The pool is what the windows have left.
+// A provider's panel sets that reading beside the accounts it sums.
 function showPool() {
   const now = Date.now();
   const pool = $("#pool");
   const charts = [];
+  // Drawing replaces every account row with its panel.
+  const focused = focusedControl();
   pool.replaceChildren();
   for (const [provider, name] of Object.entries(providers)) {
-    const members = accounts.filter(file => file.provider === provider && pooled(file));
-    if (!members.length) continue;
+    const listed = accounts.filter(file => file.provider === provider);
+    if (!listed.length) continue;
+    const members = listed.filter(pooled);
     const reporting = members.filter(file => readings[file.auth_index]?.length).map(file => {
       const series = readings[file.auth_index];
       const path = usage(series, now);
@@ -457,18 +469,26 @@ function showPool() {
     });
     const panel = clone("#pool-panel");
     panel.classList.add(provider);
+    panel.dataset.provider = provider;
     panel.querySelector("use").setAttribute("href", "#" + provider);
     panel.querySelector("strong").textContent = name;
+    pool.append(panel);
+    const tally = panel.querySelector(".identity small");
+    const plot = panel.querySelector(".plot");
+    if (!members.length) {
+      // Accounts outside the pool, such as API keys, have no weekly window to chart.
+      tally.textContent = listed.length === 1 ? "1 account" : listed.length + " accounts";
+      panel.querySelectorAll(".verdict, .strip, .plot").forEach(node => node.remove());
+      continue;
+    }
     // One limited model marks an account quota_blocked. It is unavailable only when none can run.
     const able = members.filter(file => file.status === "active" && !file.unavailable && !file.requires_sign_in).length;
     const notes = [able < members.length ? able + " of " + members.length + " available" : members.length === 1 ? "1 account" : members.length + " accounts"];
     if (reporting.length && reporting.length < members.length) notes.push(reporting.length + " reporting");
-    panel.querySelector(".identity small").textContent = notes.join(" · ");
-    pool.append(panel);
-    const plot = panel.querySelector(".plot");
+    tally.textContent = notes.join(" · ");
     if (!reporting.length) {
-      panel.querySelectorAll(".figure, dl").forEach(node => node.remove());
-      plot.replaceWith(element("p", "No usage readings yet. They arrive with the next request, or use Refresh all.", "empty"));
+      panel.querySelectorAll(".verdict, .strip").forEach(node => node.remove());
+      plot.replaceWith(element("p", "No usage readings yet. They arrive with the next request, or use Refresh " + name + ".", "empty"));
       continue;
     }
     const capacity = reporting.length * 100;
@@ -479,23 +499,31 @@ function showPool() {
     const pace = measured ? reporting.reduce((sum, member) => sum + spent(member.path, since, now), 0) / (now - since) : 0;
     const ahead = project(reporting, pace, now);
     const left = ahead.points[0][1];
-    panel.querySelector(".hero").textContent = percent(left);
-    panel.querySelector(".unit").textContent = "left of " + percent(capacity);
+    panel.querySelector(".left").append(percent(left), element("small", "of " + percent(capacity)));
     const speed = panel.querySelector(".pace");
-    const runway = panel.querySelector(".runway");
+    // The verdict says in words what the dashed line shows, so it reads before the chart does.
+    const verdict = panel.querySelector(".verdict");
     if (!measured) {
       speed.append("Not enough history", element("small", "Under an hour so far"));
-      runway.parentElement.remove();
+      verdict.remove();
     } else {
       const daily = pace * DAY;
       const hours = Math.round((now - since) / HOUR);
       speed.append((daily < 10 ? count(Math.round(daily * 10) / 10) : count(Math.round(daily))) + "% a day",
         element("small", hours > 1 ? "Last " + hours + " hours" : "Last hour"));
+      verdict.append("At this pace, ");
       if (ahead.empty) {
-        runway.textContent = ahead.empty - now < 6e4 ? "Empty now" : "Empty " + dayTime(new Date(ahead.empty), true);
+        const dry = ahead.empty - now < 6e4;
+        verdict.append(element("b", dry ? "empty now" : "empty " + dayTime(new Date(ahead.empty), true), dry ? "bad" : "busy"));
       } else {
-        runway.textContent = "Lasts the week";
-        if (ahead.lowest[1] < left - .5) runway.append(element("small", "Lowest " + percent(ahead.lowest[1])));
+        verdict.append(element("b", "lasts the week", "good"));
+        // How far a pool that lasts will dip, and when, sits with the other figures.
+        if (ahead.lowest[1] < left - .5) {
+          const cell = element("div"), low = element("dd", percent(ahead.lowest[1]));
+          low.append(element("small", dayTime(new Date(ahead.lowest[0]), true)));
+          cell.append(element("dt", "Lowest"), low);
+          panel.querySelector(".strip").append(cell);
+        }
       }
     }
     const next = panel.querySelector(".next");
@@ -512,10 +540,16 @@ function showPool() {
   const from = Math.max(now - WEEK, Math.min(now - DAY, ...charts.map(chart => chart.known)));
   const gutter = Math.max(...charts.map(chart => percent(chart.capacity).length));
   if (charts.length) $("#dashboard main").style.setProperty("--gutter", gutter + 2.5 + "ch");
-  // A chart fits its labels to its width, which is final once every panel is in place.
+  // A chart fits its labels to its width and reads the pointer resting on it.
+  // Both need the page as it will stand, with every panel in place and its rows filled.
+  showAccounts(focused);
   charts.forEach(chart => showLevels(chart, from, now));
   $("#pool-note").hidden = !charts.length;
-  if (!pool.childElementCount) pool.append(element("p", "Quota appears here after you add a Claude or Codex account.", "empty"));
+  if (!pool.childElementCount) {
+    const empty = element("div", "", "panel empty");
+    empty.append(element("p", "Quota appears here after you add a Claude or Codex account."));
+    pool.append(empty);
+  }
 }
 
 // An account's weekly usage over time, as [time, percent used] points joined by
@@ -758,6 +792,8 @@ addEventListener("resize", () => {
 
 // Only an explicit action contacts providers. The activity timer reads local state.
 async function refreshUsage(files) {
+  // A panel's button is disabled while its check runs, and a disabled button gives up the keyboard.
+  const { batch } = focusedControl();
   for (const file of files) {
     refreshingUsage.add(file.auth_index);
     usageErrors.delete(file.auth_index);
@@ -776,79 +812,71 @@ async function refreshUsage(files) {
       showAccounts();
     }
   }));
+  // Hand it back, unless the keyboard has moved on.
+  if (batch && document.activeElement === document.body) $(".pool." + batch + " .refresh-all")?.focus({ preventScroll: true });
   // The pool reads the server's record, which now ends with the new readings.
   if (managementKey) await refresh();
 }
 
-function showAccounts() {
-  const list = $("#accounts");
-  const focused = document.activeElement;
-  const account = focused.closest(".account-row")?.dataset.id;
-  const visible = accounts.filter(file => !filter || filter === file.provider);
-  const targets = visible.filter(canRefreshUsage);
-  const batch = $("#refresh-all");
-  batch.disabled = !targets.length || targets.some(file => refreshingUsage.has(file.auth_index));
-  batch.querySelector("span").textContent = filter ? "Refresh " + providers[filter] : "Refresh all";
-  batch.onclick = () => refreshUsage(targets);
+function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedControl()) {
   // The five-hour column shows only while some account has a five-hour window.
   const fiveHour = accounts.some(file => {
     const { used, reset } = quotaWindow(file, false);
     return Number.isFinite(used) || reset;
   });
-  list.parentElement.classList.toggle("weekly-only", !fiveHour);
-  list.replaceChildren();
-  for (const file of visible) {
-    const row = clone("#row");
-    row.dataset.id = file.auth_index || file.name;
-    const provider = row.querySelector(".provider");
-    provider.classList.add(file.provider);
-    provider.querySelector("use").setAttribute("href", "#" + file.provider);
-    row.querySelector("strong").textContent = accountName(file);
-    const tier = (file.id_token?.plan_type || file.organization_type || "").replace(/^claude_/, "").replaceAll("_", " ");
-    const plan = file.account_type === "api_key" ? "API key" : tier.charAt(0).toUpperCase() + tier.slice(1);
-    row.querySelector("small").textContent = providers[file.provider] + (plan ? " · " + plan : "");
-    const [label, color] = status(file);
-    const state = row.querySelector(".status");
-    state.className = "status " + color;
-    state.textContent = label;
-    row.querySelectorAll(".quota").forEach((node, i) => showQuota(node, file, i === 1));
-    const attempts = row.querySelector(".attempts");
-    attempts.append(count(file.attempts));
-    if (file.failures) attempts.append(element("small", count(file.failures) + " failed", "bad"));
-    const details = row.querySelector(".account");
-    details.onclick = () => accountDetails(file, row);
-    const button = row.querySelector(".refresh-usage");
-    button.hidden = !canRefreshUsage(file);
-    button.disabled = refreshingUsage.has(file.auth_index);
-    button.title = button.disabled ? "Refreshing usage…" : "Refresh usage";
-    button.setAttribute("aria-label", button.title + " for " + accountName(file));
-    button.onclick = () => refreshUsage([file]);
-    const error = usageErrors.get(file.auth_index);
-    if (error && !button.hidden) {
-      const message = element("small", "Usage refresh failed. " + error, "bad");
-      message.setAttribute("role", "alert");
-      row.append(message);
-    }
-    list.append(row);
-    if (row.dataset.id === account) {
-      const target = focused.matches(".refresh-usage") && !button.hidden && !button.disabled ? button : details;
-      target.focus({ preventScroll: true });
+  for (const panel of document.querySelectorAll(".pool")) {
+    const provider = panel.dataset.provider;
+    const listed = accounts.filter(file => file.provider === provider);
+    const targets = listed.filter(canRefreshUsage);
+    const batch = panel.querySelector(".refresh-all");
+    batch.disabled = !targets.length || targets.some(file => refreshingUsage.has(file.auth_index));
+    batch.querySelector("span").textContent = "Refresh " + providers[provider];
+    batch.onclick = () => refreshUsage(targets);
+    if (onBatch === provider && !batch.disabled) batch.focus({ preventScroll: true });
+    panel.querySelector(".members").classList.toggle("weekly-only", !fiveHour);
+    const list = panel.querySelector(".accounts");
+    list.replaceChildren();
+    for (const file of listed) {
+      const row = clone("#row");
+      row.dataset.id = file.auth_index || file.name;
+      const mark = row.querySelector(".provider");
+      mark.classList.add(file.provider);
+      mark.querySelector("use").setAttribute("href", "#" + file.provider);
+      row.querySelector("strong").textContent = accountName(file);
+      const tier = (file.id_token?.plan_type || file.organization_type || "").replace(/^claude_/, "").replaceAll("_", " ");
+      const plan = file.account_type === "api_key" ? "API key" : tier.charAt(0).toUpperCase() + tier.slice(1);
+      row.querySelector("small").textContent = providers[file.provider] + (plan ? " · " + plan : "");
+      const [label, color] = status(file);
+      const state = row.querySelector(".status");
+      state.className = "status " + color;
+      state.textContent = label;
+      row.querySelectorAll(".quota").forEach((node, i) => showQuota(node, file, i === 1));
+      const attempts = row.querySelector(".attempts");
+      attempts.append(count(file.attempts));
+      if (file.failures) attempts.append(element("small", count(file.failures) + " failed", "bad"));
+      const details = row.querySelector(".account");
+      details.onclick = () => accountDetails(file, row);
+      const button = row.querySelector(".refresh-usage");
+      button.hidden = !canRefreshUsage(file);
+      button.disabled = refreshingUsage.has(file.auth_index);
+      button.title = button.disabled ? "Refreshing usage…" : "Refresh usage";
+      button.setAttribute("aria-label", button.title + " for " + accountName(file));
+      button.onclick = () => refreshUsage([file]);
+      const error = usageErrors.get(file.auth_index);
+      if (error && !button.hidden) {
+        const message = element("small", "Usage refresh failed. " + error, "bad");
+        message.setAttribute("role", "alert");
+        row.append(message);
+      }
+      list.append(row);
+      if (row.dataset.id === id) {
+        const target = onRefresh && !button.hidden && !button.disabled ? button : details;
+        target.focus({ preventScroll: true });
+      }
     }
   }
-  $("#account-note").hidden = !list.childElementCount;
-  if (!list.childElementCount) {
-    const message = filter ? "No " + providers[filter] + " accounts." : "Add a Claude or Codex account to get started.";
-    list.append(element("p", message, "empty"));
-  }
+  $("#account-note").hidden = !accounts.length;
 }
-
-$("#filter").onclick = event => {
-  const selected = event.target.closest("button");
-  if (!selected) return;
-  filter = selected.dataset.provider;
-  for (const button of $("#filter").children) button.setAttribute("aria-pressed", button === selected);
-  showAccounts();
-};
 
 function openPanel(title) {
   $("#dialog-title").textContent = title;
@@ -1010,7 +1038,6 @@ async function authorize(provider, file) {
         } else {
           dialog.close();
         }
-        $("#filter button").click();
         refresh();
       } catch (error) {
         link.remove();
