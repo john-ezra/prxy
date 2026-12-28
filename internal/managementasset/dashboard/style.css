@@ -1,3 +1,4 @@
+/* The page is ink on paper. Color appears only to say how something is going: good, warn or error. */
 :root {
   --canvas: #f7f7f4;
   --paper: #fff;
@@ -5,23 +6,18 @@
   --muted: #656963;
   --line: #dedfd9;
   --tint: #eeefeb;
-  --accent: #e85628;
-  --claude: var(--accent);
-  --fable: #672704;
-  --codex: #46525d;
-  --antigravity: #3967b6;
+  --second: #8a8f88;
   --good: #28805b;
   --warn: #a45916;
   --error: #b33425;
   --small: .8125rem;
   --text: .9375rem;
   --heading: 1.5rem;
-  --display: 3rem;
   font: 100%/1.45 system-ui, sans-serif;
   font-synthesis: none;
   color: var(--ink);
   background: var(--canvas);
-  accent-color: var(--accent);
+  accent-color: var(--ink);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -32,16 +28,11 @@
     --muted: #acb0a9;
     --line: #383c39;
     --tint: #2d312e;
-    --accent: #ee6d3d;
-    --fable: #ce5300;
-    --codex: #8e9ca8;
-    --antigravity: #8bb4fa;
+    --second: #858b85;
     --good: #6bc89c;
     --warn: #f5bb70;
     --error: #ff897a;
   }
-  /* With both lines present, leave room for Fable above the dark background. */
-  .strip:has(.fable), .plot:has(.fable) { --series: #ffcfb5 }
 }
 
 * { box-sizing: border-box }
@@ -77,19 +68,19 @@ button, .primary, .bar, .actions, .identity, .brand, nav, .legend, dl > div { di
 button, .primary { justify-content: center; text-decoration: none; font-size: var(--small) }
 button:hover, summary:hover { background: var(--tint) }
 button:disabled { opacity: .55; cursor: default }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
 .icon { width: 2.375rem; padding: 0; color: var(--muted) }
 .primary { padding-inline: 1rem; background: var(--ink); color: var(--paper) }
 .primary:hover { background: color-mix(in srgb, var(--ink) 85%, var(--paper)) }
 input:is([type=password], [type=text]) { min-width: 0; width: 100%; background: var(--paper); border: 1px solid var(--line); font-size: 1rem; padding: .7rem .875rem }
 code { font-size: .95em }
 
-.brand { font-weight: 700; letter-spacing: -.05em; gap: .38em }
-.brand svg { width: 1.2em; height: 1.2em; color: var(--accent) }
+/* One unit of the drawing is one pixel in the header and two on the sign-in page, so its stems land on whole pixels. */
+.brand svg { width: 5rem; height: 2.5rem }
 .host { color: var(--muted); font-size: var(--small); overflow-wrap: anywhere }
 #signin { min-height: 100svh; padding: 10vh 1.5rem 18vh; display: grid; place-items: center }
 #connect { width: min(100%, 21rem) }
-#connect .brand { font-size: var(--display); gap: .24em }
+#connect .brand svg { width: 10rem; height: 5rem }
 #connect .host { margin: .75rem 0 2.5rem; font-size: var(--text) }
 #secret { margin-top: .5rem }
 #connect button { width: 100%; margin: .875rem 0 1.5rem; min-height: 2.875rem; font-size: var(--text); justify-content: space-between }
@@ -136,13 +127,13 @@ dd small { margin: 0 }
 .strip:has(.key) { column-gap: 1.25rem }
 .strip .key { display: flex; align-items: center; gap: .4rem }
 .strip .key::before { content: ""; width: 1rem; height: 2px; background: var(--series) }
-.claude { --series: var(--claude) }
-.fable { --series: var(--fable) }
-.codex { --series: var(--codex) }
-.antigravity { --series: var(--antigravity) }
+/* Ink draws a chart's main series. Grey draws the one that shares its chart. */
+.claude, .antigravity { --series: var(--ink) }
+.fable, .codex { --series: var(--second) }
 .guide { position: absolute; width: 100%; border-top: 1px solid var(--line); display: flex; align-items: center }
 .guide span { position: absolute; right: calc(100% + .8rem) }
-.tip { padding: .5rem .75rem; border-radius: .375rem; background: var(--ink); color: var(--canvas); line-height: 1.5; pointer-events: none }
+/* The ring parts a tip from the ink bars and lines it covers. */
+.tip { padding: .5rem .75rem; border-radius: .375rem; background: var(--ink); box-shadow: 0 0 0 2px var(--surface, var(--canvas)); color: var(--canvas); line-height: 1.5; pointer-events: none }
 
 /* A provider's panel: its reading and chart on one side, the accounts it sums on the other. */
 .pool { display: grid; grid-template-columns: 30rem minmax(0, 1fr); column-gap: 2.5rem }
@@ -169,7 +160,7 @@ dd small { margin: 0 }
 .plot > i { position: absolute; top: 100%; height: .375rem; border-left: 1px solid var(--line) }
 .reset { position: absolute; width: 1.5rem; height: 1.5rem; margin: 0 0 -.75rem -.75rem; border-radius: 50%; display: grid; place-items: center }
 .reset::before, .cursor i { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--surface, var(--canvas)) }
-.reset.shared::before { background: linear-gradient(to right, var(--series) 50%, var(--fable) 50%) }
+.reset.shared::before { background: linear-gradient(to right, var(--series) 50%, var(--second) 50%) }
 .gain { position: absolute; left: 50%; bottom: calc(50% + .5rem); translate: -50%; white-space: nowrap; line-height: 1.2; padding-inline: .2em; background: var(--surface, var(--canvas)) }
 .callout { display: none; position: absolute; inset-inline: 0; z-index: 1; pointer-events: none }
 .callout::before { content: ""; flex: var(--at) }
@@ -244,9 +235,8 @@ td.unpriced { color: var(--muted); font-weight: 400 }
 .model-group { padding-block: .875rem; font-weight: 400 }
 .model-group:not(:only-of-type) { cursor: pointer }
 .model-group + .model-group { border-top: 1px solid var(--line) }
-.model-group input { margin: 0; min-height: 0; width: 1rem; height: 1rem; accent-color: var(--series) }
-.model-group:has(input:checked) strong { color: var(--series) }
-.refresh-usage:disabled { color: var(--accent) }
+.model-group input { margin: 0; min-height: 0; width: 1rem; height: 1rem }
+.refresh-usage:disabled { color: var(--ink); opacity: 1 }
 @media (prefers-reduced-motion: no-preference) {
   .refresh-usage:disabled svg { animation: spin 1s linear infinite }
 }
@@ -259,7 +249,7 @@ td.unpriced { color: var(--muted); font-weight: 400 }
 .identity { min-width: 0; gap: .875rem }
 .identity span { min-width: 0 }
 .identity strong, .identity small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-.provider { width: 1.25rem; height: 1.25rem; color: var(--series) }
+.provider { width: 1.25rem; height: 1.25rem }
 .status { --dot: var(--muted); display: flex; align-items: center; gap: .5rem; font-size: var(--small) }
 .status.good { --dot: var(--good) }
 .status.busy { --dot: var(--warn) }
@@ -365,6 +355,5 @@ dialog .note, dialog details { margin-top: 1rem }
   .gain { display: none }
   .cursor .tip, .cursor.flip .tip { left: 0; right: auto; translate: calc(-1 * var(--at)) calc(-100% - .625rem) }
   .primary { padding-inline: .75rem }
-  .brand { gap: .15em }
   .bucket time:not(.edge) { display: none }
 }

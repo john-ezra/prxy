@@ -292,7 +292,6 @@ function showUsage() {
   $("#models").hidden = !rows.length;
   $("#models tbody").replaceChildren(...rows.map(row => {
     const line = clone("#model-row");
-    line.className = row.provider;
     line.querySelector("use").setAttribute("href", "#" + row.provider);
     line.querySelector("b").textContent = row.model;
     const cells = line.querySelectorAll("td");
@@ -986,9 +985,7 @@ function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedContro
     for (const file of listed) {
       const row = clone("#row");
       row.dataset.id = file.auth_index || file.name;
-      const mark = row.querySelector(".provider");
-      mark.classList.add(file.provider);
-      mark.querySelector("use").setAttribute("href", "#" + file.provider);
+      row.querySelector(".provider use").setAttribute("href", "#" + file.provider);
       row.querySelector("strong").textContent = accountName(file);
       const tier = (file.id_token?.plan_type || file.organization_type || "").replace(/^claude_/, "").replaceAll("_", " ");
       const plan = file.account_type === "api_key" ? "API key" : tier.charAt(0).toUpperCase() + tier.slice(1);
