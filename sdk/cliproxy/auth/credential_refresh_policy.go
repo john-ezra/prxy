@@ -181,10 +181,7 @@ func CredentialCheck(a *Auth, now time.Time, interval time.Duration, caps Refres
 	if caps.AcquireMissingToken || codexOuterMissingAccessToken(a) {
 		return CredentialRefreshCheck{Next: now}
 	}
-	last := a.LastRefreshedAt
-	if metaLast, ok := authLastRefreshTimestamp(a); ok && metaLast.After(last) {
-		last = metaLast
-	}
+	last := a.EffectiveLastRefreshedAt()
 	expiry, _ := a.ExpirationTime()
 	preferred := authPreferredInterval(a)
 	var lead *time.Duration
