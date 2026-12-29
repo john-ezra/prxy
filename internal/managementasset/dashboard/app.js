@@ -240,20 +240,32 @@ function spans(now) {
   });
 }
 
+// The kinds of token Usage tells apart, for an entry's tokens or what each kind of them cost.
+// A cache write is input the provider read in full, so it counts as input here.
+const kinds = (of = {}) => ({
+  input: (of.input || 0) + (of.cache_write || 0) + (of.cache_write_long || 0), cached: of.cache_read || 0, output: of.output || 0,
+});
+
 // Every token a sum counted, whatever its kind.
-const processed = sum => sum.input + sum.cached + sum.output;
+const processed = sum => sum.tokens.input + sum.tokens.cached + sum.tokens.output;
 
 // Usage has a card for each way to measure the chosen period: what its tokens
 // would cost at the providers' API prices, and how many they were.
 const measures = {
-  cost: { unit: "at API prices", least: .02, of: sum => sum.cost, format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0) },
-  tokens: { unit: "processed", least: 2, of: processed, format: compact.format },
+  cost: {
+    unit: "at API prices", least: .02, of: sum => sum.cost, parts: sum => sum.costs,
+    format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0), exact: () => "",
+  },
+  tokens: {
+    unit: "processed", least: 2, of: processed, parts: sum => sum.tokens,
+    format: compact.format, exact: value => count(value) + " tokens",
+  },
 };
 
 function showUsage() {
   const hourly = period === "day";
   const starts = spans(Date.now());
-  const sum = () => ({ input: 0, cached: 0, output: 0, cost: 0, priced: true });
+  const sum = () => ({ tokens: kinds(), costs: kinds(), cost: 0, priced: true });
   const buckets = starts.map(at => ({ at, claude: sum(), codex: sum() }));
   const total = sum(), models = new Map();
   perAccount = new Map();
@@ -262,21 +274,17 @@ function showUsage() {
     if (!bucket || !Object.hasOwn(providers, entry.provider)) continue;
     if (!models.has(entry.model)) models.set(entry.model, { ...sum(), model: entry.model, provider: entry.provider });
     if (!perAccount.has(entry.auth_index)) perAccount.set(entry.auth_index, sum());
+    const tokens = kinds(entry), costs = kinds(entry.cost_by_kind);
     for (const row of [total, models.get(entry.model), perAccount.get(entry.auth_index), bucket[entry.provider]]) {
-      // A cache write is input the provider read in full, so it counts as input here.
-      row.input += (entry.input || 0) + (entry.cache_write || 0) + (entry.cache_write_long || 0);
-      row.cached += entry.cache_read || 0;
-      row.output += entry.output || 0;
+      for (const kind in tokens) {
+        row.tokens[kind] += tokens[kind];
+        row.costs[kind] += costs[kind];
+      }
       row.cost += entry.cost || 0;
       row.priced &&= entry.cost !== undefined;
     }
   }
   $("#counting").hidden = spending.recording;
-  for (const kind of ["input", "cached", "output"]) {
-    $("#tokens-" + kind).textContent = compact.format(total[kind]);
-    $("#tokens-" + kind).title = count(total[kind]) + " tokens";
-  }
-  $("#tokens .hero").title = count(processed(total)) + " tokens";
   const day = { month: "short", day: "numeric" };
   // The two charts share their bars' times, so a day reads straight across the cards.
   const bars = buckets.map((b, i) => {
@@ -291,9 +299,15 @@ function showUsage() {
   });
   const empty = models.size ? "Prxy has no price for the tokens counted in the last " + periods[period] + "."
     : spending.recording ? "Token counts will appear after your next request." : "No tokens counted in the last " + periods[period] + ".";
-  for (const [name, { unit, least, of, format, axis }] of Object.entries(measures)) {
+  for (const [name, { unit, least, of, parts, format, axis, exact }] of Object.entries(measures)) {
     const card = $("#" + name);
     card.querySelector(".hero").textContent = format(of(total));
+    card.querySelector(".hero").title = exact(of(total));
+    for (const [kind, value] of Object.entries(parts(total))) {
+      const part = card.querySelector("[data-kind=" + kind + "]");
+      part.textContent = format(value);
+      part.title = exact(value);
+    }
     card.querySelector(".unit").textContent = unit + " · last " + periods[period];
     for (const provider of Object.keys(providers)) {
       card.querySelector(".legend ." + provider + " b").textContent = format(buckets.reduce((n, b) => n + of(b[provider]), 0));
@@ -309,9 +323,9 @@ function showUsage() {
     line.querySelector("use").setAttribute("href", "#" + row.provider);
     line.querySelector("b").textContent = row.model;
     const cells = line.querySelectorAll("td");
-    ["input", "cached", "output"].forEach((kind, i) => {
-      cells[i].textContent = compact.format(row[kind]);
-      cells[i].title = count(row[kind]) + " tokens";
+    Object.values(row.tokens).forEach((value, i) => {
+      cells[i].textContent = compact.format(value);
+      cells[i].title = count(value) + " tokens";
     });
     cells[3].textContent = price(row);
     cells[3].classList.toggle("unpriced", !row.priced && !row.cost);

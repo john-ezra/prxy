@@ -80,6 +80,14 @@ func TestTokensAreCountedPricedAndKeptAcrossARestart(t *testing.T) {
 			case entry.Cost == nil || math.Abs(*entry.Cost-expected.cost) > 1e-9:
 				t.Errorf("%s: cost %v, want %v", entry.Model, entry.Cost, expected.cost)
 			}
+			// Each kind of token carries its own share of the cost.
+			if got := entry.CostByKind; entry.Model == "claude-opus-5-6" {
+				split := Costs{Input: 0.004, CacheRead: 0.04, CacheWrite: 0.03, CacheWriteLong: 0.032, Output: 0.04}
+				if got == nil || math.Abs(got.Input-split.Input)+math.Abs(got.CacheRead-split.CacheRead)+math.Abs(got.CacheWrite-split.CacheWrite)+
+					math.Abs(got.CacheWriteLong-split.CacheWriteLong)+math.Abs(got.Output-split.Output) > 1e-9 {
+					t.Errorf("%s: cost by kind %+v, want %+v", entry.Model, got, split)
+				}
+			}
 		}
 	}
 
