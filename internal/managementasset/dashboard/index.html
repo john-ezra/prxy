@@ -77,6 +77,7 @@
         </div>
         <p id="counting" hidden>Prxy is not counting tokens because usage statistics are off. <button>Turn them on</button></p>
         <p id="counting-error" role="alert" class="error"></p>
+        <p id="lithium-warning" role="alert" class="error"></p>
         <div class="cards">
           <section id="cost" class="panel" aria-labelledby="cost-title">
             <div class="summary">
@@ -94,6 +95,7 @@
               <div class="legend">
                 <span class="claude">Claude <b></b></span>
                 <span class="codex">Codex <b></b></span>
+                <span class="antigravity" title="Counted by Lithium for the threads it ran" hidden>Antigravity <b></b></span>
                 <span class="aside"></span>
               </div>
               <div id="cost-chart" class="bars" role="group" aria-label="Estimated cost by provider. Use left and right arrows to inspect each bar."></div>
@@ -115,6 +117,7 @@
               <div class="legend">
                 <span class="claude">Claude <b></b></span>
                 <span class="codex">Codex <b></b></span>
+                <span class="antigravity" title="Counted by Lithium for the threads it ran" hidden>Antigravity <b></b></span>
                 <span class="aside"></span>
               </div>
               <div id="tokens-chart" class="bars" role="group" aria-label="Tokens by provider. Use left and right arrows to inspect each bar."></div>

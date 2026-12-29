@@ -7,6 +7,7 @@
   --line: #dedfd9;
   --tint: #eeefeb;
   --second: #8a8f88;
+  --third: #565b55;
   --good: #28805b;
   --warn: #a45916;
   --error: #b33425;
@@ -29,6 +30,7 @@
     --line: #383c39;
     --tint: #2d312e;
     --second: #858b85;
+    --third: #b8bcb6;
     --good: #6bc89c;
     --warn: #f5bb70;
     --error: #ff897a;
@@ -110,7 +112,7 @@ main > section { margin-block: 2rem 1rem }
 #range button { flex: 1 0 auto }
 main > section > .section-head { margin-bottom: 1rem }
 #reload { color: var(--muted); font-weight: 400; padding-inline: .5rem; gap: .75rem }
-#warning { margin-bottom: 1rem }
+#warning, #lithium-warning { margin-bottom: 1rem }
 
 /* Every group is a panel: the surface the dialog uses, set on the page. */
 .panel { --surface: var(--paper); background: var(--paper); border: 1px solid var(--line); border-radius: 1rem; padding: 1.5rem }
@@ -131,9 +133,10 @@ dd small { margin: 0 }
 .strip:has(.key) { column-gap: 1.25rem }
 .strip .key { display: flex; align-items: center; gap: .4rem }
 .strip .key::before { content: ""; width: 1rem; height: 2px; background: var(--series) }
-/* Ink draws a chart's main series. Grey draws the one that shares its chart. */
+/* Ink draws a chart's main series. Grey draws the one that shares its chart. A tone between them draws a third. */
 .claude, .antigravity { --series: var(--ink) }
 .fable, .codex { --series: var(--second) }
+.cards .antigravity { --series: var(--third) }
 .guide { position: absolute; width: 100%; border-top: 1px solid var(--line); display: flex; align-items: center }
 .guide span { position: absolute; right: calc(100% + .8rem) }
 /* The ring parts a tip from the ink bars and lines it covers. */
@@ -182,6 +185,10 @@ dd small { margin: 0 }
 .legend span::before { content: ""; width: .625rem; height: .625rem; border-radius: 2px; background: var(--series) }
 .aside { margin-left: auto; color: var(--muted) }
 .legend .aside::before { display: none }
+/* A third series and the aside outgrow a card's row, so they take a second one in both cards, whatever their figures. */
+.cards .legend:has(.antigravity:not([hidden])) { flex-wrap: wrap; row-gap: 0 }
+.cards .legend:has(.antigravity:not([hidden]))::before { content: ""; order: 1; flex-basis: 100%; height: .375rem }
+.cards .legend :is(.antigravity, .aside) { order: 2 }
 .bars { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter, 3rem); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
 .bucket { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: end; align-items: center }
 /* Bars fill the chart however few there are: the gap between them stops growing at .5rem. */

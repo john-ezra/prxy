@@ -242,7 +242,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	auth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)
 	applySignatureCacheConfig(nil, cfg)
 	// Initialize management handler
-	s.configureAntigravity(cfg)
+	s.configureLocalUsage(cfg)
 	s.mgmt = managementHandlers.NewHandler(cfg, configFilePath, authManager)
 	s.mgmtV8 = managementv8.NewHandler(authManager)
 	s.mgmt.SetPluginHost(optionState.pluginHost)
@@ -449,7 +449,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	log.Debug("Stopping API server...")
 
 	s.cfgMu.Lock()
-	s.configureAntigravity(nil)
+	s.configureLocalUsage(nil)
 	s.cfgMu.Unlock()
 
 	if s.keepAliveEnabled {
