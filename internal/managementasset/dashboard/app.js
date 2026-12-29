@@ -31,7 +31,6 @@ let checkingAntigravity = false;
 let chartGroup = "gemini";
 let spending = { recording: true, usage: [] };
 let period = "week";
-let measure = "cost";
 let perAccount = new Map();
 let update = 0;
 const refreshingUsage = new Set();
@@ -128,7 +127,7 @@ async function refresh() {
       spending = { recording: true, usage: [] };
       usageErrors.clear();
       $("#chart").replaceChildren();
-      $("#spend").replaceChildren();
+      for (const name of Object.keys(measures)) $("#" + name + "-chart").replaceChildren();
       $("#models tbody").replaceChildren();
       $("#pool").replaceChildren();
       $("#dashboard").hidden = true;
@@ -244,28 +243,19 @@ function spans(now) {
 // Every token a sum counted, whatever its kind.
 const processed = sum => sum.input + sum.cached + sum.output;
 
-// The chosen period reads in either measure: what its tokens would cost at the
-// providers' API prices, or how many they were.
+// Usage has a card for each way to measure the chosen period: what its tokens
+// would cost at the providers' API prices, and how many they were.
 const measures = {
-  cost: {
-    unit: "at API prices", column: "At API prices", chart: "Estimated cost", least: .02,
-    of: sum => sum.cost, format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0), row: price, exact: () => "",
-  },
-  tokens: {
-    unit: "tokens", column: "Total", chart: "Tokens", least: 2,
-    of: processed, format: compact.format, row: sum => compact.format(processed(sum)),
-    exact: sum => count(processed(sum)) + " tokens",
-  },
+  cost: { unit: "at API prices", least: .02, of: sum => sum.cost, format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0) },
+  tokens: { unit: "processed", least: 2, of: processed, format: compact.format },
 };
 
-// The headline, the chart and the table's last column follow the chosen measure.
 function showUsage() {
   const hourly = period === "day";
   const starts = spans(Date.now());
   const sum = () => ({ input: 0, cached: 0, output: 0, cost: 0, priced: true });
   const buckets = starts.map(at => ({ at, claude: sum(), codex: sum() }));
   const total = sum(), models = new Map();
-  const chosen = measures[measure], other = measures[measure === "cost" ? "tokens" : "cost"];
   perAccount = new Map();
   for (const entry of spending.usage || []) {
     const bucket = buckets[starts.findLastIndex(at => at <= entry.at * 1000)];
@@ -282,36 +272,38 @@ function showUsage() {
     }
   }
   $("#counting").hidden = spending.recording;
-  $("#spent").textContent = chosen.format(chosen.of(total));
-  $("#spent").title = chosen.exact(total);
-  $("#spent-unit").textContent = [chosen.unit, other.format(other.of(total)) + " " + other.unit, "last " + periods[period]].join(" · ");
   for (const kind of ["input", "cached", "output"]) {
     $("#tokens-" + kind).textContent = compact.format(total[kind]);
     $("#tokens-" + kind).title = count(total[kind]) + " tokens";
   }
-  for (const provider of Object.keys(providers)) {
-    $("#" + provider + "-spent").textContent = chosen.format(buckets.reduce((n, b) => n + chosen.of(b[provider]), 0));
-  }
-  $("#spend").setAttribute("aria-label", chosen.chart + " by provider. Use left and right arrows to inspect each bar.");
-  $("#grain").textContent = (hourly ? "By hour" : "By day") + " · local time";
+  $("#tokens .hero").title = count(processed(total)) + " tokens";
   const day = { month: "short", day: "numeric" };
-  showBars($("#spend"), buckets.map((b, i) => {
+  // The two charts share their bars' times, so a day reads straight across the cards.
+  const bars = buckets.map((b, i) => {
     const date = new Date(b.at), last = i === buckets.length - 1;
     const tick = hourly ? dayTime(date) : period === "week" ? weekday(date) : date.toLocaleDateString([], day);
     return {
-      claude: chosen.of(b.claude), codex: chosen.of(b.codex), mark: b.at,
+      mark: b.at,
       title: hourly ? dayTime(date, true) : date.toLocaleDateString([], { weekday: "short", ...day }),
       tick: last ? (hourly ? "Now" : "Today") : period === "week" || i % 6 === (buckets.length - 1) % 6 ? tick : "",
       edge: last || i === 0,
     };
-  }), {
-    least: chosen.least, format: chosen.format, axis: chosen.axis,
-    empty: models.size ? "Prxy has no price for the tokens counted in the last " + periods[period] + "."
-      : spending.recording ? "Token counts will appear after your next request." : "No tokens counted in the last " + periods[period] + ".",
   });
-  const rows = [...models.values()].sort((a, b) => chosen.of(b) - chosen.of(a) || processed(b) - processed(a));
+  const empty = models.size ? "Prxy has no price for the tokens counted in the last " + periods[period] + "."
+    : spending.recording ? "Token counts will appear after your next request." : "No tokens counted in the last " + periods[period] + ".";
+  for (const [name, { unit, least, of, format, axis }] of Object.entries(measures)) {
+    const card = $("#" + name);
+    card.querySelector(".hero").textContent = format(of(total));
+    card.querySelector(".unit").textContent = unit + " · last " + periods[period];
+    for (const provider of Object.keys(providers)) {
+      card.querySelector(".legend ." + provider + " b").textContent = format(buckets.reduce((n, b) => n + of(b[provider]), 0));
+    }
+    card.querySelector(".aside").textContent = (hourly ? "By hour" : "By day") + " · local time";
+    showBars(card.querySelector(".bars"), bars.map((bar, i) => ({ ...bar, claude: of(buckets[i].claude), codex: of(buckets[i].codex) })),
+      { least, format, axis, empty });
+  }
+  const rows = [...models.values()].sort((a, b) => b.cost - a.cost || processed(b) - processed(a));
   $("#models").hidden = !rows.length;
-  $("#models thead th:last-child").textContent = chosen.column;
   $("#models tbody").replaceChildren(...rows.map(row => {
     const line = clone("#model-row");
     line.querySelector("use").setAttribute("href", "#" + row.provider);
@@ -321,9 +313,8 @@ function showUsage() {
       cells[i].textContent = compact.format(row[kind]);
       cells[i].title = count(row[kind]) + " tokens";
     });
-    cells[3].textContent = chosen.row(row);
-    cells[3].title = chosen.exact(row);
-    cells[3].classList.toggle("unpriced", measure === "cost" && !row.priced && !row.cost);
+    cells[3].textContent = price(row);
+    cells[3].classList.toggle("unpriced", !row.priced && !row.cost);
     return line;
   }));
   $("#unpriced").textContent = total.priced ? "" : " The estimate leaves out the tokens Prxy has no price for.";
@@ -334,27 +325,15 @@ function price(sum) {
   return sum.priced ? money(sum.cost) : sum.cost ? "Over " + money(sum.cost) : "No price";
 }
 
-$("#spend").onkeydown = arrows;
+for (const name of Object.keys(measures)) $("#" + name + "-chart").onkeydown = arrows;
 
-// A choice keeps one of its buttons pressed.
-function choice(selector, pick) {
-  $(selector).onclick = event => {
-    const selected = event.target.closest("button");
-    if (!selected) return;
-    for (const button of $(selector).children) button.setAttribute("aria-pressed", button === selected);
-    pick(selected.dataset);
-  };
-}
-
-choice("#measure", chose => {
-  measure = chose.measure;
-  redraw(showUsage);
-});
-// A longer period needs counts from further back.
-choice("#range", chose => {
-  period = chose.period;
+$("#range").onclick = event => {
+  const selected = event.target.closest("button");
+  if (!selected) return;
+  period = selected.dataset.period;
+  for (const button of $("#range").children) button.setAttribute("aria-pressed", button === selected);
   refresh();
-});
+};
 
 // Counting follows the usage statistics setting, which starts off.
 $("#counting button").onclick = async event => {
