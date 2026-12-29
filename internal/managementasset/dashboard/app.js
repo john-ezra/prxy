@@ -20,6 +20,8 @@ const money = (value, digits = value < 100 ? 2 : 0) =>
   value.toLocaleString([], { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
 const HOUR = 36e5, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const providers = { claude: "Claude", codex: "Codex" };
+// Usage also counts Antigravity where Prxy reads Lithium, which counted it. Prxy holds no account of it.
+const counted = () => spending.lithium ? { ...providers, antigravity: "Antigravity" } : providers;
 const accountName = file => file.note || file.email || file.name;
 const dialog = $("dialog");
 const content = $("#content");
@@ -186,11 +188,11 @@ function showActivity(flight) {
   }), { least: 2, format: count, empty: accounts.length ? "No recent attempts" : "Activity will appear after your first request." });
 }
 
-// One bar for each bucket, stacked by provider. A bucket is { mark, title, tick, edge, claude, codex }.
+// One bar for each bucket, stacked by provider. A bucket is { mark, title, tick, edge } with a value for each of the series.
 // The axis may round its labels to suit its top value, where a bar states its own in full.
-function showBars(chart, buckets, { least, format, axis = format, empty }) {
+function showBars(chart, buckets, { series = providers, least, format, axis = format, empty }) {
   chart.replaceChildren();
-  const peak = Math.max(0, ...buckets.map(b => b.claude + b.codex));
+  const peak = Math.max(0, ...buckets.map(b => Object.keys(series).reduce((sum, provider) => sum + b[provider], 0)));
   if (!peak) {
     chart.append(element("p", empty, "empty"));
     return;
@@ -210,15 +212,17 @@ function showBars(chart, buckets, { least, format, axis = format, empty }) {
     bar.setAttribute("role", "img");
     const tip = element("span", b.title, "tip");
     tip.style.setProperty("--at", i / (buckets.length - 1) * 100 + "%");
-    for (const [provider, name] of Object.entries(providers)) {
+    let label = b.title;
+    for (const [provider, name] of Object.entries(series)) {
       tip.append(element("br"), name + "  " + format(b[provider]));
+      label += ", " + name + " " + format(b[provider]);
       if (!b[provider]) continue;
       const segment = element("i", "", provider);
       segment.style.height = b[provider] / max * 100 + "%";
       bar.append(segment);
     }
     bar.append(tip);
-    bar.setAttribute("aria-label", b.title + ", Claude " + format(b.claude) + ", Codex " + format(b.codex));
+    bar.setAttribute("aria-label", label);
     if (b.tick) bar.append(element("time", b.tick, b.edge ? "edge" : ""));
     chart.append(bar);
   });
@@ -267,16 +271,23 @@ function showUsage() {
   const hourly = period === "day";
   const starts = spans(Date.now());
   const sum = () => ({ tokens: kinds(), costs: kinds(), cost: 0, priced: true });
-  const buckets = starts.map(at => ({ at, claude: sum(), codex: sum() }));
+  const series = counted();
+  const buckets = starts.map(at => ({ at, ...Object.fromEntries(Object.keys(series).map(provider => [provider, sum()])) }));
   const total = sum(), models = new Map();
   perAccount = new Map();
   for (const entry of spending.usage || []) {
     const bucket = buckets[starts.findLastIndex(at => at <= entry.at * 1000)];
-    if (!bucket || !Object.hasOwn(providers, entry.provider)) continue;
-    if (!models.has(entry.model)) models.set(entry.model, { ...sum(), model: entry.model, provider: entry.provider });
-    if (!perAccount.has(entry.auth_index)) perAccount.set(entry.auth_index, sum());
+    if (!bucket || !Object.hasOwn(series, entry.provider)) continue;
+    // Antigravity serves Claude's models too, and its use of one is a row of its own.
+    const model = entry.provider + " " + entry.model;
+    if (!models.has(model)) models.set(model, { ...sum(), model: entry.model, provider: entry.provider });
+    const rows = [total, models.get(model), bucket[entry.provider]];
+    if (Object.hasOwn(providers, entry.provider)) {
+      if (!perAccount.has(entry.auth_index)) perAccount.set(entry.auth_index, sum());
+      rows.push(perAccount.get(entry.auth_index));
+    }
     const tokens = kinds(entry), costs = kinds(entry.cost_by_kind);
-    for (const row of [total, models.get(entry.model), perAccount.get(entry.auth_index), bucket[entry.provider]]) {
+    for (const row of rows) {
       for (const kind in tokens) {
         row.tokens[kind] += tokens[kind];
         row.costs[kind] += costs[kind];
@@ -286,6 +297,7 @@ function showUsage() {
     }
   }
   $("#counting").hidden = spending.recording;
+  $("#lithium-warning").textContent = spending.lithium?.warning || "";
   const day = { month: "short", day: "numeric" };
   // The two charts share their bars' times, so a day reads straight across the cards.
   const bars = buckets.map((b, i) => {
@@ -310,12 +322,14 @@ function showUsage() {
       part.title = exact(value);
     }
     card.querySelector(".unit").textContent = unit + " · last " + periods[period];
-    for (const provider of Object.keys(providers)) {
+    card.querySelector(".legend .antigravity").hidden = !spending.lithium;
+    for (const provider of Object.keys(series)) {
       card.querySelector(".legend ." + provider + " b").textContent = format(buckets.reduce((n, b) => n + of(b[provider]), 0));
     }
     card.querySelector(".aside").textContent = (hourly ? "By hour" : "By day") + " · local time";
-    showBars(card.querySelector(".bars"), bars.map((bar, i) => ({ ...bar, claude: of(buckets[i].claude), codex: of(buckets[i].codex) })),
-      { least, format, axis, empty });
+    showBars(card.querySelector(".bars"),
+      bars.map((bar, i) => ({ ...bar, ...Object.fromEntries(Object.keys(series).map(provider => [provider, of(buckets[i][provider])])) })),
+      { series, least, format, axis, empty });
   }
   const rows = [...models.values()].sort((a, b) => b.cost - a.cost || processed(b) - processed(a));
   $("#models").hidden = !rows.length;
@@ -323,6 +337,8 @@ function showUsage() {
     const line = clone("#model-row");
     line.querySelector("use").setAttribute("href", "#" + row.provider);
     line.querySelector("b").textContent = row.model;
+    // Prxy carried none of Antigravity's requests, so its rows say who counted them.
+    if (row.provider === "antigravity") line.querySelector("b").after(element("small", "via Lithium"));
     const cells = line.querySelectorAll("td");
     Object.values(row.tokens).forEach((value, i) => {
       cells[i].textContent = compact.format(value);

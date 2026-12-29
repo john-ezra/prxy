@@ -173,7 +173,7 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 		s.exampleAPIKeySafeModeActive.Store(exampleAPIKeySafeModeRequired)
 	}
 	s.cfgMu.Lock()
-	s.configureAntigravity(cfg)
+	s.configureLocalUsage(cfg)
 	s.cfg = cfg
 	s.cfgMu.Unlock()
 	if s.codexLiveHandler != nil {

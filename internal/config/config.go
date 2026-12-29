@@ -99,6 +99,9 @@ type Config struct {
 	// AntigravityEnabled checks the local Antigravity CLI for dashboard quota readings.
 	AntigravityEnabled bool `yaml:"antigravity-enabled" json:"antigravity-enabled"`
 
+	// LithiumEnabled reads the local Lithium CLI for the tokens it counted for Antigravity.
+	LithiumEnabled bool `yaml:"lithium-enabled" json:"lithium-enabled"`
+
 	// RedisUsageQueueRetentionSeconds controls how long usage queue items are retained
 	// in memory for Management API consumers.
 	// Default: 60. Max: 3600.

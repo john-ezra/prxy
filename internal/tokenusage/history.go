@@ -22,9 +22,10 @@ import (
 
 const (
 	saveInterval = 10 * time.Minute
-	retention    = 30 * 24 * time.Hour
-	fileVersion  = 1
-	pluginName   = "token-usage"
+	// Retention is how far back the counts go.
+	Retention   = 30 * 24 * time.Hour
+	fileVersion = 1
+	pluginName  = "token-usage"
 )
 
 // Key names tokens that were billed alike: one account's use of one model, at
@@ -324,7 +325,7 @@ func (h *history) load() error {
 // save drops the hours older than the retention, then writes the rest if
 // anything changed since the last save.
 func (h *history) save(now time.Time) {
-	cutoff := now.Add(-retention).Unix()
+	cutoff := now.Add(-Retention).Unix()
 	h.mu.Lock()
 	for key := range h.usage {
 		if key.At < cutoff {

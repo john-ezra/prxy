@@ -991,6 +991,11 @@ observability:
     # Requires a signed-in agy on the server's PATH. No Google model requests go through Prxy.
     antigravity-enabled: false
 
+    # Count the tokens Antigravity used in the dashboard's Usage, as Lithium counted them.
+    # Prxy runs lithium usage --json when the dashboard asks, at most once a minute, and keeps
+    # nothing. Requires Lithium on the server's PATH. Only work Lithium ran is counted.
+    lithium-enabled: false
+
     # How long (in seconds) usage queue items are retained in memory for the Management API.
     # The local Redis RESP usage output is disabled.
     # Default: 60. Max: 3600.

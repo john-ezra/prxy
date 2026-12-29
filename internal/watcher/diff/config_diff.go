@@ -68,6 +68,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.AntigravityEnabled != newCfg.AntigravityEnabled {
 		changes = append(changes, fmt.Sprintf("antigravity-enabled: %t -> %t", oldCfg.AntigravityEnabled, newCfg.AntigravityEnabled))
 	}
+	if oldCfg.LithiumEnabled != newCfg.LithiumEnabled {
+		changes = append(changes, fmt.Sprintf("lithium-enabled: %t -> %t", oldCfg.LithiumEnabled, newCfg.LithiumEnabled))
+	}
 	if oldCfg.UsageStatisticsEnabled != newCfg.UsageStatisticsEnabled {
 		changes = append(changes, fmt.Sprintf("usage-statistics-enabled: %t -> %t", oldCfg.UsageStatisticsEnabled, newCfg.UsageStatisticsEnabled))
 	}

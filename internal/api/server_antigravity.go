@@ -7,13 +7,16 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/lithium"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
 )
 
-// configureAntigravity runs at startup and under cfgMu before replacing the
+// configureLocalUsage follows the settings that read usage from the local
+// CLIs. It runs at startup and under cfgMu before replacing the
 // configuration. Unrelated reloads should not start another CLI check.
-func (s *Server) configureAntigravity(cfg *config.Config) {
+func (s *Server) configureLocalUsage(cfg *config.Config) {
+	lithium.Enable(cfg != nil && cfg.LithiumEnabled && !cfg.Home.Enabled)
 	enabled := cfg != nil && cfg.AntigravityEnabled && !cfg.Home.Enabled
 	if s.antigravity != nil {
 		if enabled && s.cfg.AuthDir == cfg.AuthDir {
