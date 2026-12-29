@@ -66,68 +66,86 @@
         <div id="pool"></div>
       </section>
 
-      <div class="lower">
-        <section class="panel" aria-labelledby="usage-title">
-          <div class="summary">
-            <div class="bar section-head">
-              <h2 id="usage-title">Usage</h2>
-              <div id="measure" class="choice" role="group" aria-label="Usage measure">
-                <button aria-pressed="true" data-measure="cost">Cost</button>
-                <button aria-pressed="false" data-measure="tokens">Tokens</button>
-              </div>
-              <div id="range" class="choice" role="group" aria-label="Usage period">
-                <button aria-pressed="false" data-period="day">24 hours</button>
-                <button aria-pressed="true" data-period="week">7 days</button>
-                <button aria-pressed="false" data-period="month">30 days</button>
-              </div>
-            </div>
-            <p id="counting" hidden>Prxy is not counting tokens because usage statistics are off. <button>Turn them on</button></p>
-            <p id="counting-error" role="alert" class="error"></p>
-            <p class="figure"><span id="spent" class="hero"></span><span id="spent-unit" class="unit"></span></p>
-            <dl class="strip">
-              <div><dt>Input</dt><dd id="tokens-input"></dd></div>
-              <div><dt>Cache reads</dt><dd id="tokens-cached"></dd></div>
-              <div><dt>Output</dt><dd id="tokens-output"></dd></div>
-            </dl>
+      <section aria-labelledby="usage-title">
+        <div class="bar section-head">
+          <h2 id="usage-title">Usage</h2>
+          <div id="range" class="choice" role="group" aria-label="Usage period">
+            <button aria-pressed="false" data-period="day">24 hours</button>
+            <button aria-pressed="true" data-period="week">7 days</button>
+            <button aria-pressed="false" data-period="month">30 days</button>
           </div>
-          <div class="history">
-            <div class="legend">
-              <span class="claude">Claude <b id="claude-spent"></b></span>
-              <span class="codex">Codex <b id="codex-spent"></b></span>
-              <span id="grain" class="aside"></span>
-            </div>
-            <div id="spend" class="bars" role="group"></div>
-          </div>
-        </section>
-        <div class="panel models">
-          <table id="models" aria-labelledby="usage-title" hidden>
-            <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Cache reads</th><th scope="col">Output</th><th scope="col"></th></tr></thead>
-            <tbody></tbody>
-          </table>
         </div>
-        <p class="note">An estimate of what these tokens would cost at the providers’ API list prices. It is not what your subscriptions cost. Input includes cache writes. Prxy keeps 30 days of counts.<span id="unpriced"></span></p>
-        <section class="panel" aria-labelledby="activity-title">
-          <div class="summary">
-            <div class="bar section-head">
-              <h2 id="activity-title">Activity</h2>
+        <p id="counting" hidden>Prxy is not counting tokens because usage statistics are off. <button>Turn them on</button></p>
+        <p id="counting-error" role="alert" class="error"></p>
+        <div class="cards">
+          <section id="cost" class="panel" aria-labelledby="cost-title">
+            <div class="summary">
+              <div class="bar section-head">
+                <h3 id="cost-title">Cost</h3>
+              </div>
+              <p class="figure"><span class="hero"></span><span class="unit"></span></p>
             </div>
-            <p class="figure"><span id="total" class="hero"></span><span id="period" class="unit"></span></p>
-            <dl class="strip">
-              <div><dt>Succeeded</dt><dd id="success"></dd></div>
-              <div><dt>Failed</dt><dd id="failed"></dd></div>
-              <div><dt>In flight</dt><dd id="flight"></dd></div>
-            </dl>
-          </div>
-          <div class="history">
-            <div class="legend">
-              <span class="claude">Claude <b id="claude-count"></b></span>
-              <span class="codex">Codex <b id="codex-count"></b></span>
-              <span class="aside">10 min intervals · server time</span>
+            <div class="history">
+              <div class="legend">
+                <span class="claude">Claude <b></b></span>
+                <span class="codex">Codex <b></b></span>
+                <span class="aside"></span>
+              </div>
+              <div id="cost-chart" class="bars" role="group" aria-label="Estimated cost by provider. Use left and right arrows to inspect each bar."></div>
             </div>
-            <div id="chart" class="bars" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
+          </section>
+          <section id="tokens" class="panel" aria-labelledby="tokens-title">
+            <div class="summary">
+              <div class="bar section-head">
+                <h3 id="tokens-title">Tokens</h3>
+              </div>
+              <p class="figure"><span class="hero"></span><span class="unit"></span></p>
+              <dl class="strip">
+                <div><dt>Input</dt><dd id="tokens-input"></dd></div>
+                <div><dt>Cache reads</dt><dd id="tokens-cached"></dd></div>
+                <div><dt>Output</dt><dd id="tokens-output"></dd></div>
+              </dl>
+            </div>
+            <div class="history">
+              <div class="legend">
+                <span class="claude">Claude <b></b></span>
+                <span class="codex">Codex <b></b></span>
+                <span class="aside"></span>
+              </div>
+              <div id="tokens-chart" class="bars" role="group" aria-label="Tokens by provider. Use left and right arrows to inspect each bar."></div>
+            </div>
+          </section>
+          <div class="panel models">
+            <table id="models" aria-labelledby="usage-title" hidden>
+              <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Cache reads</th><th scope="col">Output</th><th scope="col">At API prices</th></tr></thead>
+              <tbody></tbody>
+            </table>
           </div>
-        </section>
-      </div>
+          <p class="note">An estimate of what these tokens would cost at the providers’ API list prices. It is not what your subscriptions cost. Input includes cache writes. Prxy keeps 30 days of counts.<span id="unpriced"></span></p>
+        </div>
+      </section>
+
+      <section id="activity" class="panel" aria-labelledby="activity-title">
+        <div class="summary">
+          <div class="bar section-head">
+            <h2 id="activity-title">Activity</h2>
+          </div>
+          <p class="figure"><span id="total" class="hero"></span><span id="period" class="unit"></span></p>
+          <dl class="strip">
+            <div><dt>Succeeded</dt><dd id="success"></dd></div>
+            <div><dt>Failed</dt><dd id="failed"></dd></div>
+            <div><dt>In flight</dt><dd id="flight"></dd></div>
+          </dl>
+        </div>
+        <div class="history">
+          <div class="legend">
+            <span class="claude">Claude <b id="claude-count"></b></span>
+            <span class="codex">Codex <b id="codex-count"></b></span>
+            <span class="aside">10 min intervals · server time</span>
+          </div>
+          <div id="chart" class="bars" role="group" aria-label="Attempts by provider, in server time. Use left and right arrows to inspect intervals."></div>
+        </div>
+      </section>
     </main>
   </div>
 

@@ -196,30 +196,30 @@ dd small { margin: 0 }
 .bars .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center }
 .bars:has(.empty)::before { content: ""; position: absolute; inset: auto 0 0; height: .5rem; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 5%); border-bottom: 1px solid var(--line) }
 
-/* Usage and Activity share a row. The models of the period follow, under both. */
-.lower { display: grid; gap: 1rem; margin-block: 1rem 2.75rem }
-.lower > .panel { margin: 0 }
-.lower > .note { margin-top: .25rem }
-.lower .bars { margin-bottom: 1.25rem }
+/* Cost and Tokens share a row. The models of the period follow, under both. */
+.cards { display: grid; gap: 1rem }
+.cards > .panel { margin: 0 }
+.cards > .note { margin-top: .25rem }
+:is(.cards, #activity) .bars { margin-bottom: 1.25rem }
 /* Each holds a summary and a chart. Side by side, the two charts stand level, whatever is above them. */
-.lower > section { display: flex; flex-direction: column; justify-content: space-between }
+.cards > section { display: flex; flex-direction: column; justify-content: space-between }
 .models { padding-block: .5rem }
 .models:has(> [hidden]) { display: none }
 /* On a phone the rule is the row's own. */
 .models tbody tr:last-child, .models tbody tr:last-child > * { border-bottom: 0 }
+#activity { margin-bottom: 2.75rem }
 @media (width > 58rem) {
-  .lower { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .lower > section { grid-area: 1 / 1 }
-  .lower > section:last-child { grid-column: 2 }
-  .lower > :is(.models, .note) { grid-column: 1 / -1 }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .cards > :is(.models, .note) { grid-column: 1 / -1 }
+  /* Activity's chart stands under the Tokens card, as wide as the chart there. */
+  #activity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 4rem }
+  #activity .history { margin-top: 0 }
 }
 table { width: 100%; border-collapse: collapse }
 th, td { padding: .875rem 0 .875rem 2.5rem; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; white-space: nowrap }
 th:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere }
 thead th { padding-block: .625rem; color: var(--muted); font-size: var(--small) }
 tbody th span { display: flex; align-items: center; gap: .875rem }
-/* As wide for either measure, so that turning from one to the other moves no column. */
-:is(th, td):last-child { width: 9rem }
 td:last-child { font-weight: 600 }
 td.unpriced { color: var(--muted); font-weight: 400 }
 
@@ -330,7 +330,6 @@ dialog .note, dialog details { margin-top: 1rem }
   /* A model's name takes a line of its own, above its figures. */
   tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line) }
   th, td { padding: 0 0 .875rem; border: 0; font-size: var(--small) }
-  :is(th, td):last-child { width: auto }
   thead th { padding-block: .625rem }
   thead th:first-child { display: none }
   tbody th { grid-column: 1 / -1; padding-block: .875rem .5rem }
