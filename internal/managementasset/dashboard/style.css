@@ -13,6 +13,7 @@
   --small: .8125rem;
   --text: .9375rem;
   --heading: 1.5rem;
+  --gutter: 6.5ch;
   font: 100%/1.45 system-ui, sans-serif;
   font-synthesis: none;
   color: var(--ink);
@@ -139,7 +140,7 @@ dd small { margin: 0 }
 /* The ring parts a tip from the ink bars and lines it covers. */
 .tip { padding: .5rem .75rem; border-radius: .375rem; background: var(--ink); box-shadow: 0 0 0 2px var(--surface, var(--canvas)); color: var(--canvas); line-height: 1.5; pointer-events: none }
 
-/* A provider's panel: its reading and chart on one side, the accounts it sums on the other. */
+/* Each provider's panel pairs its weekly chart with its accounts. */
 .pool { display: grid; grid-template-columns: 30rem minmax(0, 1fr); column-gap: 2.5rem }
 .reading { display: flex; flex-direction: column; min-width: 0 }
 .reading .empty { color: var(--muted) }
@@ -149,7 +150,7 @@ dd small { margin: 0 }
 .verdict { margin-top: .75rem; font-size: var(--heading); line-height: 1.2; letter-spacing: -.035em; font-weight: 600 }
 .verdict .good { color: var(--good) }
 .verdict .busy { color: var(--warn) }
-.plot { position: relative; flex: 1; min-height: 9rem; margin: 3rem 0 1.625rem var(--gutter, 3rem); font-size: var(--small); color: var(--muted) }
+.plot { position: relative; flex: 1; min-height: 9rem; margin: 3rem 0 1.625rem var(--gutter); font-size: var(--small); color: var(--muted) }
 .members { min-width: 0 }
 .members > .bar { min-height: 2.375rem }
 .refresh-all { margin-right: -.75rem }
@@ -177,12 +178,12 @@ dd small { margin: 0 }
 .cursor.flip .tip { left: auto; right: .625rem }
 
 .history { display: flex; flex-direction: column; min-width: 0; gap: 1.25rem; margin-top: 1.75rem }
-.legend { font-size: var(--small); gap: 1.25rem; margin-left: var(--gutter, 3rem) }
+.legend { font-size: var(--small); gap: 1.25rem; margin-left: var(--gutter) }
 .legend span { display: flex; align-items: center; gap: .4rem }
 .legend span::before { content: ""; width: .625rem; height: .625rem; border-radius: 2px; background: var(--series) }
 .aside { margin-left: auto; color: var(--muted) }
 .legend .aside::before { display: none }
-.bars { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter, 3rem); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
+.bars { position: relative; flex: 1; margin: .25rem 0 1.625rem var(--gutter); min-height: 8rem; display: flex; font-size: var(--small); color: var(--muted) }
 .bucket { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: end; align-items: center }
 /* Bars fill the chart however few there are: the gap between them stops growing at .5rem. */
 .bucket i { background: var(--series); width: max(60%, 100% - .5rem) }

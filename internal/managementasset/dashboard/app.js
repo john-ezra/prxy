@@ -13,7 +13,8 @@ function dayTime(date, day) {
   const near = Math.abs(date - Date.now()) < 6 * 864e5;
   return (near ? weekday(date) : date.toLocaleDateString([], { month: "short", day: "numeric" })) + " " + time;
 }
-const percent = value => count(Math.round(value)) + "%";
+// Fractional shares can add up to just below a half point, such as 63.49999999999999.
+const percent = (value, digits = 0) => (value + 1e-9).toLocaleString([], { maximumFractionDigits: digits }) + "%";
 const compact = new Intl.NumberFormat([], { notation: "compact", maximumFractionDigits: 1 });
 const money = (value, digits = value < 100 ? 2 : 0) =>
   value.toLocaleString([], { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -557,8 +558,7 @@ function showAntigravity(panel, focused) {
   panel.querySelector(".plot").replaceWith(element("p", message, "empty"));
 }
 
-// Each weekly window holds 100%. The pool is what the windows have left.
-// A provider's panel sets that reading beside the accounts it sums.
+// A provider's panel sets the weekly pool beside its accounts.
 function showPool() {
   const now = Date.now();
   const pool = $("#pool");
@@ -611,9 +611,7 @@ function showPool() {
     panel.querySelector(".strip").prepend(...lines.map(line => {
       const cell = element("div", "", line.style);
       const title = element("dt", line.label ? line.label + " left" : "Left", line.label ? "key" : "");
-      const value = element("dd", percent(line.left), "left");
-      value.append(element("small", "of " + percent(line.capacity)));
-      cell.append(title, value);
+      cell.append(title, element("dd", percent(line.left), "left"));
       return cell;
     }));
     // The headline, pace and next reset describe the overall allowance when available.
@@ -627,7 +625,7 @@ function showPool() {
     } else {
       const daily = pace * DAY;
       const hours = Math.round((now - since) / HOUR);
-      speed.append((daily < 10 ? count(Math.round(daily * 10) / 10) : count(Math.round(daily))) + "% a day",
+      speed.append(percent(daily, daily < 10 ? 1 : 0) + " a day",
         element("small", hours > 1 ? "Last " + hours + " hours" : "Last hour"));
       verdict.append("At this pace, ");
       if (ahead.empty) {
@@ -652,14 +650,12 @@ function showPool() {
     plot.setAttribute("aria-label", name + " weekly quota left: the provider’s readings up to now" + (lines.some(line => line.measured)
       ? ", then projected over the next seven days at the current pace. Use left and right arrows to inspect resets." : "."));
     plot.onkeydown = arrows;
-    charts.push({ plot, lines, capacity: Math.max(...lines.map(line => line.capacity)), known: Math.min(...lines.map(line => line.known)) });
+    charts.push({ plot, lines, known: Math.min(...lines.map(line => line.known)) });
   }
 
-  // The charts share one span of time and one scale gutter, so their days and edges line up.
+  // The charts share one span of time so their days line up.
   // Show as much of the past week as every account is known for, and at least a day.
   const from = Math.max(now - WEEK, Math.min(now - DAY, ...charts.map(chart => chart.known)));
-  const gutter = Math.max(...charts.map(chart => percent(chart.capacity).length));
-  if (charts.length) $("#dashboard main").style.setProperty("--gutter", gutter + 2.5 + "ch");
   // A chart fits its labels to its width and reads the pointer resting on it.
   // Both need the page as it will stand, with every panel in place and its rows filled.
   showAccounts(focused);
@@ -671,12 +667,14 @@ function showPool() {
   }
 }
 
-// Each allowance has its own set of reporting accounts, pace and resets.
+// Each allowance splits 100% equally among the accounts that report it.
+// Use pool percentage points throughout, including for pace and resets.
 function weeklyPool(sources, now, label, style = "") {
+  const share = 100 / sources.length;
   const members = sources.map(({ id, name, series }) => {
-    const path = usage(series, now);
+    const path = usage(series, now, sources.length);
     const reset = series.at(-1).weekly.resets_at * 1000;
-    return { id, name, path, left: 100 - path.at(-1)[1], reset: reset > now ? reset : Infinity };
+    return { id, name, path, share, left: share - path.at(-1)[1], reset: reset > now ? reset : Infinity };
   });
   // Pace is what the pool spent over the last day, or over as much of it as is known.
   const starts = members.map(member => member.path[0][0]);
@@ -684,13 +682,13 @@ function weeklyPool(sources, now, label, style = "") {
   const measured = now - since >= HOUR;
   const pace = measured ? members.reduce((sum, member) => sum + spent(member.path, since, now), 0) / (now - since) : 0;
   const ahead = project(members, pace, now);
-  return { label, style, members, capacity: members.length * 100, known: Math.max(...starts), since, measured, pace, ahead, left: ahead.points[0][1] };
+  return { label, style, members, known: Math.max(...starts), since, measured, pace, ahead, left: ahead.points[0][1] };
 }
 
-// An account's weekly usage over time, as [time, percent used] points joined by
+// An account's weekly usage over time, as [time, percent of pool used] points joined by
 // straight lines. A window starts empty a week before it resets, so one reading
 // already gives a slope. Two points at one time are a window ending.
-function usage(series, now) {
+function usage(series, now, poolSize) {
   const path = [];
   let reset = 0;
   const end = at => path.push([at, path.at(-1)[1]], [at, 0]);
@@ -706,7 +704,7 @@ function usage(series, now) {
     // A window that began after the last reading, while the old one still ran, is one the provider reset early.
     else if (path.length && start > path.at(-1)[0] && start <= at) end(start);
     if ((over || !path.length) && start > reset && start < at) path.push([start, 0]);
-    path.push([at, reported <= at ? 0 : Math.min(100, reading.weekly.used)]);
+    path.push([at, reported <= at ? 0 : Math.min(100, reading.weekly.used) / poolSize]);
     reset = next;
   }
   // A window that has ended holds no usage until a request starts the next one.
@@ -752,10 +750,10 @@ function level(members, from, now) {
   const points = [];
   for (let i = 1; i < times.length; i++) {
     // Every account's line is straight between two neighbouring times. Read it from inside the stretch, so a jump at either end stays a jump.
-    const ends = [times[i - 1], times[i]].map(time => members.reduce((sum, { path }) => {
+    const ends = [times[i - 1], times[i]].map(time => members.reduce((sum, { path, share }) => {
       const next = path.findIndex(point => point[0] > (times[i - 1] + times[i]) / 2);
       const [a, x] = path[next - 1], [b, y] = path[next];
-      return sum + 100 - (x + (y - x) * (time - a) / (b - a));
+      return sum + share - (x + (y - x) * (time - a) / (b - a));
     }, 0));
     points.push([times[i - 1], ends[0]], [times[i], ends[1]]);
   }
@@ -790,8 +788,8 @@ function project(members, pace, now) {
   while (order[0].reset < end) {
     const account = order[0];
     spend(account.reset);
-    resets.push({ id: account.id, name: account.name, at, gain: 100 - account.left, unused: account.left });
-    account.left = 100;
+    resets.push({ id: account.id, name: account.name, at, gain: account.share - account.left, unused: account.left });
+    account.left = account.share;
     account.reset = Infinity;
     order.push(order.shift());
     points.push([at, resets.at(-1).level = level()]);
@@ -804,19 +802,18 @@ function project(members, pace, now) {
 let pointer;
 
 // The known level is a solid line up to now. The projection continues it dashed.
-function showLevels({ plot, capacity, lines }, from, now) {
-  for (const ratio of [0, .5, 1]) {
+function showLevels({ plot, lines }, from, now) {
+  for (const value of [0, 50, 100]) {
     const guide = element("div", "", "guide");
-    guide.style.bottom = ratio * 100 + "%";
-    guide.append(element("span", percent(capacity * ratio)));
+    guide.style.bottom = value + "%";
+    guide.append(element("span", percent(value)));
     plot.prepend(guide);
   }
   const span = now + WEEK - from;
   const width = plot.clientWidth;
   const round = value => Math.round(value * 100) / 100;
   const x = time => round(Math.min(100, (time - from) / span * 100));
-  const y = value => round(100 - value / capacity * 100);
-  const draw = points => "M" + points.map(([at, value]) => x(at) + "," + y(value)).join("L");
+  const draw = points => "M" + points.map(([at, value]) => x(at) + "," + round(100 - value)).join("L");
   for (const line of lines) {
     const trace = clone("#pool-trace");
     if (line.style) trace.classList.add(line.style);
@@ -841,7 +838,7 @@ function showLevels({ plot, capacity, lines }, from, now) {
     const resets = line.ahead.resets;
     resets.forEach((reset, i) => {
       const at = x(reset.at);
-      const height = 100 - y(reset.level);
+      const height = round(reset.level);
       // When both allowances refill to the same level together, one mark
       // needs to explain both. Otherwise the front mark hides the other.
       let point = marks.find(point => point.time === reset.at && point.height === height && point.readings[0].line !== line);
@@ -857,7 +854,7 @@ function showLevels({ plot, capacity, lines }, from, now) {
       // A mark and the rise beneath it are off limits to every name but its own cluster's.
       const center = frame.left + at / 100 * frame.width;
       const top = frame.bottom - height / 100 * frame.height;
-      taken.push({ left: center - 7, right: center + 7, top: top - 7, bottom: top + reset.gain / capacity * frame.height, owners: cluster });
+      taken.push({ left: center - 7, right: center + 7, top: top - 7, bottom: top + reset.gain / 100 * frame.height, owners: cluster });
       if (((resets[i + 1] ? x(resets[i + 1].at) : 100) - at) * width / 100 < 6) return;
       labels.push({ mark, gain: sum });
       cluster = [];
@@ -936,7 +933,7 @@ function showLevels({ plot, capacity, lines }, from, now) {
     for (const line of lines) {
       const value = valueAt(time > now ? line.future : line.past, time);
       line.dot.hidden = value === undefined;
-      if (value !== undefined) line.dot.style.bottom = value / capacity * 100 + "%";
+      if (value !== undefined) line.dot.style.bottom = value + "%";
       const level = value === undefined ? (time > now ? "No forecast" : "No reading") : percent(value) + " left";
       if (line.label) readout.append(line.label + " ");
       readout.append(element("b", level), element("br"));
