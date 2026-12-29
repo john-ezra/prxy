@@ -208,6 +208,7 @@ function showBars(chart, buckets, { least, format, axis = format, empty }) {
     bar.dataset.mark = b.mark;
     bar.setAttribute("role", "img");
     const tip = element("span", b.title, "tip");
+    tip.style.setProperty("--at", i / (buckets.length - 1) * 100 + "%");
     for (const [provider, name] of Object.entries(providers)) {
       tip.append(element("br"), name + "  " + format(b[provider]));
       if (!b[provider]) continue;
