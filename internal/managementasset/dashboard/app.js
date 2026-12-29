@@ -331,7 +331,7 @@ function showUsage() {
     cells[3].classList.toggle("unpriced", !row.priced && !row.cost);
     return line;
   }));
-  $("#unpriced").textContent = total.priced ? "" : " The estimate leaves out the tokens Prxy has no price for.";
+  $("#unpriced").textContent = total.priced ? "" : "The estimate leaves out the tokens Prxy has no price for.";
 }
 
 // A sum that left some tokens out, for want of a price, is a floor.

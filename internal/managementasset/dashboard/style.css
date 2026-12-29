@@ -37,7 +37,7 @@
 
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-.error:empty { display: none }
+:is(.error, .note):empty { display: none }
 @media (width > 48rem) {
   .mobile { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 }
