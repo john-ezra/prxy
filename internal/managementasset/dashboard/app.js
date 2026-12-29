@@ -13,7 +13,8 @@ function dayTime(date, day) {
   const near = Math.abs(date - Date.now()) < 6 * 864e5;
   return (near ? weekday(date) : date.toLocaleDateString([], { month: "short", day: "numeric" })) + " " + time;
 }
-const percent = value => count(Math.round(value)) + "%";
+// Fractional shares can add up to just below a half point, such as 63.49999999999999.
+const percent = (value, digits = 0) => (value + 1e-9).toLocaleString([], { maximumFractionDigits: digits }) + "%";
 const compact = new Intl.NumberFormat([], { notation: "compact", maximumFractionDigits: 1 });
 const money = (value, digits = value < 100 ? 2 : 0) =>
   value.toLocaleString([], { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -624,7 +625,7 @@ function showPool() {
     } else {
       const daily = pace * DAY;
       const hours = Math.round((now - since) / HOUR);
-      speed.append((daily < 10 ? count(Math.round(daily * 10) / 10) : count(Math.round(daily))) + "% a day",
+      speed.append(percent(daily, daily < 10 ? 1 : 0) + " a day",
         element("small", hours > 1 ? "Last " + hours + " hours" : "Last hour"));
       verdict.append("At this pace, ");
       if (ahead.empty) {
