@@ -114,9 +114,9 @@ func dated(suffix, layout string) bool {
 	return true
 }
 
-// cost prices tokens counted under key, in US dollars. It has no answer for a
-// model without a price, or for a tier the model has no price in.
-func cost(key Key, tokens Tokens) (float64, bool) {
+// cost prices each kind of token counted under key, in US dollars. It has no
+// answer for a model without a price, or for a tier the model has no price in.
+func cost(key Key, tokens Tokens) (Costs, bool) {
 	p, ok := priceOf(key.Model)
 	tier := 1.0
 	switch key.Tier {
@@ -129,16 +129,17 @@ func cost(key Key, tokens Tokens) (float64, bool) {
 		}
 	}
 	if !ok || tier == 0 {
-		return 0, false
+		return Costs{}, false
 	}
-	sent, got := tier, tier
+	sent, got := tier/1e6, tier/1e6
 	if key.Long {
 		sent, got = sent*p.longInput, got*p.longOutput
 	}
-	usd := sent*(float64(tokens.Input)*p.input+
-		float64(tokens.CacheRead)*p.cacheRead+
-		float64(tokens.CacheWrite)*p.input*cacheWrite+
-		float64(tokens.CacheWriteLong)*p.input*p.writeLong) +
-		got*float64(tokens.Output)*p.output
-	return usd / 1e6, true
+	return Costs{
+		Input:          sent * float64(tokens.Input) * p.input,
+		CacheRead:      sent * float64(tokens.CacheRead) * p.cacheRead,
+		CacheWrite:     sent * float64(tokens.CacheWrite) * p.input * cacheWrite,
+		CacheWriteLong: sent * float64(tokens.CacheWriteLong) * p.input * p.writeLong,
+		Output:         got * float64(tokens.Output) * p.output,
+	}, true
 }

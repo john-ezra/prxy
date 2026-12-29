@@ -55,12 +55,23 @@ type Tokens struct {
 	Output int64 `json:"output,omitempty"`
 }
 
+// Costs is what each kind of token in a Tokens comes to at list prices, in US dollars.
+type Costs struct {
+	Input          float64 `json:"input,omitempty"`
+	CacheRead      float64 `json:"cache_read,omitempty"`
+	CacheWrite     float64 `json:"cache_write,omitempty"`
+	CacheWriteLong float64 `json:"cache_write_long,omitempty"`
+	Output         float64 `json:"output,omitempty"`
+}
+
 // Entry is the tokens counted under one Key. Cost is what they come to at list
-// prices, in US dollars, and is absent when the model has no known price.
+// prices, in US dollars, and CostByKind how that divides among them. Both are
+// absent when the model has no known price.
 type Entry struct {
 	Key
 	Tokens
-	Cost *float64 `json:"cost,omitempty"`
+	Cost       *float64 `json:"cost,omitempty"`
+	CostByKind *Costs   `json:"cost_by_kind,omitempty"`
 }
 
 type history struct {
@@ -273,8 +284,9 @@ func (h *history) since(from int64, priced bool) []Entry {
 	})
 	if priced {
 		for i := range entries {
-			if usd, ok := cost(entries[i].Key, entries[i].Tokens); ok {
-				entries[i].Cost = &usd
+			if costs, ok := cost(entries[i].Key, entries[i].Tokens); ok {
+				usd := costs.Input + costs.CacheRead + costs.CacheWrite + costs.CacheWriteLong + costs.Output
+				entries[i].Cost, entries[i].CostByKind = &usd, &costs
 			}
 		}
 	}
