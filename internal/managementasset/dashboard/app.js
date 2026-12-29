@@ -31,6 +31,7 @@ let checkingAntigravity = false;
 let chartGroup = "gemini";
 let spending = { recording: true, usage: [] };
 let period = "week";
+let measure = "cost";
 let perAccount = new Map();
 let update = 0;
 const refreshingUsage = new Set();
@@ -240,21 +241,38 @@ function spans(now) {
   });
 }
 
-// What the tokens of the chosen period would cost at the providers' API prices.
+// Every token a sum counted, whatever its kind.
+const processed = sum => sum.input + sum.cached + sum.output;
+
+// The chosen period reads in either measure: what its tokens would cost at the
+// providers' API prices, or how many they were.
+const measures = {
+  cost: {
+    unit: "at API prices", column: "At API prices", chart: "Estimated cost", least: .02,
+    of: sum => sum.cost, format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0), row: price, exact: () => "",
+  },
+  tokens: {
+    unit: "tokens", column: "Total", chart: "Tokens", least: 2,
+    of: processed, format: compact.format, row: sum => compact.format(processed(sum)),
+    exact: sum => count(processed(sum)) + " tokens",
+  },
+};
+
+// The headline, the chart and the table's last column follow the chosen measure.
 function showUsage() {
   const hourly = period === "day";
   const starts = spans(Date.now());
-  const buckets = starts.map(at => ({ at, claude: 0, codex: 0 }));
   const sum = () => ({ input: 0, cached: 0, output: 0, cost: 0, priced: true });
+  const buckets = starts.map(at => ({ at, claude: sum(), codex: sum() }));
   const total = sum(), models = new Map();
+  const chosen = measures[measure], other = measures[measure === "cost" ? "tokens" : "cost"];
   perAccount = new Map();
   for (const entry of spending.usage || []) {
     const bucket = buckets[starts.findLastIndex(at => at <= entry.at * 1000)];
     if (!bucket || !Object.hasOwn(providers, entry.provider)) continue;
-    bucket[entry.provider] += entry.cost || 0;
     if (!models.has(entry.model)) models.set(entry.model, { ...sum(), model: entry.model, provider: entry.provider });
     if (!perAccount.has(entry.auth_index)) perAccount.set(entry.auth_index, sum());
-    for (const row of [total, models.get(entry.model), perAccount.get(entry.auth_index)]) {
+    for (const row of [total, models.get(entry.model), perAccount.get(entry.auth_index), bucket[entry.provider]]) {
       // A cache write is input the provider read in full, so it counts as input here.
       row.input += (entry.input || 0) + (entry.cache_write || 0) + (entry.cache_write_long || 0);
       row.cached += entry.cache_read || 0;
@@ -264,33 +282,36 @@ function showUsage() {
     }
   }
   $("#counting").hidden = spending.recording;
-  $("#cost").textContent = money(total.cost);
-  $("#cost-unit").textContent = "at API prices · last " + periods[period];
+  $("#spent").textContent = chosen.format(chosen.of(total));
+  $("#spent").title = chosen.exact(total);
+  $("#spent-unit").textContent = [chosen.unit, other.format(other.of(total)) + " " + other.unit, "last " + periods[period]].join(" · ");
   for (const kind of ["input", "cached", "output"]) {
     $("#tokens-" + kind).textContent = compact.format(total[kind]);
     $("#tokens-" + kind).title = count(total[kind]) + " tokens";
   }
   for (const provider of Object.keys(providers)) {
-    $("#" + provider + "-cost").textContent = money(buckets.reduce((n, b) => n + b[provider], 0));
+    $("#" + provider + "-spent").textContent = chosen.format(buckets.reduce((n, b) => n + chosen.of(b[provider]), 0));
   }
+  $("#spend").setAttribute("aria-label", chosen.chart + " by provider. Use left and right arrows to inspect each bar.");
   $("#grain").textContent = (hourly ? "By hour" : "By day") + " · local time";
   const day = { month: "short", day: "numeric" };
   showBars($("#spend"), buckets.map((b, i) => {
     const date = new Date(b.at), last = i === buckets.length - 1;
     const tick = hourly ? dayTime(date) : period === "week" ? weekday(date) : date.toLocaleDateString([], day);
     return {
-      ...b, mark: b.at,
+      claude: chosen.of(b.claude), codex: chosen.of(b.codex), mark: b.at,
       title: hourly ? dayTime(date, true) : date.toLocaleDateString([], { weekday: "short", ...day }),
       tick: last ? (hourly ? "Now" : "Today") : period === "week" || i % 6 === (buckets.length - 1) % 6 ? tick : "",
       edge: last || i === 0,
     };
   }), {
-    least: .02, format: money, axis: (value, max) => money(value, max < 2 ? 2 : 0),
+    least: chosen.least, format: chosen.format, axis: chosen.axis,
     empty: models.size ? "Prxy has no price for the tokens counted in the last " + periods[period] + "."
       : spending.recording ? "Token counts will appear after your next request." : "No tokens counted in the last " + periods[period] + ".",
   });
-  const rows = [...models.values()].sort((a, b) => b.cost - a.cost || b.input + b.cached + b.output - a.input - a.cached - a.output);
+  const rows = [...models.values()].sort((a, b) => chosen.of(b) - chosen.of(a) || processed(b) - processed(a));
   $("#models").hidden = !rows.length;
+  $("#models thead th:last-child").textContent = chosen.column;
   $("#models tbody").replaceChildren(...rows.map(row => {
     const line = clone("#model-row");
     line.querySelector("use").setAttribute("href", "#" + row.provider);
@@ -300,8 +321,9 @@ function showUsage() {
       cells[i].textContent = compact.format(row[kind]);
       cells[i].title = count(row[kind]) + " tokens";
     });
-    cells[3].textContent = price(row);
-    cells[3].classList.toggle("unpriced", !row.priced && !row.cost);
+    cells[3].textContent = chosen.row(row);
+    cells[3].title = chosen.exact(row);
+    cells[3].classList.toggle("unpriced", measure === "cost" && !row.priced && !row.cost);
     return line;
   }));
   $("#unpriced").textContent = total.priced ? "" : " The estimate leaves out the tokens Prxy has no price for.";
@@ -314,13 +336,25 @@ function price(sum) {
 
 $("#spend").onkeydown = arrows;
 
-$("#range").onclick = event => {
-  const selected = event.target.closest("button");
-  if (!selected) return;
-  period = selected.dataset.period;
-  for (const button of $("#range").children) button.setAttribute("aria-pressed", button === selected);
+// A choice keeps one of its buttons pressed.
+function choice(selector, pick) {
+  $(selector).onclick = event => {
+    const selected = event.target.closest("button");
+    if (!selected) return;
+    for (const button of $(selector).children) button.setAttribute("aria-pressed", button === selected);
+    pick(selected.dataset);
+  };
+}
+
+choice("#measure", chose => {
+  measure = chose.measure;
+  redraw(showUsage);
+});
+// A longer period needs counts from further back.
+choice("#range", chose => {
+  period = chose.period;
   refresh();
-};
+});
 
 // Counting follows the usage statistics setting, which starts off.
 $("#counting button").onclick = async event => {
@@ -1076,7 +1110,7 @@ function accountDetails(file, row) {
   if (file.quota?.observed_at) fact("Usage observed", localTime(new Date(file.quota.observed_at)));
   const use = perAccount.get(file.auth_index);
   if (use) {
-    fact("Tokens, last " + periods[period], compact.format(use.input + use.cached + use.output));
+    fact("Tokens, last " + periods[period], compact.format(processed(use)));
     fact("At API prices", price(use));
   }
   fact("Priority", file.priority ?? 0);

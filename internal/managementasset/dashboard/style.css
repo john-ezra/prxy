@@ -103,7 +103,11 @@ nav, #reload { margin-left: auto }
 :is(#setup, #counting) button { display: inline; text-decoration: underline }
 #counting { margin-bottom: 1rem }
 main > section { margin-block: 2rem 1rem }
-.section-head { margin-bottom: 1.25rem; gap: 1.25rem; min-height: 2.375rem }
+.section-head { margin-bottom: 1.25rem; gap: .875rem 1.25rem; min-height: 2.375rem; flex-wrap: wrap }
+/* The title takes the spare room of its line. A period that has to wrap takes its own line whole. */
+#usage-title { flex-grow: 999 }
+#range { flex-grow: 1 }
+#range button { flex: 1 0 auto }
 main > section > .section-head { margin-bottom: 1rem }
 #reload { color: var(--muted); font-weight: 400; padding-inline: .5rem; gap: .75rem }
 #warning { margin-bottom: 1rem }
@@ -214,6 +218,8 @@ th, td { padding: .875rem 0 .875rem 2.5rem; border-bottom: 1px solid var(--line)
 th:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere }
 thead th { padding-block: .625rem; color: var(--muted); font-size: var(--small) }
 tbody th span { display: flex; align-items: center; gap: .875rem }
+/* As wide for either measure, so that turning from one to the other moves no column. */
+:is(th, td):last-child { width: 9rem }
 td:last-child { font-weight: 600 }
 td.unpriced { color: var(--muted); font-weight: 400 }
 
@@ -313,18 +319,18 @@ dialog .note, dialog details { margin-top: 1rem }
   #disconnect { margin-left: .25rem }
   #disconnect::before { display: none }
   .panel { padding: 1.125rem }
-  .section-head { gap: .875rem; margin-bottom: 1rem; flex-wrap: wrap }
+  .section-head { gap: .875rem; margin-bottom: 1rem }
   .strip { justify-content: space-between; gap: .75rem 1rem }
   .verdict { font-size: 1.25rem }
   .legend { gap: 1rem; flex-wrap: wrap; margin-left: 0 }
   .bars { min-height: 7rem }
   .bucket i { width: max(74%, 100% - .5rem) }
-  .choice { order: 1; width: 100% }
-  .choice button { flex: 1; min-height: 2.125rem }
+  .choice button { min-height: 2.125rem }
   .mobile { display: block; grid-column: 1 / -1; font-size: var(--small); margin-bottom: .375rem; color: var(--muted) }
   /* A model's name takes a line of its own, above its figures. */
   tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line) }
   th, td { padding: 0 0 .875rem; border: 0; font-size: var(--small) }
+  :is(th, td):last-child { width: auto }
   thead th { padding-block: .625rem }
   thead th:first-child { display: none }
   tbody th { grid-column: 1 / -1; padding-block: .875rem .5rem }
