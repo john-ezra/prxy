@@ -25,14 +25,19 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) b
 }
 
 func (s *Service) registerModelsForAuthWithConfig(ctx context.Context, cfg *config.Config, a *coreauth.Auth) bool {
+	published, _ := s.registerModelsForAuthWithOptions(ctx, cfg, a, authModelRegistrationOptions{})
+	return published
+}
+
+func (s *Service) registerModelsForAuthWithOptions(ctx context.Context, cfg *config.Config, a *coreauth.Auth, opts authModelRegistrationOptions) (bool, error) {
 	if a == nil || a.ID == "" {
-		return true
+		return true, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if ctx.Err() != nil {
-		return true
+	if errCtx := ctx.Err(); errCtx != nil {
+		return true, errCtx
 	}
 	// Capture the publication fence before any runtime read or model
 	// resolution: a registration superseded while it is being computed must
@@ -41,14 +46,14 @@ func (s *Service) registerModelsForAuthWithConfig(ctx context.Context, cfg *conf
 	if a.Disabled {
 		if s != nil && s.coreManager != nil {
 			if current, ok := s.coreManager.GetByID(a.ID); ok && current != nil && !current.Disabled {
-				return false
+				return false, nil
 			}
 		}
-		return s.unregisterModelsForAuthFenced(a, fence)
+		return s.unregisterModelsForAuthFenced(a, fence), nil
 	}
 	if s != nil && s.coreManager != nil {
 		if current, ok := s.coreManager.GetByID(a.ID); !ok || current == nil || current.Disabled {
-			return true
+			return true, nil
 		}
 	}
 	authKind := a.AuthKind()
@@ -70,11 +75,11 @@ func (s *Service) registerModelsForAuthWithConfig(ctx context.Context, cfg *conf
 			excluded = strings.Split(val, ",")
 		}
 	}
-	if handled, published := s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, fence, provider, authKind, excluded); handled {
-		return published
+	if handled, published, errPlugin := s.tryRegisterPluginModelsForAuthWithConfigFencedOutcome(ctx, cfg, a, fence, provider, authKind, excluded, opts); handled {
+		return published, errPlugin
 	}
-	if ctx.Err() != nil {
-		return true
+	if errCtx := ctx.Err(); errCtx != nil {
+		return true, errCtx
 	}
 	published := true
 	var models []*ModelInfo
@@ -105,8 +110,8 @@ func (s *Service) registerModelsForAuthWithConfig(ctx context.Context, cfg *conf
 		models = coreauth.CodexModelsForPlan(a.Attributes["plan_type"],
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
 	}
-	if ctx.Err() != nil {
-		return true
+	if errCtx := ctx.Err(); errCtx != nil {
+		return true, errCtx
 	}
 	key := provider
 	if key == "" {
@@ -115,18 +120,18 @@ func (s *Service) registerModelsForAuthWithConfig(ctx context.Context, cfg *conf
 	staticModels := s.pluginModelsForProvider(key)
 	models = publication.ApplyExcludedModels(models, excluded)
 	models = applyOAuthModelAliasForAuth(cfg, provider, authKind, a.Attributes, models)
-	if ctx.Err() != nil {
-		return true
+	if errCtx := ctx.Err(); errCtx != nil {
+		return true, errCtx
 	}
 	models = appendDistinctModels(models, publication.ApplyExcludedModels(staticModels, excluded))
 	if len(models) > 0 {
 		models = applyOAuthSettingsForAuth(cfg, provider, authKind, models)
 		published = s.registerResolvedModelsForAuthFenced(a, fence, key, publication.ApplyModelPrefixes(models, a.Prefix, cfg != nil && cfg.ForceModelPrefix))
-		return published
+		return published, nil
 	}
 
 	published = s.unregisterModelsForAuthFenced(a, fence)
-	return published
+	return published, nil
 }
 
 // refreshModelRegistrationForAuth re-applies the latest model registration for

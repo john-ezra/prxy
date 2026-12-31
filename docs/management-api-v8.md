@@ -244,6 +244,8 @@ an explicit provider must match that state. Poll until the status is `ok` or
 `error`; `wait` means the login is still pending. Callback acceptance alone does
 not mean credential exchange and persistence have completed. For Claude and Codex logins, including targeted re-logins, a completed `/oauth/status` response reports the persisted credential’s `auth_id` along with `saved`, `adopted`, and recovery status fields.
 
+Go hosts can use [`sdk/auth.PrepareOAuthReauthorization`](../sdk/auth/oauth_reauthorization.go) to capture the target account when a login starts. Keep the target on the server and call `target.Apply` with the completed login before saving it. The default `OAuthRequireSameAccount` policy requires a verifiable account and a complete grant. Prxy uses `OAuthFileCompatibility` to preserve legacy filenames and plugin portals. The host controls session authorization, storage and runtime adoption. See the [Go example](../sdk/auth/oauth_reauthorization_test.go).
+
 ### Sign in with ChatGPT (SIWC) binding
 
 SIWC is a second credential partition of an existing Codex credential, not a new
