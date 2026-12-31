@@ -1224,7 +1224,9 @@ func TestRefreshPluginModels_StaticExecutorWithRealAuthsReplacesAndClearsAuthMod
 		}
 	}
 	svc.pluginModelRefreshMu.Unlock()
-	_, errClearCanceled := svc.RefreshPluginModels(cancelClearCtx, pluginID)
+	// Cancel the worker directly. The public method detaches its shared
+	// context and can finish cleanup before it sees a caller cancel.
+	_, errClearCanceled := svc.refreshPluginModelsOnce(cancelClearCtx, pluginID)
 	svc.pluginModelRefreshMu.Lock()
 	svc.pluginModelRefreshAfterStaticHook = nil
 	svc.pluginModelRefreshMu.Unlock()
