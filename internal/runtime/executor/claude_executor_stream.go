@@ -149,6 +149,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			turnIndex:             continuityCtx.TurnIndex,
 			hasCounters:           true,
 			requestHash:           continuityCtx.RequestHash,
+			matchHistoryLineage:   continuityCtx.MatchHistoryLineage,
 			sentPreviousMessageID: continuityCtx.PreviousMessageID,
 			sentPreviousRequestID: continuityCtx.PreviousRequestID,
 			isReplay:              continuityCtx.IsReplay,
@@ -436,9 +437,21 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 		}
 
-		streamBody := threadBetas.StreamReader(decodedBody, func(messageID string) {
-			commitClaudeContinuity(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
+		continuityCommitted := false
+		commitStreamContinuity := func(messageID, responseContentHash string) {
+			if continuityCommitted || messageID == "" {
+				return
+			}
+			continuityCommitted = true
+			commitClaudeContinuityWithResponse(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"), responseContentHash)
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
+		}
+		streamSource := io.Reader(decodedBody)
+		if diagnosticsState.matchHistoryLineage && diagnosticsState.key != "" {
+			streamSource = helps.WrapClaudeContinuityStream(streamSource, oauthToolNamesReverseMap, commitStreamContinuity)
+		}
+		streamBody := threadBetas.StreamReader(streamSource, func(messageID string) {
+			commitStreamContinuity(messageID, "")
 		})
 		// If the response target is Claude, directly forward complete SSE events without translation.
 		if responseFormat == to {
@@ -514,8 +527,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				}
 			}
 			if upstreamCompleted {
-				commitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
-				e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+				commitStreamContinuity(upstreamMessageID, "")
 			}
 			return
 		}
@@ -616,8 +628,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 		}
 		if upstreamCompleted {
-			commitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
-			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+			commitStreamContinuity(upstreamMessageID, "")
 		}
 	}()
 	result := &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}
