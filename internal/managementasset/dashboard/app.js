@@ -447,6 +447,41 @@ function quotaWindow(file, weekly) {
   return { used, reset };
 }
 
+// A limit as the server stores it, in the figures a meter shows.
+function storedWindow(limit) {
+  return { used: limit?.used, reset: resetTime(limit?.resets_at) };
+}
+
+// The limits a row can show, in the order of their columns.
+const accountLimits = [
+  { title: "5-hour usage", read: file => quotaWindow(file, false) },
+  { title: "Weekly usage", weekly: true, always: true, read: file => quotaWindow(file, true) },
+  // Claude can leave Fable out of a response, so the account's last reading of it comes from its history.
+  { title: "Fable usage", weekly: true, read: file => storedWindow(readings.fable?.[file.auth_index]?.at(-1)?.weekly) },
+];
+const groupLimits = [
+  { title: "5-hour usage", read: group => storedWindow(group.five_hour) },
+  { title: "Weekly usage", weekly: true, always: true, read: group => storedWindow(group.weekly) },
+];
+
+// A table gives a limit a column while one of its rows has a reading for it. The weekly limit always has one.
+function showLimits(table, limits, items) {
+  const columns = limits.filter(({ read, always }) => always || items.some(item => {
+    const { used, reset } = read(item);
+    return Number.isFinite(used) || reset;
+  }));
+  table.querySelector(".labels .usage").replaceChildren(...columns.map(({ title }) => element("span", title)));
+  return columns;
+}
+
+function quotaCell({ title, read, weekly }, item) {
+  const cell = element("span", "", "quota");
+  // A phone has no row of labels, so each meter carries its limit's name.
+  cell.append(element("span", title, "mobile"));
+  showQuota(cell, read(item), weekly);
+  return cell;
+}
+
 function showQuota(node, { used, reset }, weekly) {
   // A window that has ended holds no usage until a request starts the next one.
   const elapsed = reset <= Date.now();
@@ -542,7 +577,7 @@ function showAntigravity(panel, focused) {
   if (active) {
     panel.querySelector(".identity small").textContent = names[active.id];
     const list = clone("#model-groups");
-    members.classList.toggle("weekly-only", !groups.some(group => group.five_hour));
+    const limits = showLimits(list, groupLimits, groups);
     for (const group of groups) {
       const row = clone("#group-row");
       row.querySelector("strong").textContent = names[group.id];
@@ -553,10 +588,7 @@ function showAntigravity(panel, focused) {
         chartGroup = group.id;
         showPool();
       };
-      row.querySelectorAll(".quota").forEach((node, i) => {
-        const limit = i ? group.weekly : group.five_hour;
-        showQuota(node, { used: limit?.used, reset: resetTime(limit?.resets_at) }, i === 1);
-      });
+      row.querySelector(".usage").append(...limits.map(limit => quotaCell(limit, group)));
       list.append(row);
     }
     members.append(list);
@@ -1006,11 +1038,6 @@ async function refreshUsage(files) {
 }
 
 function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedControl()) {
-  // The five-hour column shows only while some account has a five-hour window.
-  const fiveHour = accounts.some(file => {
-    const { used, reset } = quotaWindow(file, false);
-    return Number.isFinite(used) || reset;
-  });
   for (const panel of document.querySelectorAll(".pool:has(.accounts)")) {
     const provider = panel.dataset.provider;
     const listed = accounts.filter(file => file.provider === provider);
@@ -1020,7 +1047,7 @@ function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedContro
     batch.querySelector("span").textContent = "Refresh " + providers[provider];
     batch.onclick = () => refreshUsage(targets);
     if (onBatch === provider && !batch.disabled) batch.focus({ preventScroll: true });
-    panel.querySelector(".members").classList.toggle("weekly-only", !fiveHour);
+    const limits = showLimits(panel, accountLimits, listed);
     const list = panel.querySelector(".accounts");
     list.replaceChildren();
     for (const file of listed) {
@@ -1035,7 +1062,7 @@ function showAccounts({ id, refresh: onRefresh, batch: onBatch } = focusedContro
       const state = row.querySelector(".status");
       state.className = "status " + color;
       state.textContent = label;
-      row.querySelectorAll(".quota").forEach((node, i) => showQuota(node, quotaWindow(file, i === 1), i === 1));
+      row.querySelector(".usage").append(...limits.map(limit => quotaCell(limit, file)));
       const attempts = row.querySelector(".attempts");
       attempts.append(count(file.attempts));
       if (file.failures) attempts.append(element("small", count(file.failures) + " failed", "bad"));

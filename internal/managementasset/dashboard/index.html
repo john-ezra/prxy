@@ -183,7 +183,7 @@
 
   <template id="account-list">
     <div class="columns labels" aria-hidden="true">
-      <span>Account</span><span>Status</span><span class="five-hour">5-hour usage</span><span>Weekly usage</span><span>Attempts</span>
+      <span>Account</span><span>Status</span><span class="usage"></span><span>Attempts</span>
     </div>
     <div class="accounts"></div>
   </template>
@@ -191,7 +191,7 @@
   <template id="model-groups">
     <div role="group" aria-label="Model group to chart">
       <div class="columns labels" aria-hidden="true">
-        <span>Model group</span><span class="five-hour">5-hour usage</span><span>Weekly usage</span>
+        <span>Model group</span><span class="usage"></span>
       </div>
     </div>
   </template>
@@ -199,8 +199,7 @@
   <template id="group-row">
     <label class="columns model-group">
       <span class="identity"><input type="radio" name="group"><strong></strong></span>
-      <span class="quota five-hour"><span class="mobile">5-hour usage</span></span>
-      <span class="quota"><span class="mobile">Weekly usage</span></span>
+      <span class="usage"></span>
     </label>
   </template>
 
@@ -216,8 +215,7 @@
           <span><strong></strong><small></small></span>
         </span>
         <span class="status"></span>
-        <span class="quota five-hour"><span class="mobile">5-hour usage</span></span>
-        <span class="quota"><span class="mobile">Weekly usage</span></span>
+        <span class="usage"></span>
         <span class="attempts"><span class="mobile">Attempts</span></span>
         <svg class="chevron" aria-hidden="true"><use href="#chevron"/></svg>
       </button>
