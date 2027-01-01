@@ -678,7 +678,7 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 			entry["quota_plugin_id"] = pluginID
 		}
 	}
-	// Declarative quota_probe is only executed by the v0 quota/fetch route.
+	// SDK consumers can expose declarative probes through FetchCredentialQuota.
 	if !quota.v8 && auth.Metadata != nil {
 		if probe, okProbe := auth.Metadata["quota_probe"]; okProbe && probe != nil {
 			entry["supports_quota"] = true
@@ -751,13 +751,11 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 		entry["request_retry"] = requestRetry
 	}
 	if quota.v8 {
-		// OAuth login entry the credential was signed in through; multi-entry plugins store it
-		// next to the provider, and the deprecated v0 route keeps its frozen response shape.
+		// Multi-entry plugins store the login entry alongside the credential provider.
 		if oauthProvider := authOAuthProvider(auth); oauthProvider != "" {
 			entry["oauth_provider"] = oauthProvider
 		}
 		// Optional Claude OAuth plan tier metadata captured from Anthropic's profile response.
-		// Only exposed on the maintained v8 surface; the deprecated v0 shape stays frozen.
 		if orgType, rateLimitTier := authClaudePlanMetadata(auth); orgType != "" || rateLimitTier != "" {
 			if orgType != "" {
 				entry["organization_type"] = orgType

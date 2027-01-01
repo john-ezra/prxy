@@ -14,14 +14,14 @@ import (
 // oauthProvider represents an OAuth provider option.
 type oauthProvider struct {
 	name       string
-	apiPath    string // legacy v0 management path segment (e.g. "codex-auth-url")
+	id         string
 	emoji      string
 	deviceFlow bool // true for RFC 8628 device-code providers
 }
 
 var oauthProviders = []oauthProvider{
-	{"Claude (Anthropic)", "anthropic-auth-url", "🟧", false},
-	{"Codex (OpenAI)", "codex-auth-url", "🟩", false},
+	{"Claude (Anthropic)", "claude", "🟧", false},
+	{"Codex (OpenAI)", "codex", "🟩", false},
 }
 
 // oauthTabModel handles OAuth login flows.
@@ -279,8 +279,7 @@ func (m oauthTabModel) Update(msg tea.Msg) (oauthTabModel, tea.Cmd) {
 
 func (m oauthTabModel) startOAuth(provider oauthProvider, generation int) tea.Cmd {
 	return func() tea.Msg {
-		// Call the shared v8 auth-url endpoint (falls back to the v0 route).
-		data, err := m.client.StartOAuthFlow(provider.apiPath)
+		data, err := m.client.StartOAuthFlow(provider.id)
 		if err != nil {
 			return oauthStartMsg{generation: generation, err: fmt.Errorf("failed to start %s login: %w", provider.name, err)}
 		}
@@ -303,7 +302,7 @@ func (m oauthTabModel) startOAuth(provider oauthProvider, generation int) tea.Cm
 			url:          authURL,
 			state:        state,
 			providerName: provider.name,
-			providerKey:  oauthV8Provider[provider.apiPath],
+			providerKey:  provider.id,
 			userCode:     userCode,
 			deviceFlow:   deviceFlow,
 			expiresIn:    expiresIn,
@@ -349,7 +348,7 @@ func (m oauthTabModel) submitCallback(callbackURL string) tea.Cmd {
 		if providerKey == "" {
 			for _, p := range oauthProviders {
 				if p.name == m.providerName {
-					providerKey = oauthV8Provider[p.apiPath]
+					providerKey = p.id
 					break
 				}
 			}
