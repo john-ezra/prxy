@@ -214,10 +214,11 @@ dd small { margin: 0 }
 .models { display: flex; align-items: center; gap: 2.5rem; padding-block: .5rem }
 .breakdown { position: relative; flex: none; padding-block: 1rem; text-align: center }
 .breakdown .tip { position: absolute; bottom: calc(100% - 3rem); left: 50%; translate: -50%; width: max-content; max-width: 13rem; overflow-wrap: anywhere; font-size: var(--small) }
-#model-pie { display: block; width: 11rem; height: auto; margin-top: 1.25rem; stroke: none; border-radius: 50% }
+/* Add neighboring slices' coverage at shared pixels before blending the pie with the paper. */
+#model-pie { display: block; width: 11rem; height: auto; margin-top: 1.25rem; stroke: none; border-radius: 50%; isolation: isolate }
 #model-pie:empty { display: none }
 #model-pie > *, td.share::before { --slice: color-mix(in srgb, var(--ink) var(--shade), var(--paper)) }
-#model-pie > * { fill: var(--slice); outline: none }
+#model-pie > * { fill: var(--slice); outline: none; mix-blend-mode: plus-lighter }
 #model-pie:has(.active) > :not(.active) { opacity: .2 }
 #model-pie .active { fill: var(--ink) }
 .models tr.active { background: var(--tint) }
