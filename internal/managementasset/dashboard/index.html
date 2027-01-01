@@ -123,9 +123,17 @@
               <div id="tokens-chart" class="bars" role="group" aria-label="Tokens by provider. Use left and right arrows to inspect each bar."></div>
             </div>
           </section>
-          <div class="panel models">
-            <table id="models" aria-labelledby="usage-title" hidden>
-              <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Cache reads</th><th scope="col">Output</th><th scope="col">At API prices</th></tr></thead>
+          <div class="panel models" hidden>
+            <div class="breakdown">
+              <h3 id="models-title">Tokens by model</h3>
+              <svg id="model-pie" viewBox="-1 -1 2 2" role="group" aria-label="Processed tokens by model. Use left and right arrows to inspect each slice."></svg>
+              <span class="tip" aria-hidden="true" hidden></span>
+            </div>
+            <table id="models" aria-labelledby="models-title">
+              <thead><tr>
+                <th scope="col" class="share">Share</th><th scope="col" class="model">Model</th><th scope="col" class="processed">Processed</th>
+                <th scope="col">Input</th><th scope="col">Cache reads</th><th scope="col">Output</th><th scope="col">At API prices</th>
+              </tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -204,7 +212,11 @@
   </template>
 
   <template id="model-row">
-    <tr><th scope="row"><span><svg class="provider" aria-hidden="true"><use/></svg><b></b></span></th><td></td><td></td><td></td><td></td></tr>
+    <tr>
+      <td class="share"></td>
+      <th scope="row" class="model"><span><svg class="provider" aria-hidden="true"><use/></svg><b></b></span></th>
+      <td class="processed"></td><td></td><td></td><td></td><td></td>
+    </tr>
   </template>
 
   <template id="row">

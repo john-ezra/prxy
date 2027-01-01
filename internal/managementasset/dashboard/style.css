@@ -71,7 +71,7 @@ button, .primary, .bar, .actions, .identity, .brand, nav, .legend, dl > div { di
 button, .primary { justify-content: center; text-decoration: none; font-size: var(--small) }
 button:hover, summary:hover { background: var(--tint) }
 button:disabled { opacity: .55; cursor: default }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+:focus-visible, #model-pie:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px }
 .icon { width: 2.375rem; padding: 0; color: var(--muted) }
 .primary { padding-inline: 1rem; background: var(--ink); color: var(--paper) }
 .primary:hover { background: color-mix(in srgb, var(--ink) 85%, var(--paper)) }
@@ -211,8 +211,18 @@ dd small { margin: 0 }
 :is(.cards, #activity) .bars { margin-bottom: 1.25rem }
 /* Each holds a summary and a chart. Side by side, the two charts stand level, whatever is above them. */
 .cards > section { display: flex; flex-direction: column; justify-content: space-between }
-.models { padding-block: .5rem }
-.models:has(> [hidden]) { display: none }
+.models { display: flex; align-items: center; gap: 2.5rem; padding-block: .5rem }
+.breakdown { position: relative; flex: none; padding-block: 1rem; text-align: center }
+.breakdown .tip { position: absolute; bottom: calc(100% - 3rem); left: 50%; translate: -50%; width: max-content; max-width: 13rem; overflow-wrap: anywhere; font-size: var(--small) }
+#model-pie { display: block; width: 11rem; height: auto; margin-top: 1.25rem; stroke: none; border-radius: 50% }
+#model-pie:empty { display: none }
+#model-pie > *, td.share::before { --slice: color-mix(in srgb, var(--ink) var(--shade), var(--paper)) }
+#model-pie > * { fill: var(--slice); outline: none }
+#model-pie:has(.active) > :not(.active) { opacity: .2 }
+#model-pie .active { fill: var(--ink) }
+.models tr.active { background: var(--tint) }
+.share { padding-left: 0; text-align: left }
+td.share::before { content: ""; display: inline-block; width: .625rem; height: .625rem; border-radius: 2px; background: var(--slice); margin-right: .5rem }
 /* On a phone the rule is the row's own. */
 .models tbody tr:last-child, .models tbody tr:last-child > * { border-bottom: 0 }
 #activity { margin-bottom: 2.75rem }
@@ -224,10 +234,11 @@ dd small { margin: 0 }
   #activity .history { margin-top: 0 }
 }
 table { width: 100%; border-collapse: collapse }
-th, td { padding: .875rem 0 .875rem 2.5rem; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; white-space: nowrap }
-th:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere }
+th, td { padding: .875rem 0 .875rem 1.5rem; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; white-space: nowrap }
+.model { text-align: left; white-space: normal; overflow-wrap: anywhere }
 thead th { padding-block: .625rem; color: var(--muted); font-size: var(--small) }
 tbody th span { display: flex; align-items: center; gap: .875rem }
+tbody th small { display: inline-block; margin: 0 0 0 .875rem }
 td:last-child { font-weight: 600 }
 td.unpriced { color: var(--muted); font-weight: 400 }
 
@@ -313,8 +324,15 @@ dialog .note, dialog details { margin-top: 1rem }
   #pool:not(:has(.usage > :nth-child(3))) .plot { min-height: 9rem }
 }
 
+@media (max-width: 70rem) {
+  .models { flex-direction: column; gap: 0 }
+}
+
 @media (max-width: 58rem) {
   .wrap { width: 93% }
+  th, td { padding-left: .875rem }
+  tbody th span { gap: .5rem }
+  tbody th small { display: block; margin-left: 0 }
 }
 
 @media (max-width: 48rem) {
@@ -334,12 +352,15 @@ dialog .note, dialog details { margin-top: 1rem }
   .bucket i { width: max(74%, 100% - .5rem) }
   .choice button { min-height: 2.125rem }
   .mobile { display: block; grid-column: 1 / -1; font-size: var(--small); margin-bottom: .375rem; color: var(--muted) }
-  /* A model's name takes a line of its own, above its figures. */
+  /* A model's share, name and total sit together above its figures. */
   tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line) }
   th, td { padding: 0 0 .875rem; border: 0; font-size: var(--small) }
-  thead th { padding-block: .625rem }
-  thead th:first-child { display: none }
-  tbody th { grid-column: 1 / -1; padding-block: .875rem .5rem }
+  thead th { padding: .625rem 0 .625rem .375rem; align-self: end; white-space: normal; text-wrap: balance }
+  thead :is(.share, .model, .processed) { display: none }
+  tbody th { grid-column: span 2 }
+  tbody :is(th, .share, .processed) { padding-block: .875rem .5rem; align-self: center }
+  td.processed { font-weight: 600 }
+  .processed small { margin: 0 }
   .account-row { grid-template-columns: minmax(0, 1fr) }
   .refresh-usage { grid-area: 1 / 1; align-self: start; justify-self: end; margin-top: 1.125rem }
   .account { grid-area: 1 / 1; grid-template-columns: 1fr auto; gap: 1rem; align-items: start }

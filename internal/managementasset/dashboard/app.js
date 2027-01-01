@@ -131,7 +131,7 @@ async function refresh() {
       usageErrors.clear();
       $("#chart").replaceChildren();
       for (const name of Object.keys(measures)) $("#" + name + "-chart").replaceChildren();
-      $("#models tbody").replaceChildren();
+      showModels([], 0);
       $("#pool").replaceChildren();
       $("#dashboard").hidden = true;
       $("#signin").hidden = false;
@@ -253,6 +253,7 @@ const kinds = (of = {}) => ({
 
 // Every token a sum counted, whatever its kind.
 const processed = sum => sum.tokens.input + sum.tokens.cached + sum.tokens.output;
+const tokenUnit = value => value === 1 ? "token" : "tokens";
 
 // Usage has a card for each way to measure the chosen period: what its tokens
 // would cost at the providers' API prices, and how many they were.
@@ -263,7 +264,7 @@ const measures = {
   },
   tokens: {
     unit: "processed", least: 2, of: processed, parts: sum => sum.tokens,
-    format: compact.format, exact: value => count(value) + " tokens",
+    format: compact.format, exact: value => count(value) + " " + tokenUnit(value),
   },
 };
 
@@ -280,7 +281,7 @@ function showUsage() {
     if (!bucket || !Object.hasOwn(series, entry.provider)) continue;
     // Antigravity serves Claude's models too, and its use of one is a row of its own.
     const model = entry.provider + " " + entry.model;
-    if (!models.has(model)) models.set(model, { ...sum(), model: entry.model, provider: entry.provider });
+    if (!models.has(model)) models.set(model, { ...sum(), mark: model, model: entry.model, provider: entry.provider });
     const rows = [total, models.get(model), bucket[entry.provider]];
     if (Object.hasOwn(providers, entry.provider)) {
       if (!perAccount.has(entry.auth_index)) perAccount.set(entry.auth_index, sum());
@@ -331,24 +332,91 @@ function showUsage() {
       bars.map((bar, i) => ({ ...bar, ...Object.fromEntries(Object.keys(series).map(provider => [provider, of(buckets[i][provider])])) })),
       { series, least, format, axis, empty });
   }
-  const rows = [...models.values()].sort((a, b) => b.cost - a.cost || processed(b) - processed(a));
-  $("#models").hidden = !rows.length;
-  $("#models tbody").replaceChildren(...rows.map(row => {
+  showModels([...models.values()], processed(total), series);
+  $("#unpriced").textContent = total.priced ? "" : "The estimate leaves out the tokens Prxy has no price for.";
+}
+
+// The pie follows the table's cost order clockwise from twelve o'clock.
+function showModels(rows, total, series) {
+  const pie = $("#model-pie"), tip = $(".breakdown .tip");
+  const slices = [];
+  pie.replaceChildren();
+  tip.hidden = true;
+  tip.replaceChildren();
+  $(".models").hidden = !rows.length;
+  rows.sort((a, b) => b.cost - a.cost || processed(b) - processed(a));
+  let start = 0;
+  $("#models tbody").replaceChildren(...rows.map((row, i) => {
     const line = clone("#model-row");
     line.querySelector("use").setAttribute("href", "#" + row.provider);
     line.querySelector("b").textContent = row.model;
     // Prxy carried none of Antigravity's requests, so its rows say who counted them.
-    if (row.provider === "antigravity") line.querySelector("b").after(element("small", "via Lithium"));
-    const cells = line.querySelectorAll("td");
-    Object.values(row.tokens).forEach((value, i) => {
+    if (row.provider === "antigravity") line.querySelector("b").append(" ", element("small", "via Lithium"));
+    const tokens = processed(row);
+    const [share, ...cells] = line.querySelectorAll("td");
+    [tokens, ...Object.values(row.tokens)].forEach((value, i) => {
       cells[i].textContent = compact.format(value);
-      cells[i].title = count(value) + " tokens";
+      cells[i].title = measures.tokens.exact(value);
     });
-    cells[3].textContent = price(row);
-    cells[3].classList.toggle("unpriced", !row.priced && !row.cost);
+    cells[0].append(element("small", tokenUnit(tokens), "mobile"));
+    const cost = line.lastElementChild;
+    cost.textContent = price(row);
+    cost.classList.toggle("unpriced", !row.priced && !row.cost);
+    const fraction = total ? tokens / total : 0;
+    share.textContent = tokenShare(fraction);
+    if (!tokens) return line;
+    const slice = pieSlice(pie, start / total, fraction);
+    start += tokens;
+    const shade = 100 - 72 * i / Math.max(1, rows.length - 1) + "%";
+    share.style.setProperty("--shade", shade);
+    slice.style.setProperty("--shade", shade);
+    slice.dataset.mark = row.mark;
+    slice.tabIndex = pie.childElementCount ? -1 : 0;
+    slice.setAttribute("role", "img");
+    const label = series[row.provider] + " · " + row.model;
+    const detail = cells[0].title + " · " + share.textContent;
+    slice.setAttribute("aria-label", label + ", " + detail);
+    const pair = { slice, line, label, detail };
+    slices.push(pair);
+    slice.onfocus = slice.onmouseenter = line.onmouseenter = () => inspect(pair);
+    slice.onmouseleave = line.onmouseleave = () => inspect(slices.find(item => item.slice.matches(":focus-visible")));
+    slice.onblur = () => {
+      if (slice.classList.contains("active")) inspect();
+    };
+    pie.append(slice);
     return line;
   }));
-  $("#unpriced").textContent = total.priced ? "" : "The estimate leaves out the tokens Prxy has no price for.";
+
+  // Hover can temporarily point to a different model than the keyboard.
+  function inspect(selected) {
+    for (const pair of slices) {
+      pair.line.classList.toggle("active", pair === selected);
+      pair.slice.classList.toggle("active", pair === selected);
+    }
+    tip.hidden = !selected;
+    if (selected) tip.replaceChildren(element("b", selected.label), element("br"), selected.detail);
+  }
+}
+
+// Rounding must not make a small slice disappear or give another the whole pie.
+function tokenShare(fraction) {
+  if (fraction > 0 && fraction < .001) return "<" + percent(.1, 1);
+  if (fraction > .999 && fraction < 1) return ">" + percent(99.9, 1);
+  return percent(fraction * 100, 1);
+}
+
+function pieSlice(pie, start, fraction) {
+  // A single arc with coincident ends draws nothing, so a full pie is a circle.
+  if (fraction === 1) {
+    const circle = document.createElementNS(pie.namespaceURI, "circle");
+    circle.setAttribute("r", 1);
+    return circle;
+  }
+  const wedge = document.createElementNS(pie.namespaceURI, "path");
+  const angle = fraction * 2 * Math.PI;
+  wedge.setAttribute("d", `M0 0 V-1 A1 1 0 ${fraction > .5 ? 1 : 0} 1 ${Math.sin(angle)} ${-Math.cos(angle)} Z`);
+  wedge.setAttribute("transform", `rotate(${start * 360})`);
+  return wedge;
 }
 
 // A sum that left some tokens out, for want of a price, is a floor.
@@ -357,6 +425,7 @@ function price(sum) {
 }
 
 for (const name of Object.keys(measures)) $("#" + name + "-chart").onkeydown = arrows;
+$("#model-pie").onkeydown = arrows;
 
 $("#range").onclick = event => {
   const selected = event.target.closest("button");
